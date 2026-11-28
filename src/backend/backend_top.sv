@@ -96,18 +96,14 @@ module backend_top
   // EX, LSU -> WB
   ex_wb_t wb_alu[1];
   ex_wb_t wb_mem[1];
-  ex_wb_t wb_fpu[3];
-  bypass_t bypass_fpu_f[2];
-  bypass_t bypass_fpu_i[1];
+  ex_wb_t wb_fpu_f[3];
+  ex_wb_t wb_fpu_i;
 
   // EX -> LSU
   ex_lsu_t ex_lsu[1];
 
   // EX, LSU -> IQ
-  wakeup_t slow_wakeup_fpu;
   wakeup_t slow_wakeup_mem;
-  logic fdiv_blocked;
-  logic fsqrt_blocked;
 
   iq_top #(
     .I_PREG_NUM(NUM_PREG_I),
@@ -131,11 +127,8 @@ module backend_top
     .disp_valid_fpu(disp_valid_fpu),
     .disp_uop_fpu(disp_uop_fpu),
     .disp_full_fpu(disp_full_fpu),
-    .slow_wakeup_fpu(slow_wakeup_fpu),
     .slow_wakeup_mem(slow_wakeup_mem),
     .br_update_ff(br_update_ff),
-    .fdiv_blocked(fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked),
     .rr_int_ff(rr_int_ff),
     .rr_payload_int_ff(rr_payload_int_ff),
     .rr_mem_ff(rr_mem_ff),
@@ -164,9 +157,8 @@ module backend_top
     .rr_ex_fpu(rr_ex_fpu),
     .wb_alu(wb_alu),
     .wb_mem(wb_mem),
-    .wb_fpu(wb_fpu),
-    .bypass_fpu_f(bypass_fpu_f),
-    .bypass_fpu_i(bypass_fpu_i),
+    .wb_fpu_f(wb_fpu_f),
+    .wb_fpu_i(wb_fpu_i),
     .complete_idx(complete_idx),
     .br_update_ff(br_update_ff)
   );
@@ -179,14 +171,10 @@ module backend_top
     .rr_ex_mem(rr_ex_mem),
     .rr_ex_fpu(rr_ex_fpu),
     .wb_alu(wb_alu),
-    .wb_fpu(wb_fpu),
-    .bypass_fpu_f(bypass_fpu_f),
-    .bypass_fpu_i(bypass_fpu_i),
+    .wb_fpu_f(wb_fpu_f),
+    .wb_fpu_i(wb_fpu_i),
     .ex_lsu(ex_lsu),
-    .br_update_ff(br_update_ff),
-    .slow_wakeup_fpu(slow_wakeup_fpu),
-    .fdiv_blocked(fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked)
+    .br_update_ff(br_update_ff)
   );
 
   lsu_top #(

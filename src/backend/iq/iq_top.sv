@@ -36,14 +36,9 @@ module iq_top
 
   // slow wakeup
   input wire wakeup_t slow_wakeup_mem,
-  input wire wakeup_t slow_wakeup_fpu,
 
   // ex_topのFFから
   input wire br_update_t br_update_ff,
-
-  // fdiv,fsqrtから
-  input wire fdiv_blocked,
-  input wire fsqrt_blocked,
 
   // to RR
   output iq_rr_t rr_int_ff[1],
@@ -57,11 +52,11 @@ module iq_top
   output float_payload_t rr_payload_fpu_ff[3]
 );
 
-  // MEMとF超長はissue時にwakeupを出さない(slow_wakeupで来る)
+  // MEMはissue時にwakeupを出さない(slow_wakeupで来る)
   wakeup_t int_wakeup[1];
   wakeup_t fpu_wakeup[3];  // {F短, F長, F超長}
 
-  // ALUはI、F短とfdiv,fsqrtはFにしかならないのでそのまま入れる
+  // ALUはIにしかならないのでそのまま入れる。F短はIかFかなし、F長とF超長はFかなし
   localparam int I_WAKEUP_W = 3;
   localparam int F_WAKEUP_W = 4;
   wakeup_t i_wakeup[I_WAKEUP_W];
@@ -74,10 +69,12 @@ module iq_top
   src_state_t disp_rs1_st_fpu[DISPATCH_W_FPU];
   src_state_t disp_rs2_st_fpu[DISPATCH_W_FPU];
 
-  wakeup_t fpu_long_wakeup_ff;  // cnt-1して1サイクルずらす (タイミングの都合)
+  // F長(全部2サイクル)とF超長(3サイクル)はcnt-1して1サイクルずらす (タイミングの都合)
+  wakeup_t fpu_long_wakeup_ff;
+  wakeup_t fpu_very_long_wakeup_ff;
 
-  src_state_t i_preg_state  [I_PREG_NUM];
-  src_state_t f_preg_state  [F_PREG_NUM];
+  src_state_t i_preg_state[I_PREG_NUM];
+  src_state_t f_preg_state[F_PREG_NUM];
 
   src_state_t n_i_preg_state[I_PREG_NUM];
   src_state_t n_f_preg_state[F_PREG_NUM];
@@ -168,10 +165,6 @@ module iq_top
     // ex_topのFFから
     .br_update_ff(br_update_ff),
 
-    // fdiv,fsqrtから
-    .fdiv_blocked (fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked),
-
     // to RR
     .rr_ff(rr_fpu_ff),
     .rr_payload_ff(rr_payload_fpu_ff)
@@ -185,12 +178,12 @@ module iq_top
   always_comb begin
     i_wakeup[0] = int_wakeup[0];
     i_wakeup[1] = type_check(slow_wakeup_mem, PREG_TYPE_I);
-    i_wakeup[2] = type_check(fpu_long_wakeup_ff, PREG_TYPE_I);
+    i_wakeup[2] = type_check(fpu_wakeup[0], PREG_TYPE_I);
 
     f_wakeup[0] = type_check(slow_wakeup_mem, PREG_TYPE_F);
-    f_wakeup[1] = fpu_wakeup[0];
-    f_wakeup[2] = type_check(fpu_long_wakeup_ff, PREG_TYPE_F);
-    f_wakeup[3] = slow_wakeup_fpu;
+    f_wakeup[1] = type_check(fpu_wakeup[0], PREG_TYPE_F);
+    f_wakeup[2] = fpu_long_wakeup_ff;
+    f_wakeup[3] = fpu_very_long_wakeup_ff;
   end
 
   function automatic src_state_t get_preg_state(input preg_t preg);
@@ -313,7 +306,12 @@ module iq_top
   always_ff @(posedge clk) begin
     fpu_long_wakeup_ff <= fpu_wakeup[1];
     fpu_long_wakeup_ff.latency <= fpu_wakeup[1].latency - 1;
-    if (rst || flush) fpu_long_wakeup_ff.valid <= 1'b0;
+    fpu_very_long_wakeup_ff <= fpu_wakeup[2];
+    fpu_very_long_wakeup_ff.latency <= fpu_wakeup[2].latency - 1;
+    if (rst || flush) begin
+      fpu_long_wakeup_ff.valid <= 1'b0;
+      fpu_very_long_wakeup_ff.valid <= 1'b0;
+    end
   end
 
   always_ff @(posedge clk) begin

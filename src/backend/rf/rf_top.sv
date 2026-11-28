@@ -35,13 +35,10 @@ module rf_top
   output rr_ex_float_t rr_ex_fpu[3],
 
   // WB input
-  input wire ex_wb_t wb_alu[1],
-  input wire ex_wb_t wb_mem[1],
-  input wire ex_wb_t wb_fpu[3],
-
-  // F長の書き込み段より前からのバイパス
-  input wire bypass_t bypass_fpu_f[2],
-  input wire bypass_t bypass_fpu_i[1],
+  input wire ex_wb_t wb_alu  [1],
+  input wire ex_wb_t wb_mem  [1],
+  input wire ex_wb_t wb_fpu_f[3],
+  input wire ex_wb_t wb_fpu_i,
 
   // to ROB
   output complete_t complete_idx[5],
@@ -70,12 +67,12 @@ module rf_top
   always_comb begin
     wb_i[0] = type_check(wb_alu[0], PREG_TYPE_I);
     wb_i[1] = type_check(wb_mem[0], PREG_TYPE_I);
-    wb_i[2] = type_check(wb_fpu[1], PREG_TYPE_I);
+    wb_i[2] = wb_fpu_i;
 
     wb_f[0] = type_check(wb_mem[0], PREG_TYPE_F);
-    wb_f[1] = type_check(wb_fpu[0], PREG_TYPE_F);
-    wb_f[2] = type_check(wb_fpu[1], PREG_TYPE_F);
-    wb_f[3] = wb_fpu[2];
+    wb_f[1] = type_check(wb_fpu_f[0], PREG_TYPE_F);
+    wb_f[2] = wb_fpu_f[1];
+    wb_f[3] = wb_fpu_f[2];
   end
 
   word_t r_data_int[R_INT];
@@ -122,32 +119,20 @@ module rf_top
     .r_data(r_data_float)
   );
 
-  // WBとEXからのバイパス
+  // WBからのバイパス
   function automatic word_t apply_bypass_i(preg_idx_t idx, word_t val);
-    // 書き込みから
     for (int i = 0; i < W_INT; i++) begin
       if (wb_i[i].valid && wb_i[i].rd.idx == idx) begin
         return wb_i[i].value;
       end
     end
-    // EXから
-    if (bypass_fpu_i[0].valid && bypass_fpu_i[0].rd.idx == idx) begin
-      return bypass_fpu_i[0].value;
-    end
     return val;
   endfunction
 
   function automatic word_t apply_bypass_f(preg_idx_t idx, word_t val);
-    // 書き込みから
     for (int i = 0; i < W_FLOAT; i++) begin
       if (wb_f[i].valid && wb_f[i].rd.idx == idx) begin
         return wb_f[i].value;
-      end
-    end
-    // EXから
-    for (int i = 0; i < 2; i++) begin
-      if (bypass_fpu_f[i].valid && bypass_fpu_f[i].rd.idx == idx) begin
-        return bypass_fpu_f[i].value;
       end
     end
     return val;
@@ -233,12 +218,12 @@ module rf_top
     complete_idx[0].rob_idx = wb_alu[0].rob_idx;
     complete_idx[1].valid   = wb_mem[0].valid;  // loadはここ
     complete_idx[1].rob_idx = wb_mem[0].rob_idx;
-    complete_idx[2].valid   = wb_fpu[0].valid;
-    complete_idx[2].rob_idx = wb_fpu[0].rob_idx;
-    complete_idx[3].valid   = wb_fpu[1].valid;
-    complete_idx[3].rob_idx = wb_fpu[1].rob_idx;
-    complete_idx[4].valid   = wb_fpu[2].valid;
-    complete_idx[4].rob_idx = wb_fpu[2].rob_idx;
+    complete_idx[2].valid   = wb_fpu_f[0].valid | wb_fpu_i.valid;
+    complete_idx[2].rob_idx = wb_fpu_f[0].rob_idx;
+    complete_idx[3].valid   = wb_fpu_f[1].valid;
+    complete_idx[3].rob_idx = wb_fpu_f[1].rob_idx;
+    complete_idx[4].valid   = wb_fpu_f[2].valid;
+    complete_idx[4].rob_idx = wb_fpu_f[2].rob_idx;
   end
 
 endmodule

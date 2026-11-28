@@ -20,23 +20,15 @@ module ex_top
   input wire rr_ex_float_t rr_ex_fpu[3],
 
   // RFへ
-  output ex_wb_t wb_alu[1],
-  output ex_wb_t wb_fpu[3],
-
-  // RRへ(F長の書き込み段より前からのバイパス)
-  output bypass_t bypass_fpu_f[2],
-  output bypass_t bypass_fpu_i[1],
+  output ex_wb_t wb_alu  [1],
+  output ex_wb_t wb_fpu_f[3],
+  output ex_wb_t wb_fpu_i,
 
   // LSUへ
   output ex_lsu_t ex_lsu[1],
 
   // 全体へ(FF)
-  output br_update_t br_update_ff,
-
-  // IQへ
-  output wakeup_t slow_wakeup_fpu,
-  output logic fdiv_blocked,
-  output logic fsqrt_blocked
+  output br_update_t br_update_ff
 );
 
   localparam int BR_EU_NUM = 2;  // ALU, F短から
@@ -59,7 +51,7 @@ module ex_top
     .rr_ex(rr_ex_int[0]),
     .imm(extend_imm(rr_ex_int[0].payload.imm_type, rr_ex_int[0].payload.imm)),
     .br_update_ff(br_update_ff),
-    .to_wb(wb_alu[0]),
+    .to_wb_i(wb_alu[0]),
     .br_result(br_result[0])
   );
 
@@ -80,7 +72,8 @@ module ex_top
     .rr_ex(rr_ex_fpu[0]),
     .imm(extend_imm(rr_ex_fpu[0].payload.imm_type, rr_ex_fpu[0].payload.imm)),
     .br_update_ff(br_update_ff),
-    .to_wb(wb_fpu[0]),
+    .to_wb_f(wb_fpu_f[0]),
+    .to_wb_i(wb_fpu_i),
     .br_result(br_result[1])
   );
 
@@ -90,9 +83,7 @@ module ex_top
     .flush(flush),
     .rr_ex(rr_ex_fpu[1]),
     .br_update_ff(br_update_ff),
-    .to_wb(wb_fpu[1]),
-    .bypass_f(bypass_fpu_f),
-    .bypass_i(bypass_fpu_i)
+    .to_wb_f(wb_fpu_f[1])
   );
 
   eu_4_top u_eu_4_top (
@@ -101,10 +92,7 @@ module ex_top
     .flush(flush),
     .rr_ex(rr_ex_fpu[2]),
     .br_update_ff(br_update_ff),
-    .to_wb(wb_fpu[2]),
-    .slow_wakeup(slow_wakeup_fpu),
-    .fdiv_blocked(fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked)
+    .to_wb_f(wb_fpu_f[2])
   );
 
   // 分岐をまとめる

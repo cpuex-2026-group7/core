@@ -32,10 +32,6 @@ module iq_float
   // ex_topのFFから
   input wire br_update_t br_update_ff,
 
-  // fdiv,fsqrtから
-  input wire fsqrt_blocked,
-  input wire fdiv_blocked,
-
   // to RR
   output iq_rr_t rr_ff[3],
   output float_payload_t rr_payload_ff[3]
@@ -80,9 +76,7 @@ module iq_float
     .SIZE(SIZE),
     .DISP_W(DISP_W),
     .ISSUE_W(3),
-    .EU_BASE(EU_F_SHORT),
-    .SLOW_WAKEUP_FU({4'b0011, 4'b0000, 4'b0000}),  // {F超長, F長, F短}
-    .BLOCKING_FU({4'b0011, 4'b0000, 4'b0000}),
+    .EU_BASE(EU_F_1),
     .I_WAKEUP_W(I_WAKEUP_W),
     .F_WAKEUP_W(F_WAKEUP_W),
     .RS1_I(1'b1),
@@ -104,7 +98,7 @@ module iq_float
     .coming_f_wakeup(coming_f_wakeup),
     .sending_wakeup(sending_wakeup),
     .br_update_ff(br_update_ff),
-    .dest_fu_blocked({{2'b00, fdiv_blocked, fsqrt_blocked}, 4'b0000, 4'b0000}),
+    .dest_fu_blocked('0),
 
     // to RR
     .rr_ff(rr_ff),

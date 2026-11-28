@@ -21,7 +21,7 @@ module eu_2_top
   input wire br_update_t br_update_ff,
 
   // RFへ
-  output ex_wb_t to_wb_f,  // FU0とFU1(Fかなし)
+  output ex_wb_t to_wb_f,  // FU0とFU1(F)
   output ex_wb_t to_wb_i,  // FU2(I)
 
   // 全体へ

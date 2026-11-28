@@ -21,7 +21,7 @@ module eu_0_top
   input wire br_update_t br_update_ff,
 
   // RFへ
-  output ex_wb_t to_wb,
+  output ex_wb_t to_wb_i,
 
   // 全体へ
   output br_result_t br_result
@@ -69,10 +69,10 @@ module eu_0_top
     n_meta.brmask = apply_br_resolve(meta_ff.brmask, br_update_ff);
   end
 
-  assign to_wb.valid          = n_meta.valid;
-  assign to_wb.rd             = n_meta.rd;
-  assign to_wb.value          = fu_0_result;
-  assign to_wb.rob_idx        = n_meta.rob_idx;
+  assign to_wb_i.valid        = n_meta.valid;
+  assign to_wb_i.rd           = n_meta.rd;
+  assign to_wb_i.value        = fu_0_result;
+  assign to_wb_i.rob_idx      = n_meta.rob_idx;
 
   assign br_result.valid      = n_meta.valid & n_meta.is_br;
   assign br_result.mispredict = fu_0_mispredict;
