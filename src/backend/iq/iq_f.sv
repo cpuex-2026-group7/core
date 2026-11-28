@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-module iq_int
+module iq_f
   import types::*;
   import ooo_types::*;
   import uop_types::*;
@@ -10,8 +10,8 @@ module iq_int
 #(
   parameter int SIZE = 16,
   parameter int DISP_W = 1,
-  parameter int I_WAKEUP_W = 3,
-  parameter int F_WAKEUP_W = 4
+  parameter int WAKEUP_W_INT = 3,
+  parameter int WAKEUP_W_FLOAT = 4
 ) (
   input wire logic clk,
   input wire logic rst,
@@ -25,19 +25,19 @@ module iq_int
   output logic disp_full,
 
   // wakeup bus
-  input wire wakeup_t coming_i_wakeup[I_WAKEUP_W],
-  input wire wakeup_t coming_f_wakeup[F_WAKEUP_W],
-  output wakeup_t sending_wakeup[1],
+  input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
+  input wire wakeup_t coming_wakeup_float[WAKEUP_W_FLOAT],
+  output wakeup_t sending_wakeup[3],
 
   // ex_topのFFから
   input wire br_update_t br_update_ff,
 
   // to RR
-  output iq_rr_t rr_ff[1],
-  output int_payload_t rr_payload_ff[1]
+  output iq_rr_t rr_ff[3],
+  output f_payload_t rr_payload_ff[3]
 );
 
-  localparam int PAYLOAD_W = $bits(int_payload_t);
+  localparam int PAYLOAD_W = $bits(f_payload_t);
 
   wrapper_ff_t disp_entry[DISP_W];
   logic [PAYLOAD_W-1:0] disp_payload[DISP_W];
@@ -52,7 +52,7 @@ module iq_int
       disp_entry[i].dest_fu = disp_uop[i].dest_fu;
       disp_entry[i].brmask = disp_uop[i].brmask;
 
-      disp_payload[i] = int_payload_t'{
+      disp_payload[i] = f_payload_t'{
         imm_type: disp_uop[i].imm_type,
         fu_op: disp_uop[i].fu_op,
         imm: disp_uop[i].imm,
@@ -65,24 +65,25 @@ module iq_int
     end
   end
 
-  logic [PAYLOAD_W-1:0] rr_payload_raw[1];
-  assign rr_payload_ff[0] = int_payload_t'(rr_payload_raw[0]);
+  logic [PAYLOAD_W-1:0] rr_payload_raw[3];
+
+  assign rr_payload_ff[0] = f_payload_t'(rr_payload_raw[0]);
+  assign rr_payload_ff[1] = f_payload_t'(rr_payload_raw[1]);
+  assign rr_payload_ff[2] = f_payload_t'(rr_payload_raw[2]);
 
   iq_core #(
     .SIZE(SIZE),
     .DISP_W(DISP_W),
-    .ISSUE_W(1),
-    .EU_BASE(EU_ALU),
-    .SLOW_WAKEUP_FU(4'b0000),
-    .BLOCKING_FU(4'b0000),
-    .I_WAKEUP_W(I_WAKEUP_W),
-    .F_WAKEUP_W(F_WAKEUP_W),
-    .RS1_I(1'b1),
-    .RS1_F(1'b0),
-    .RS2_I(1'b1),
-    .RS2_F(1'b0),
+    .ISSUE_W(3),
+    .EU_BASE(EU_F_1),
+    .WAKEUP_W_INT(WAKEUP_W_INT),
+    .WAKEUP_W_FLOAT(WAKEUP_W_FLOAT),
+    .RS1_INT(1'b1),
+    .RS1_FLOAT(1'b1),
+    .RS2_INT(1'b0),
+    .RS2_FLOAT(1'b1),
     .PAYLOAD_W(PAYLOAD_W)
-  ) u_iq_core_int (
+  ) u_iq_core_f (
     .clk  (clk),
     .rst  (rst),
     .flush(flush),
@@ -92,11 +93,11 @@ module iq_int
     .disp_payload(disp_payload),
     .to_issue_part('{default: 2'b11}),
     .disp_full(disp_full),
-    .coming_i_wakeup(coming_i_wakeup),
-    .coming_f_wakeup(coming_f_wakeup),
+    .coming_wakeup_int(coming_wakeup_int),
+    .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(sending_wakeup),
     .br_update_ff(br_update_ff),
-    .dest_fu_blocked(4'b0000),
+    .dest_fu_blocked('0),
 
     // to RR
     .rr_ff(rr_ff),

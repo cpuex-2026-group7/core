@@ -11,8 +11,8 @@ module iq_mem
 #(
   parameter int SIZE = 16,
   parameter int DISP_W = 1,
-  parameter int I_WAKEUP_W = 3,
-  parameter int F_WAKEUP_W = 4
+  parameter int WAKEUP_W_INT = 3,
+  parameter int WAKEUP_W_FLOAT = 4
 ) (
   input wire logic clk,
   input wire logic rst,
@@ -26,8 +26,8 @@ module iq_mem
   output logic disp_full,
 
   // wakeup bus
-  input wire wakeup_t coming_i_wakeup[I_WAKEUP_W],
-  input wire wakeup_t coming_f_wakeup[F_WAKEUP_W],
+  input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
+  input wire wakeup_t coming_wakeup_float[WAKEUP_W_FLOAT],
   output wakeup_t sending_wakeup[1],
 
   // ex_topのFFから
@@ -77,12 +77,12 @@ module iq_mem
     .EU_BASE(EU_MEM),
     .SLOW_WAKEUP_FU(4'b0001),
     .BLOCKING_FU(4'b0000),
-    .I_WAKEUP_W(I_WAKEUP_W),
-    .F_WAKEUP_W(F_WAKEUP_W),
-    .RS1_I(1'b1),
-    .RS1_F(1'b0),
-    .RS2_I(1'b1),
-    .RS2_F(1'b1),
+    .WAKEUP_W_INT(WAKEUP_W_INT),
+    .WAKEUP_W_FLOAT(WAKEUP_W_FLOAT),
+    .RS1_INT(1'b1),
+    .RS1_FLOAT(1'b0),
+    .RS2_INT(1'b1),
+    .RS2_FLOAT(1'b1),
     .PAYLOAD_W(PAYLOAD_W),
     .ALLOW_SPLIT_ISSUE(1'b1)
   ) u_iq_core_mem (
@@ -95,8 +95,8 @@ module iq_mem
     .disp_payload(disp_payload),
     .to_issue_part(to_issue_part),
     .disp_full(disp_full),
-    .coming_i_wakeup(coming_i_wakeup),
-    .coming_f_wakeup(coming_f_wakeup),
+    .coming_wakeup_int(coming_wakeup_int),
+    .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(sending_wakeup),
     .br_update_ff(br_update_ff),
     .dest_fu_blocked(4'b0000),

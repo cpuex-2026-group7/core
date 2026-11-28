@@ -14,12 +14,12 @@ module iq_core
   parameter dest_eu_t EU_BASE = '0,  // EU=EU_BASE+port
   parameter logic [ISSUE_W-1:0][FU_PER_EU-1:0] SLOW_WAKEUP_FU = '0,
   parameter logic [ISSUE_W-1:0][FU_PER_EU-1:0] BLOCKING_FU = '0,
-  parameter int I_WAKEUP_W = 3,
-  parameter int F_WAKEUP_W = 4,
-  parameter bit RS1_I = 1'b1,  // rs1/rs2がI/Fのどちらになりえるか
-  parameter bit RS1_F = 1'b1,
-  parameter bit RS2_I = 1'b1,
-  parameter bit RS2_F = 1'b1,
+  parameter int WAKEUP_W_INT = 3,
+  parameter int WAKEUP_W_FLOAT = 4,
+  parameter bit RS1_INT = 1'b1,  // rs1/rs2がintとfloatのどちらになりえるか
+  parameter bit RS1_FLOAT = 1'b1,
+  parameter bit RS2_INT = 1'b1,
+  parameter bit RS2_FLOAT = 1'b1,
   parameter int PAYLOAD_W = 64,
   parameter bit ALLOW_SPLIT_ISSUE = 1'b0  // STA/STDを分けてissueできるようにする
 ) (
@@ -35,8 +35,8 @@ module iq_core
   output logic disp_full,
 
   // wakeup bus
-  input wire wakeup_t coming_i_wakeup[I_WAKEUP_W],
-  input wire wakeup_t coming_f_wakeup[F_WAKEUP_W],
+  input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
+  input wire wakeup_t coming_wakeup_float[WAKEUP_W_FLOAT],
   output wakeup_t sending_wakeup[ISSUE_W],
 
   // ex_topのFFから
@@ -67,20 +67,20 @@ module iq_core
   endfunction
 
   // まだwakeupされてないソースにだけ当てる
-  function automatic src_reg_t apply_wakeup(input src_reg_t r, input bit use_i, input bit use_f);
+  function automatic src_reg_t apply_wakeup(input src_reg_t r, input bit use_int, input bit use_float);
     src_reg_t ret = r;
-    logic is_i = !use_f || r.preg.typ == PREG_TYPE_I;
-    logic is_f = !use_i || r.preg.typ == PREG_TYPE_F;
+    logic is_int = !use_float || r.preg.typ == PREG_TYPE_INT;
+    logic is_float = !use_int || r.preg.typ == PREG_TYPE_FLOAT;
     // iのwakeupを見る
-    if (use_i && is_i && !r.ready) begin
-      for (int i = 0; i < I_WAKEUP_W; i++) begin
-        if (coming_i_wakeup[i].valid && coming_i_wakeup[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
+    if (use_int && is_int && !r.ready) begin
+      for (int i = 0; i < WAKEUP_W_INT; i++) begin
+        if (coming_wakeup_int[i].valid && coming_wakeup_int[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
       end
     end
     // fのwakeupを見る
-    if (use_f && is_f && !r.ready) begin
-      for (int i = 0; i < F_WAKEUP_W; i++) begin
-        if (coming_f_wakeup[i].valid && coming_f_wakeup[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
+    if (use_float && is_float && !r.ready) begin
+      for (int i = 0; i < WAKEUP_W_FLOAT; i++) begin
+        if (coming_wakeup_float[i].valid && coming_wakeup_float[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
       end
     end
     return ret;
@@ -250,8 +250,8 @@ module iq_core
   always_comb begin
     n_iq_ff = iq_ff;
     for (int i = 0; i < SIZE; i++) begin
-      n_iq_ff[i].rs1 = apply_wakeup(n_iq_ff[i].rs1, RS1_I, RS1_F);
-      n_iq_ff[i].rs2 = apply_wakeup(n_iq_ff[i].rs2, RS2_I, RS2_F);
+      n_iq_ff[i].rs1 = apply_wakeup(n_iq_ff[i].rs1, RS1_INT, RS1_FLOAT);
+      n_iq_ff[i].rs2 = apply_wakeup(n_iq_ff[i].rs2, RS2_INT, RS2_FLOAT);
       n_iq_ff[i].brmask = apply_br_resolve(iq_ff[i].brmask, br_update_ff);
     end
 
@@ -259,8 +259,8 @@ module iq_core
     for (int i = 0; i < DISP_W; i++) begin
       if (alloc_valid[i]) begin
         n_iq_ff[alloc_slot[i]] = disp_entry[i];
-        n_iq_ff[alloc_slot[i]].rs1 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs1, RS1_I, RS1_F);
-        n_iq_ff[alloc_slot[i]].rs2 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs2, RS2_I, RS2_F);
+        n_iq_ff[alloc_slot[i]].rs1 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs1, RS1_INT, RS1_FLOAT);
+        n_iq_ff[alloc_slot[i]].rs2 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs2, RS2_INT, RS2_FLOAT);
         n_iq_ff[alloc_slot[i]].brmask = apply_br_resolve(disp_entry[i].brmask, br_update_ff);
       end
     end

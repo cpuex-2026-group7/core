@@ -5,11 +5,11 @@ module eu_0_fu_1_top
   import types::*;
   import uop_types::*;
 (
-  input wire logic   clk,
-  input wire word_t  rs1_val,
-  input wire word_t  rs2_val,
+  input wire logic clk,
+  input wire word_t rs1_val,
+  input wire word_t rs2_val,
   input wire fu_op_t fu_op,
-  input wire word_t  imm,  // EUで符号拡張したもの
+  input wire word_t imm,  // EUで符号拡張したもの
 
   output word_t result
 );

@@ -14,13 +14,13 @@ module eu_4_top
   input wire logic flush, // loadの順序違反でflush
 
   // RRから
-  input wire rr_ex_float_t rr_ex,
+  input wire rr_ex_f_t rr_ex,
 
   // EXから
   input wire br_update_t br_update_ff,
 
   // RFへ
-  output ex_wb_t to_wb_f
+  output ex_wb_t to_wb_float
 );
 
   // 入口のFFから結果が出るまでのFFの段数
@@ -56,10 +56,10 @@ module eu_4_top
     end
   end
 
-  assign to_wb_f.valid = n_meta[STAGES-1].valid;
-  assign to_wb_f.rd = n_meta[STAGES-1].rd;
-  assign to_wb_f.value = fu_0_result;
-  assign to_wb_f.rob_idx = n_meta[STAGES-1].rob_idx;
+  assign to_wb_float.valid = n_meta[STAGES-1].valid;
+  assign to_wb_float.rd = n_meta[STAGES-1].rd;
+  assign to_wb_float.value = fu_0_result;
+  assign to_wb_float.rob_idx = n_meta[STAGES-1].rob_idx;
 
   // meta_ffの更新
   always_ff @(posedge clk) begin

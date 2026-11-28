@@ -5,19 +5,19 @@ module br_target
   import types::*;
   import uop_types::*;
 (
-  input wire logic        clk,
-  input wire word_t       rs1_val,
-  input wire pc_t         pc,
-  input wire pc_t         ofs,
-  input wire logic        aux,      // 1でjalr
+  input wire logic  clk,
+  input wire word_t rs1_val,
+  input wire pc_t   pc,
+  input wire pc_t   ofs,
+  input wire logic  aux,      // 1でjalr
 
   output pc_t target
 );
 
-  pc_t         rs1_ff;
-  pc_t         pc_ff;
-  pc_t         ofs_ff;
-  logic        aux_ff;
+  pc_t  rs1_ff;
+  pc_t  pc_ff;
+  pc_t  ofs_ff;
+  logic aux_ff;
 
   always_ff @(posedge clk) begin
     rs1_ff <= pc_t'(rs1_val);

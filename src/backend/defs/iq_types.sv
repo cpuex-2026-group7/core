@@ -35,7 +35,7 @@ package iq_types;
     ftq_idx_t ftq_idx;
     rob_idx_t rob_idx;
     br_tag_t  br_tag;
-  } int_payload_t;
+  } i_payload_t;
 
   typedef struct packed {
     imm_t     imm_type;
@@ -55,7 +55,7 @@ package iq_types;
     ftq_idx_t ftq_idx;
     rob_idx_t rob_idx;
     br_tag_t  br_tag;
-  } float_payload_t;
+  } f_payload_t;
 
   // IQとRRの間のFF
   typedef struct packed {

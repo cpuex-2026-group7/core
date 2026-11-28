@@ -15,14 +15,14 @@ module ex_top
   input wire logic flush, // loadの順序違反でflush
 
   // RRから
-  input wire rr_ex_int_t   rr_ex_int[1],
-  input wire rr_ex_mem_t   rr_ex_mem[1],
-  input wire rr_ex_float_t rr_ex_fpu[3],
+  input wire rr_ex_i_t   rr_ex_i  [1],
+  input wire rr_ex_mem_t rr_ex_mem[1],
+  input wire rr_ex_f_t   rr_ex_f  [3],
 
   // RFへ
-  output ex_wb_t wb_alu  [1],
-  output ex_wb_t wb_fpu_f[3],
-  output ex_wb_t wb_fpu_i,
+  output ex_wb_t wb_i_int  [1],
+  output ex_wb_t wb_f_float[3],
+  output ex_wb_t wb_f_int,
 
   // LSUへ
   output ex_lsu_t ex_lsu[1],
@@ -31,7 +31,7 @@ module ex_top
   output br_update_t br_update_ff
 );
 
-  localparam int BR_EU_NUM = 2;  // ALU, F短から
+  localparam int BR_EU_NUM = 2;  // I, F1から
 
   br_result_t br_result[BR_EU_NUM];
 
@@ -48,10 +48,10 @@ module ex_top
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_ex(rr_ex_int[0]),
-    .imm(extend_imm(rr_ex_int[0].payload.imm_type, rr_ex_int[0].payload.imm)),
+    .rr_ex(rr_ex_i[0]),
+    .imm(extend_imm(rr_ex_i[0].payload.imm_type, rr_ex_i[0].payload.imm)),
     .br_update_ff(br_update_ff),
-    .to_wb_i(wb_alu[0]),
+    .to_wb_int(wb_i_int[0]),
     .br_result(br_result[0])
   );
 
@@ -69,11 +69,11 @@ module ex_top
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_ex(rr_ex_fpu[0]),
-    .imm(extend_imm(rr_ex_fpu[0].payload.imm_type, rr_ex_fpu[0].payload.imm)),
+    .rr_ex(rr_ex_f[0]),
+    .imm(extend_imm(rr_ex_f[0].payload.imm_type, rr_ex_f[0].payload.imm)),
     .br_update_ff(br_update_ff),
-    .to_wb_f(wb_fpu_f[0]),
-    .to_wb_i(wb_fpu_i),
+    .to_wb_float(wb_f_float[0]),
+    .to_wb_int(wb_f_int),
     .br_result(br_result[1])
   );
 
@@ -81,18 +81,18 @@ module ex_top
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_ex(rr_ex_fpu[1]),
+    .rr_ex(rr_ex_f[1]),
     .br_update_ff(br_update_ff),
-    .to_wb_f(wb_fpu_f[1])
+    .to_wb_float(wb_f_float[1])
   );
 
   eu_4_top u_eu_4_top (
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_ex(rr_ex_fpu[2]),
+    .rr_ex(rr_ex_f[2]),
     .br_update_ff(br_update_ff),
-    .to_wb_f(wb_fpu_f[2])
+    .to_wb_float(wb_f_float[2])
   );
 
   // 分岐をまとめる

@@ -9,21 +9,20 @@ package uop_types;
   // 形式はimm_typeから見る
   typedef logic [19:0] imm_raw_t;
 
-  typedef logic [1:0] latency_t;
   typedef logic [2:0] dest_eu_t;
   typedef logic [1:0] dest_fu_t;  // EUの中のFU
 
   localparam int       FU_PER_EU = 1 << $bits(dest_fu_t);
 
-  localparam dest_eu_t EU_ALU    = 3'd0;
+  localparam dest_eu_t EU_I      = 3'd0;
   localparam dest_eu_t EU_MEM    = 3'd1;
   localparam dest_eu_t EU_F_1    = 3'd2;
   localparam dest_eu_t EU_F_2    = 3'd3;
   localparam dest_eu_t EU_F_3    = 3'd4;
 
-  // INT
+  // I
   localparam dest_fu_t FU_IBR    = 2'd0;                   // 分岐, jal, jalr
-  localparam dest_fu_t FU_INT    = 2'd1;                   // add, addi, sub, sra
+  localparam dest_fu_t FU_IARITH = 2'd1;                   // add, addi, sub, sra
   // MEM
   localparam dest_fu_t FU_MEM    = 2'd0;
   // F1
@@ -45,17 +44,17 @@ package uop_types;
     dest_fu_t dest_fu;
   } uop_route_t;
 
-  // INT
-  localparam uop_route_t ROUTE_BEQ    = '{dest_eu: EU_ALU, dest_fu: FU_IBR};
-  localparam uop_route_t ROUTE_BNE    = '{dest_eu: EU_ALU, dest_fu: FU_IBR};
-  localparam uop_route_t ROUTE_BLT    = '{dest_eu: EU_ALU, dest_fu: FU_IBR};
-  localparam uop_route_t ROUTE_BGE    = '{dest_eu: EU_ALU, dest_fu: FU_IBR};
-  localparam uop_route_t ROUTE_JAL    = '{dest_eu: EU_ALU, dest_fu: FU_IBR};
-  localparam uop_route_t ROUTE_JALR   = '{dest_eu: EU_ALU, dest_fu: FU_IBR};
-  localparam uop_route_t ROUTE_ADDI   = '{dest_eu: EU_ALU, dest_fu: FU_INT};
-  localparam uop_route_t ROUTE_SRA    = '{dest_eu: EU_ALU, dest_fu: FU_INT};
-  localparam uop_route_t ROUTE_ADD    = '{dest_eu: EU_ALU, dest_fu: FU_INT};
-  localparam uop_route_t ROUTE_SUB    = '{dest_eu: EU_ALU, dest_fu: FU_INT};
+  // I
+  localparam uop_route_t ROUTE_BEQ    = '{dest_eu: EU_I, dest_fu: FU_IBR};
+  localparam uop_route_t ROUTE_BNE    = '{dest_eu: EU_I, dest_fu: FU_IBR};
+  localparam uop_route_t ROUTE_BLT    = '{dest_eu: EU_I, dest_fu: FU_IBR};
+  localparam uop_route_t ROUTE_BGE    = '{dest_eu: EU_I, dest_fu: FU_IBR};
+  localparam uop_route_t ROUTE_JAL    = '{dest_eu: EU_I, dest_fu: FU_IBR};
+  localparam uop_route_t ROUTE_JALR   = '{dest_eu: EU_I, dest_fu: FU_IBR};
+  localparam uop_route_t ROUTE_ADDI   = '{dest_eu: EU_I, dest_fu: FU_IARITH};
+  localparam uop_route_t ROUTE_SRA    = '{dest_eu: EU_I, dest_fu: FU_IARITH};
+  localparam uop_route_t ROUTE_ADD    = '{dest_eu: EU_I, dest_fu: FU_IARITH};
+  localparam uop_route_t ROUTE_SUB    = '{dest_eu: EU_I, dest_fu: FU_IARITH};
   // MEM
   localparam uop_route_t ROUTE_LW     = '{dest_eu: EU_MEM, dest_fu: FU_MEM};
   localparam uop_route_t ROUTE_FLW    = '{dest_eu: EU_MEM, dest_fu: FU_MEM};
@@ -122,7 +121,6 @@ package uop_types;
     dest_eu_t dest_eu;
     dest_fu_t dest_fu;
     fu_op_t   fu_op;
-    latency_t lat;
   } dec_uop_t;
 
 endpackage

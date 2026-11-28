@@ -14,14 +14,14 @@ module eu_0_top
   input wire logic flush, // loadの順序違反でflush
 
   // RRから
-  input wire rr_ex_int_t rr_ex,
-  input wire word_t      imm,    // ex_topで符号拡張したもの
+  input wire rr_ex_i_t rr_ex,
+  input wire word_t    imm,    // ex_topで符号拡張したもの
 
   // EXから
   input wire br_update_t br_update_ff,
 
   // RFへ
-  output ex_wb_t to_wb_i,
+  output ex_wb_t to_wb_int,
 
   // 全体へ
   output br_result_t br_result
@@ -80,10 +80,10 @@ module eu_0_top
     n_meta.brmask = apply_br_resolve(meta_ff.brmask, br_update_ff);
   end
 
-  assign to_wb_i.valid        = n_meta.valid;
-  assign to_wb_i.rd           = n_meta.rd;
-  assign to_wb_i.value        = (meta_ff.dest_fu == FU_IBR) ? fu_0_result : fu_1_result;
-  assign to_wb_i.rob_idx      = n_meta.rob_idx;
+  assign to_wb_int.valid      = n_meta.valid;
+  assign to_wb_int.rd         = n_meta.rd;
+  assign to_wb_int.value      = (meta_ff.dest_fu == FU_IBR) ? fu_0_result : fu_1_result;
+  assign to_wb_int.rob_idx    = n_meta.rob_idx;
 
   assign br_result.valid      = n_meta.valid & n_meta.is_br;
   assign br_result.mispredict = fu_0_mispredict;

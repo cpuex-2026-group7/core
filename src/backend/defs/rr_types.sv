@@ -20,9 +20,9 @@ package rr_types;
   } rr_ex_t;
 
   typedef struct packed {
-    rr_ex_t       common;
-    int_payload_t payload;
-  } rr_ex_int_t;
+    rr_ex_t     common;
+    i_payload_t payload;
+  } rr_ex_i_t;
 
   typedef struct packed {
     rr_ex_t       common;
@@ -31,9 +31,9 @@ package rr_types;
   } rr_ex_mem_t;
 
   typedef struct packed {
-    rr_ex_t         common;
-    float_payload_t payload;
-  } rr_ex_float_t;
+    rr_ex_t     common;
+    f_payload_t payload;
+  } rr_ex_f_t;
 
 endpackage
 
