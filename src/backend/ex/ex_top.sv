@@ -129,6 +129,7 @@ module ex_top
         n_br_update.pc = br_result[i].pc;
         n_br_update.target = br_result[i].target;
         n_br_update.rob_idx = br_result[i].rob_idx;
+        n_br_update.ftq_idx = br_result[i].ftq_idx;
       end
     end
   end

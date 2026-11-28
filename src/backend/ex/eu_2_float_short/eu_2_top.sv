@@ -35,6 +35,7 @@ module eu_2_top
     br_tag_t  br_tag;
     rob_idx_t rob_idx;
     pc_t      pc;
+    ftq_idx_t ftq_idx;
   } meta_t;
 
   // FUの段数(1段)分のmeta
@@ -81,6 +82,7 @@ module eu_2_top
   assign br_result.pc         = n_meta.pc;
   assign br_result.target     = fu_0_target;
   assign br_result.rob_idx    = n_meta.rob_idx;
+  assign br_result.ftq_idx    = n_meta.ftq_idx;
 
   // meta_ffの更新
   always_ff @(posedge clk) begin
@@ -91,6 +93,7 @@ module eu_2_top
     meta_ff.br_tag  <= rr_ex.payload.br_tag;
     meta_ff.rob_idx <= rr_ex.payload.rob_idx;
     meta_ff.pc      <= rr_ex.payload.pc;
+    meta_ff.ftq_idx <= rr_ex.payload.ftq_idx;
   end
 
 endmodule
