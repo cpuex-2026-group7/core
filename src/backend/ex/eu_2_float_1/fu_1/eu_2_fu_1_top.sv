@@ -5,11 +5,11 @@ module eu_2_fu_1_top
   import types::*;
   import uop_types::*;
 (
-  input wire logic   clk,
-  input wire word_t  rs1_val,
-  input wire word_t  rs2_val,
+  input wire logic clk,
+  input wire word_t rs1_val,
+  input wire word_t rs2_val,
   input wire fu_op_t fu_op,
-  input wire word_t  imm,  // ex_topで符号拡張したもの
+  input wire word_t imm,  // ex_topで符号拡張したもの
 
   output word_t result
 );
@@ -51,12 +51,13 @@ module eu_2_fu_1_top
     .result(fmul_result)
   );
 
+  // [3:2]は即値形式
   always_comb begin
-    case (fu_op_ff)
-      FU_OP_FLI:  result = fli_result;
-      FU_OP_FLHI: result = flhi_result;
-      FU_OP_FMUL: result = fmul_result;
-      default:    result = fcsign_result;
+    case (fu_op_ff[3:2])
+      2'b00:   result = fli_result;
+      2'b01:   result = flhi_result;
+      2'b10:   result = fcsign_result;
+      default: result = fmul_result;
     endcase
   end
 

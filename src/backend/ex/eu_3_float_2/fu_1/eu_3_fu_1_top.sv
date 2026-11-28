@@ -20,7 +20,7 @@ module eu_3_fu_1_top
   logic [STAGES-1:0] is_fsqrt_ff;
 
   always_ff @(posedge clk) begin
-    is_fsqrt_ff <= {is_fsqrt_ff[STAGES-2:0], fu_op == FU_OP_FSQRT};
+    is_fsqrt_ff <= {is_fsqrt_ff[STAGES-2:0], !fu_op[2]};  // fsqrt 1010, fadd 1100, fsub 1101
   end
 
   word_t fadd_result;
