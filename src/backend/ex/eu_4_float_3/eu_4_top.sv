@@ -24,7 +24,7 @@ module eu_4_top
 );
 
   // 入口のFFから結果が出るまでのFFの段数
-  localparam int STAGES = int'(LAT_FDIV) + 1;
+  localparam int STAGES = 3;
 
   typedef struct packed {
     logic     valid;

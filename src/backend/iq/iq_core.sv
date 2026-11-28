@@ -67,27 +67,20 @@ module iq_core
   endfunction
 
   // まだwakeupされてないソースにだけ当てる
-  // !countingのときはcnt=0の前提
   function automatic src_reg_t apply_wakeup(input src_reg_t r, input bit use_i, input bit use_f);
     src_reg_t ret = r;
     logic is_i = !use_f || r.preg.typ == PREG_TYPE_I;
     logic is_f = !use_i || r.preg.typ == PREG_TYPE_F;
     // iのwakeupを見る
-    if (use_i && is_i && !r.st.counting) begin
+    if (use_i && is_i && !r.ready) begin
       for (int i = 0; i < I_WAKEUP_W; i++) begin
-        if (coming_i_wakeup[i].valid && coming_i_wakeup[i].preg.idx == r.preg.idx) begin
-          ret.st.counting |= 1'b1;
-          ret.st.cnt |= coming_i_wakeup[i].latency;
-        end
+        if (coming_i_wakeup[i].valid && coming_i_wakeup[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
       end
     end
     // fのwakeupを見る
-    if (use_f && is_f && !r.st.counting) begin
+    if (use_f && is_f && !r.ready) begin
       for (int i = 0; i < F_WAKEUP_W; i++) begin
-        if (coming_f_wakeup[i].valid && coming_f_wakeup[i].preg.idx == r.preg.idx) begin
-          ret.st.counting |= 1'b1;
-          ret.st.cnt |= coming_f_wakeup[i].latency;
-        end
+        if (coming_f_wakeup[i].valid && coming_f_wakeup[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
       end
     end
     return ret;
@@ -164,7 +157,7 @@ module iq_core
     .older(older)
   );
 
-  // 両方wakeup済みでカウントも終わってたらready
+  // 両方wakeup済みならready
   logic [SIZE-1:0] ready;
   logic [1:0] part_ready[SIZE];  // SPLIT_ISSUE用。ready=|part_ready
   always_comb begin
@@ -231,7 +224,6 @@ module iq_core
       for (int j = 0; j < SIZE; j++) begin
         if (grant[i][j]) begin
           sending_wakeup[i].preg |= iq_ff[j].rd;
-          sending_wakeup[i].latency |= iq_ff[j].lat;
           sending_wakeup[i].valid |= (!SLOW_WAKEUP_FU[i][iq_ff[j].dest_fu] && iq_ff[j].rd.typ != PREG_TYPE_NONE);
         end
       end
@@ -256,11 +248,8 @@ module iq_core
   );
 
   always_comb begin
-    // カウントダウンしてからwakeup
     n_iq_ff = iq_ff;
     for (int i = 0; i < SIZE; i++) begin
-      if (iq_ff[i].rs1.st.counting && iq_ff[i].rs1.st.cnt > 0) n_iq_ff[i].rs1.st.cnt = iq_ff[i].rs1.st.cnt - 1;
-      if (iq_ff[i].rs2.st.counting && iq_ff[i].rs2.st.cnt > 0) n_iq_ff[i].rs2.st.cnt = iq_ff[i].rs2.st.cnt - 1;
       n_iq_ff[i].rs1 = apply_wakeup(n_iq_ff[i].rs1, RS1_I, RS1_F);
       n_iq_ff[i].rs2 = apply_wakeup(n_iq_ff[i].rs2, RS2_I, RS2_F);
       n_iq_ff[i].brmask = apply_br_resolve(iq_ff[i].brmask, br_update_ff);
@@ -269,12 +258,7 @@ module iq_core
     // dispatch 同じサイクルのwakeupと分岐も当てる
     for (int i = 0; i < DISP_W; i++) begin
       if (alloc_valid[i]) begin
-        // disp_entryにもcnt-1をあてる
         n_iq_ff[alloc_slot[i]] = disp_entry[i];
-        if (disp_entry[i].rs1.st.counting && disp_entry[i].rs1.st.cnt > 0)
-          n_iq_ff[alloc_slot[i]].rs1.st.cnt = disp_entry[i].rs1.st.cnt - 1;
-        if (disp_entry[i].rs2.st.counting && disp_entry[i].rs2.st.cnt > 0)
-          n_iq_ff[alloc_slot[i]].rs2.st.cnt = disp_entry[i].rs2.st.cnt - 1;
         n_iq_ff[alloc_slot[i]].rs1 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs1, RS1_I, RS1_F);
         n_iq_ff[alloc_slot[i]].rs2 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs2, RS2_I, RS2_F);
         n_iq_ff[alloc_slot[i]].brmask = apply_br_resolve(disp_entry[i].brmask, br_update_ff);
@@ -368,8 +352,8 @@ module iq_core
       end
     end else begin
       for (int i = 0; i < SIZE; i++) begin
-        rs1_ready_ff[i] <= n_iq_ff[i].rs1.st.counting && n_iq_ff[i].rs1.st.cnt == 0;
-        rs2_ready_ff[i] <= n_iq_ff[i].rs2.st.counting && n_iq_ff[i].rs2.st.cnt == 0;
+        rs1_ready_ff[i] <= n_iq_ff[i].rs1.ready;
+        rs2_ready_ff[i] <= n_iq_ff[i].rs2.ready;
       end
     end
   end

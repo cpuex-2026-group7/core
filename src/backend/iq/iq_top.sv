@@ -54,30 +54,31 @@ module iq_top
 
   // MEMはissue時にwakeupを出さない(slow_wakeupで来る)
   wakeup_t int_wakeup[1];
-  wakeup_t fpu_wakeup[3];  // {F短, F長, F超長}
+  wakeup_t fpu_wakeup[3];  // {F1, F2, F3}
 
-  // ALUはIにしかならないのでそのまま入れる。F短はIかFかなし、F長とF超長はFかなし
+  // ALUはIにしかならないのでそのまま入れる。F1はIかFかなし、F2とF3はFかなし
   localparam int I_WAKEUP_W = 3;
   localparam int F_WAKEUP_W = 4;
   wakeup_t i_wakeup[I_WAKEUP_W];
   wakeup_t f_wakeup[F_WAKEUP_W];
 
-  src_state_t disp_rs1_st_int[DISPATCH_W_INT];
-  src_state_t disp_rs2_st_int[DISPATCH_W_INT];
-  src_state_t disp_rs1_st_mem[DISPATCH_W_MEM];
-  src_state_t disp_rs2_st_mem[DISPATCH_W_MEM];
-  src_state_t disp_rs1_st_fpu[DISPATCH_W_FPU];
-  src_state_t disp_rs2_st_fpu[DISPATCH_W_FPU];
+  logic disp_rs1_ready_int[DISPATCH_W_INT];
+  logic disp_rs2_ready_int[DISPATCH_W_INT];
+  logic disp_rs1_ready_mem[DISPATCH_W_MEM];
+  logic disp_rs2_ready_mem[DISPATCH_W_MEM];
+  logic disp_rs1_ready_fpu[DISPATCH_W_FPU];
+  logic disp_rs2_ready_fpu[DISPATCH_W_FPU];
 
-  // F長(全部2サイクル)とF超長(3サイクル)はcnt-1して1サイクルずらす (タイミングの都合)
-  wakeup_t fpu_long_wakeup_ff;
-  wakeup_t fpu_very_long_wakeup_ff;
+  localparam int WAKEUP_DELAY_1 = 1;
+  localparam int WAKEUP_DELAY_2 = 2;
+  wakeup_t fpu_long_wakeup_ff[WAKEUP_DELAY_1];
+  wakeup_t fpu_very_long_wakeup_ff[WAKEUP_DELAY_2];
 
-  src_state_t i_preg_state[I_PREG_NUM];
-  src_state_t f_preg_state[F_PREG_NUM];
+  logic i_preg_ready[I_PREG_NUM];
+  logic f_preg_ready[F_PREG_NUM];
 
-  src_state_t n_i_preg_state[I_PREG_NUM];
-  src_state_t n_f_preg_state[F_PREG_NUM];
+  logic n_i_preg_ready[I_PREG_NUM];
+  logic n_f_preg_ready[F_PREG_NUM];
 
   iq_int #(
     .SIZE(SIZE_INT),
@@ -92,8 +93,8 @@ module iq_top
     // dispatch
     .disp_valid(disp_valid_int),
     .disp_uop(disp_uop_int),
-    .disp_rs1_st(disp_rs1_st_int),
-    .disp_rs2_st(disp_rs2_st_int),
+    .disp_rs1_ready(disp_rs1_ready_int),
+    .disp_rs2_ready(disp_rs2_ready_int),
     .disp_full(disp_full_int),
 
     // wakeup bus
@@ -122,8 +123,8 @@ module iq_top
     // dispatch
     .disp_valid(disp_valid_mem),
     .disp_uop(disp_uop_mem),
-    .disp_rs1_st(disp_rs1_st_mem),
-    .disp_rs2_st(disp_rs2_st_mem),
+    .disp_rs1_ready(disp_rs1_ready_mem),
+    .disp_rs2_ready(disp_rs2_ready_mem),
     .disp_full(disp_full_mem),
 
     // wakeup bus
@@ -153,8 +154,8 @@ module iq_top
     // dispatch
     .disp_valid(disp_valid_fpu),
     .disp_uop(disp_uop_fpu),
-    .disp_rs1_st(disp_rs1_st_fpu),
-    .disp_rs2_st(disp_rs2_st_fpu),
+    .disp_rs1_ready(disp_rs1_ready_fpu),
+    .disp_rs2_ready(disp_rs2_ready_fpu),
     .disp_full(disp_full_fpu),
 
     // wakeup bus
@@ -182,14 +183,14 @@ module iq_top
 
     f_wakeup[0] = type_check(slow_wakeup_mem, PREG_TYPE_F);
     f_wakeup[1] = type_check(fpu_wakeup[0], PREG_TYPE_F);
-    f_wakeup[2] = fpu_long_wakeup_ff;
-    f_wakeup[3] = fpu_very_long_wakeup_ff;
+    f_wakeup[2] = fpu_long_wakeup_ff[WAKEUP_DELAY_1-1];
+    f_wakeup[3] = fpu_very_long_wakeup_ff[WAKEUP_DELAY_2-1];
   end
 
-  function automatic src_state_t get_preg_state(input preg_t preg);
-    if (preg.typ == PREG_TYPE_I) return i_preg_state[preg.idx];
-    else if (preg.typ == PREG_TYPE_F) return f_preg_state[preg.idx];
-    else return '{counting: 1'b1, cnt: '0};
+  function automatic logic get_preg_ready(input preg_t preg);
+    if (preg.typ == PREG_TYPE_I) return i_preg_ready[preg.idx];
+    else if (preg.typ == PREG_TYPE_F) return f_preg_ready[preg.idx];
+    else return 1'b1;
   endfunction
 
   // 同じサイクルにdispatchされたrdとrsの依存を検知
@@ -209,126 +210,91 @@ module iq_top
 
   always_comb begin
     for (int i = 0; i < DISPATCH_W_INT; i++) begin
-      disp_rs1_st_int[i] = get_preg_state(disp_uop_int[i].rs1);
-      if (block_dispatched_rd(disp_uop_int[i].rs1)) disp_rs1_st_int[i] = '{counting: 1'b0, cnt: '0};
-      disp_rs2_st_int[i] = get_preg_state(disp_uop_int[i].rs2);
-      if (block_dispatched_rd(disp_uop_int[i].rs2)) disp_rs2_st_int[i] = '{counting: 1'b0, cnt: '0};
+      disp_rs1_ready_int[i] = get_preg_ready(disp_uop_int[i].rs1);
+      if (block_dispatched_rd(disp_uop_int[i].rs1)) disp_rs1_ready_int[i] = 1'b0;
+      disp_rs2_ready_int[i] = get_preg_ready(disp_uop_int[i].rs2);
+      if (block_dispatched_rd(disp_uop_int[i].rs2)) disp_rs2_ready_int[i] = 1'b0;
     end
     for (int i = 0; i < DISPATCH_W_MEM; i++) begin
-      disp_rs1_st_mem[i] = get_preg_state(disp_uop_mem[i].rs1);
-      if (block_dispatched_rd(disp_uop_mem[i].rs1)) disp_rs1_st_mem[i] = '{counting: 1'b0, cnt: '0};
-      disp_rs2_st_mem[i] = get_preg_state(disp_uop_mem[i].rs2);
-      if (block_dispatched_rd(disp_uop_mem[i].rs2)) disp_rs2_st_mem[i] = '{counting: 1'b0, cnt: '0};
+      disp_rs1_ready_mem[i] = get_preg_ready(disp_uop_mem[i].rs1);
+      if (block_dispatched_rd(disp_uop_mem[i].rs1)) disp_rs1_ready_mem[i] = 1'b0;
+      disp_rs2_ready_mem[i] = get_preg_ready(disp_uop_mem[i].rs2);
+      if (block_dispatched_rd(disp_uop_mem[i].rs2)) disp_rs2_ready_mem[i] = 1'b0;
     end
     for (int i = 0; i < DISPATCH_W_FPU; i++) begin
-      disp_rs1_st_fpu[i] = get_preg_state(disp_uop_fpu[i].rs1);
-      if (block_dispatched_rd(disp_uop_fpu[i].rs1)) disp_rs1_st_fpu[i] = '{counting: 1'b0, cnt: '0};
-      disp_rs2_st_fpu[i] = get_preg_state(disp_uop_fpu[i].rs2);
-      if (block_dispatched_rd(disp_uop_fpu[i].rs2)) disp_rs2_st_fpu[i] = '{counting: 1'b0, cnt: '0};
+      disp_rs1_ready_fpu[i] = get_preg_ready(disp_uop_fpu[i].rs1);
+      if (block_dispatched_rd(disp_uop_fpu[i].rs1)) disp_rs1_ready_fpu[i] = 1'b0;
+      disp_rs2_ready_fpu[i] = get_preg_ready(disp_uop_fpu[i].rs2);
+      if (block_dispatched_rd(disp_uop_fpu[i].rs2)) disp_rs2_ready_fpu[i] = 1'b0;
     end
   end
 
   always_comb begin
     // I PREG
     for (int i = 0; i < I_PREG_NUM; i++) begin
-      n_i_preg_state[i] = i_preg_state[i];
-      if (i_preg_state[i].counting) begin
-        if (i_preg_state[i].cnt > 0) begin
-          n_i_preg_state[i].cnt = i_preg_state[i].cnt - 1;
-        end
-      end else begin
-        // wakeupが来たらカウント開始
-        // !countingのときはcnt=0の前提
-        for (int j = 0; j < I_WAKEUP_W; j++) begin
-          if (i_wakeup[j].valid && i_wakeup[j].preg.idx == preg_idx_t'(i)) begin
-            n_i_preg_state[i].counting |= 1'b1;
-            n_i_preg_state[i].cnt |= i_wakeup[j].latency;
-          end
-        end
+      n_i_preg_ready[i] = i_preg_ready[i];
+      for (int j = 0; j < I_WAKEUP_W; j++) begin
+        if (i_wakeup[j].valid && i_wakeup[j].preg.idx == preg_idx_t'(i)) n_i_preg_ready[i] = 1'b1;
       end
       // dispatchのrdを結果待ちでマーク
       for (int j = 0; j < DISPATCH_W_INT; j++) begin
-        if (disp_valid_int[j] && disp_uop_int[j].rd.typ == PREG_TYPE_I && disp_uop_int[j].rd.idx == preg_idx_t'(i)) begin
-          n_i_preg_state[i].counting = 1'b0;
-          n_i_preg_state[i].cnt = '0;
-        end
+        if (disp_valid_int[j] && disp_uop_int[j].rd.typ == PREG_TYPE_I && disp_uop_int[j].rd.idx == preg_idx_t'(i))
+          n_i_preg_ready[i] = 1'b0;
       end
       for (int j = 0; j < DISPATCH_W_MEM; j++) begin
-        if (disp_valid_mem[j] && disp_uop_mem[j].rd.typ == PREG_TYPE_I && disp_uop_mem[j].rd.idx == preg_idx_t'(i)) begin
-          n_i_preg_state[i].counting = 1'b0;
-          n_i_preg_state[i].cnt = '0;
-        end
+        if (disp_valid_mem[j] && disp_uop_mem[j].rd.typ == PREG_TYPE_I && disp_uop_mem[j].rd.idx == preg_idx_t'(i))
+          n_i_preg_ready[i] = 1'b0;
       end
       for (int j = 0; j < DISPATCH_W_FPU; j++) begin
-        if (disp_valid_fpu[j] && disp_uop_fpu[j].rd.typ == PREG_TYPE_I && disp_uop_fpu[j].rd.idx == preg_idx_t'(i)) begin
-          n_i_preg_state[i].counting = 1'b0;
-          n_i_preg_state[i].cnt = '0;
-        end
+        if (disp_valid_fpu[j] && disp_uop_fpu[j].rd.typ == PREG_TYPE_I && disp_uop_fpu[j].rd.idx == preg_idx_t'(i))
+          n_i_preg_ready[i] = 1'b0;
       end
     end
     // F PREG
     for (int i = 0; i < F_PREG_NUM; i++) begin
-      n_f_preg_state[i] = f_preg_state[i];
-      if (f_preg_state[i].counting) begin
-        if (f_preg_state[i].cnt > 0) begin
-          n_f_preg_state[i].cnt = f_preg_state[i].cnt - 1;
-        end
-      end else begin
-        // !countingのときはcnt=0の前提
-        for (int j = 0; j < F_WAKEUP_W; j++) begin
-          if (f_wakeup[j].valid && f_wakeup[j].preg.idx == preg_idx_t'(i)) begin
-            n_f_preg_state[i].counting |= 1'b1;
-            n_f_preg_state[i].cnt |= f_wakeup[j].latency;
-          end
-        end
+      n_f_preg_ready[i] = f_preg_ready[i];
+      for (int j = 0; j < F_WAKEUP_W; j++) begin
+        if (f_wakeup[j].valid && f_wakeup[j].preg.idx == preg_idx_t'(i)) n_f_preg_ready[i] = 1'b1;
       end
       for (int j = 0; j < DISPATCH_W_INT; j++) begin
-        if (disp_valid_int[j] && disp_uop_int[j].rd.typ == PREG_TYPE_F && disp_uop_int[j].rd.idx == preg_idx_t'(i)) begin
-          n_f_preg_state[i].counting = 1'b0;
-          n_f_preg_state[i].cnt = '0;
-        end
+        if (disp_valid_int[j] && disp_uop_int[j].rd.typ == PREG_TYPE_F && disp_uop_int[j].rd.idx == preg_idx_t'(i))
+          n_f_preg_ready[i] = 1'b0;
       end
       for (int j = 0; j < DISPATCH_W_MEM; j++) begin
-        if (disp_valid_mem[j] && disp_uop_mem[j].rd.typ == PREG_TYPE_F && disp_uop_mem[j].rd.idx == preg_idx_t'(i)) begin
-          n_f_preg_state[i].counting = 1'b0;
-          n_f_preg_state[i].cnt = '0;
-        end
+        if (disp_valid_mem[j] && disp_uop_mem[j].rd.typ == PREG_TYPE_F && disp_uop_mem[j].rd.idx == preg_idx_t'(i))
+          n_f_preg_ready[i] = 1'b0;
       end
       for (int j = 0; j < DISPATCH_W_FPU; j++) begin
-        if (disp_valid_fpu[j] && disp_uop_fpu[j].rd.typ == PREG_TYPE_F && disp_uop_fpu[j].rd.idx == preg_idx_t'(i)) begin
-          n_f_preg_state[i].counting = 1'b0;
-          n_f_preg_state[i].cnt = '0;
-        end
+        if (disp_valid_fpu[j] && disp_uop_fpu[j].rd.typ == PREG_TYPE_F && disp_uop_fpu[j].rd.idx == preg_idx_t'(i))
+          n_f_preg_ready[i] = 1'b0;
       end
     end
   end
 
   always_ff @(posedge clk) begin
-    fpu_long_wakeup_ff <= fpu_wakeup[1];
-    fpu_long_wakeup_ff.latency <= fpu_wakeup[1].latency - 1;
-    fpu_very_long_wakeup_ff <= fpu_wakeup[2];
-    fpu_very_long_wakeup_ff.latency <= fpu_wakeup[2].latency - 1;
+    fpu_long_wakeup_ff[0] <= fpu_wakeup[1];
+    for (int i = 1; i < WAKEUP_DELAY_1; i++) fpu_long_wakeup_ff[i] <= fpu_long_wakeup_ff[i-1];
+    fpu_very_long_wakeup_ff[0] <= fpu_wakeup[2];
+    for (int i = 1; i < WAKEUP_DELAY_2; i++) fpu_very_long_wakeup_ff[i] <= fpu_very_long_wakeup_ff[i-1];
     if (rst || flush) begin
-      fpu_long_wakeup_ff.valid <= 1'b0;
-      fpu_very_long_wakeup_ff.valid <= 1'b0;
+      for (int i = 0; i < WAKEUP_DELAY_1; i++) fpu_long_wakeup_ff[i].valid <= 1'b0;
+      for (int i = 0; i < WAKEUP_DELAY_2; i++) fpu_very_long_wakeup_ff[i].valid <= 1'b0;
     end
   end
 
   always_ff @(posedge clk) begin
     for (int i = 0; i < I_PREG_NUM; i++) begin
       if (rst || flush) begin
-        i_preg_state[i].counting <= 1'b1;
-        i_preg_state[i].cnt <= '0;
+        i_preg_ready[i] <= 1'b1;
       end else begin
-        i_preg_state[i] <= n_i_preg_state[i];
+        i_preg_ready[i] <= n_i_preg_ready[i];
       end
     end
     for (int i = 0; i < F_PREG_NUM; i++) begin
       if (rst || flush) begin
-        f_preg_state[i].counting <= 1'b1;
-        f_preg_state[i].cnt <= '0;
+        f_preg_ready[i] <= 1'b1;
       end else begin
-        f_preg_state[i] <= n_f_preg_state[i];
+        f_preg_ready[i] <= n_f_preg_ready[i];
       end
     end
   end

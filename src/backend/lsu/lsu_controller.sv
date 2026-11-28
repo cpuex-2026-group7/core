@@ -213,7 +213,7 @@ module lsu_controller
     end
   end
 
-  assign slow_wakeup_mem = wakeup_t'{valid: wb_mem.valid, preg: wb_mem.rd, latency: LAT_FAST};
+  assign slow_wakeup_mem = wakeup_t'{valid: wb_mem.valid, preg: wb_mem.rd};
 
   // LDQへ報告
   always_comb begin

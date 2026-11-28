@@ -21,8 +21,8 @@ module iq_mem
   // dispatch
   input wire logic disp_valid[DISP_W],
   input wire disp_uop_t disp_uop[DISP_W],
-  input wire src_state_t disp_rs1_st[DISP_W],
-  input wire src_state_t disp_rs2_st[DISP_W],
+  input wire logic disp_rs1_ready[DISP_W],
+  input wire logic disp_rs2_ready[DISP_W],
   output logic disp_full,
 
   // wakeup bus
@@ -49,10 +49,9 @@ module iq_mem
       to_issue_part[i] = disp_uop[i].is_store ? 2'b11 : 2'b01;
       disp_entry[i].rd = disp_uop[i].rd;
       disp_entry[i].rs1.preg = disp_uop[i].rs1;
-      disp_entry[i].rs1.st = disp_rs1_st[i];
+      disp_entry[i].rs1.ready = disp_rs1_ready[i];
       disp_entry[i].rs2.preg = disp_uop[i].rs2;
-      disp_entry[i].rs2.st = disp_rs2_st[i];
-      disp_entry[i].lat = disp_uop[i].lat;
+      disp_entry[i].rs2.ready = disp_rs2_ready[i];
       disp_entry[i].dest_eu = disp_uop[i].dest_eu;
       disp_entry[i].dest_fu = disp_uop[i].dest_fu;
       disp_entry[i].brmask = disp_uop[i].brmask;
