@@ -30,6 +30,7 @@ module eu_0_top
   typedef struct packed {
     logic     valid;
     logic     is_br;
+    dest_fu_t dest_fu;
     preg_t    rd;
     brmask_t  brmask;
     br_tag_t  br_tag;
@@ -42,6 +43,7 @@ module eu_0_top
   meta_t meta_ff;
 
   word_t fu_0_result;
+  word_t fu_1_result;
   logic  fu_0_taken;
   pc_t   fu_0_target;
   logic  fu_0_mispredict;
@@ -60,6 +62,15 @@ module eu_0_top
     .mispredict(fu_0_mispredict)
   );
 
+  eu_0_fu_1_top u_fu_1 (
+    .clk(clk),
+    .rs1_val(rr_ex.common.rs1_val),
+    .rs2_val(rr_ex.common.rs2_val),
+    .fu_op(rr_ex.payload.fu_op),
+    .imm(imm),
+    .result(fu_1_result)
+  );
+
   // 今FFにあるbr_updateとflushを当てたmeta
   meta_t n_meta;
 
@@ -71,7 +82,7 @@ module eu_0_top
 
   assign to_wb_i.valid        = n_meta.valid;
   assign to_wb_i.rd           = n_meta.rd;
-  assign to_wb_i.value        = fu_0_result;
+  assign to_wb_i.value        = (meta_ff.dest_fu == FU_IBR) ? fu_0_result : fu_1_result;
   assign to_wb_i.rob_idx      = n_meta.rob_idx;
 
   assign br_result.valid      = n_meta.valid & n_meta.is_br;
@@ -87,7 +98,8 @@ module eu_0_top
   // meta_ffの更新
   always_ff @(posedge clk) begin
     meta_ff.valid   <= !rst & rr_ex.common.valid;
-    meta_ff.is_br   <= rr_ex.payload.fu_op[3:2] == 2'b00 || rr_ex.payload.fu_op == FU_OP_JALR;
+    meta_ff.is_br   <= rr_ex.common.dest_fu == FU_IBR && rr_ex.payload.fu_op[3];  // jal以外
+    meta_ff.dest_fu <= rr_ex.common.dest_fu;
     meta_ff.rd      <= rr_ex.common.rd;
     meta_ff.brmask  <= rr_ex.common.brmask;
     meta_ff.br_tag  <= rr_ex.payload.br_tag;
