@@ -21,7 +21,8 @@ module eu_2_top
   input wire br_update_t br_update_ff,
 
   // RFへ
-  output ex_wb_t to_wb,
+  output ex_wb_t to_wb_f,  // FU0とFU1(Fかなし)
+  output ex_wb_t to_wb_i,  // FU2(I)
 
   // 全体へ
   output br_result_t br_result
@@ -41,7 +42,8 @@ module eu_2_top
   // FUの段数(1段)分のmeta
   meta_t meta_ff;
 
-  word_t fu_0_result;
+  word_t fu_1_result;
+  word_t fu_2_result;
   logic  fu_0_taken;
   pc_t   fu_0_target;
   logic  fu_0_mispredict;
@@ -54,10 +56,24 @@ module eu_2_top
     .imm(imm),
     .pc(rr_ex.payload.pc),
     .predict_pc(rr_ex.payload.predict_pc),
-    .result(fu_0_result),
     .taken(fu_0_taken),
     .target(fu_0_target),
     .mispredict(fu_0_mispredict)
+  );
+
+  eu_2_fu_1_top u_fu_1 (
+    .clk(clk),
+    .rs1_val(rr_ex.common.rs1_val),
+    .rs2_val(rr_ex.common.rs2_val),
+    .fu_op(rr_ex.payload.fu_op),
+    .imm(imm),
+    .result(fu_1_result)
+  );
+
+  eu_2_fu_2_top u_fu_2 (
+    .clk(clk),
+    .rs1_val(rr_ex.common.rs1_val),
+    .result(fu_2_result)
   );
 
   // 今FFにあるbr_updateとflushを当てたmeta
@@ -69,10 +85,15 @@ module eu_2_top
     n_meta.brmask = apply_br_resolve(meta_ff.brmask, br_update_ff);
   end
 
-  assign to_wb.valid          = n_meta.valid;
-  assign to_wb.rd             = n_meta.rd;
-  assign to_wb.value          = fu_0_result;
-  assign to_wb.rob_idx        = n_meta.rob_idx;
+  assign to_wb_f.valid        = n_meta.valid & (n_meta.rd.typ != PREG_TYPE_I);
+  assign to_wb_f.rd           = n_meta.rd;
+  assign to_wb_f.value        = fu_1_result;
+  assign to_wb_f.rob_idx      = n_meta.rob_idx;
+
+  assign to_wb_i.valid        = n_meta.valid & (n_meta.rd.typ == PREG_TYPE_I);
+  assign to_wb_i.rd           = n_meta.rd;
+  assign to_wb_i.value        = fu_2_result;
+  assign to_wb_i.rob_idx      = n_meta.rob_idx;
 
   assign br_result.valid      = n_meta.valid & n_meta.is_br;
   assign br_result.mispredict = fu_0_mispredict;
