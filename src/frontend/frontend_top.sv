@@ -2,7 +2,6 @@
 `default_nettype none
 
 // todo: package内のlocalparamまわり、よくなさそうなのでどうにかする
-// todo: RASの巻き戻しをどうするか
 
 module frontend_top #(
     parameter int FETCH_W = 2,
@@ -37,6 +36,7 @@ module frontend_top #(
 
     // load violation
     input wire logic excp,
+    input wire types::pc_t excp_pc,
 
     // from commit
     input wire frontend_pkg::gshare_idx_t gshare_upd_idx,
@@ -58,7 +58,7 @@ module frontend_top #(
   logic branch_taken;
 
   types::pc_t next_pc;
-  assign next_pc = ber ? ber_target_pc : target_pc;
+  assign next_pc = excp ? excp_pc : (ber ? ber_target_pc : target_pc);
 
   always_ff @(posedge clk) begin : update_fetch_pcs
     if (rst) begin
@@ -105,7 +105,7 @@ module frontend_top #(
 
   logic frontend_stall;
   assign frontend_stall =
-    !ber &&
+    !excp && !ber &&
     (req_stall ||
       (|instr_valid && !(fetchq_ready && ftq_ready && brtag_ready)));
   assign fetch_en = !frontend_stall;
@@ -115,6 +115,24 @@ module frontend_top #(
 
   // output of ftq
   frontend_pkg::ftq_data_t ftq_resp_redirect;
+
+  // Record per br_tag whether the branch is a non-ret JALR (only these train BTB).
+  logic [MAX_BR-1:0] brtag_is_jalr_nonret;
+  always_ff @(posedge clk) begin : update_brtag_is_jalr_nonret
+    if (rst || excp) begin
+      brtag_is_jalr_nonret <= '0;
+    end else if (fire_instr) begin
+      for (int i = 0; i < FETCH_W; i++) begin
+        if (alive_branch_mask[i]) begin
+          brtag_is_jalr_nonret[brtag_resp[i]] <=
+              (brdec_resp.branch_types[i] == frontend_pkg::BR_JALR) && !brdec_resp.ret[i];
+        end
+      end
+    end
+  end
+
+  logic btb_update_en;
+  assign btb_update_en = !excp && ber && brtag_is_jalr_nonret[br_update.tag];
 
   btb #(
       .FETCH_W(FETCH_W),
@@ -126,51 +144,57 @@ module frontend_top #(
       .en(!frontend_stall),
       .pc(fetch_pcs[0]),
       .resp(btb_resp),
-      .update_en(ber),
-      .btb_update('{pc: ftq_resp_redirect.pc, valid: ber, target: ber_target_pc})
+      .update_en(btb_update_en),
+      .btb_update('{pc: ftq_resp_redirect.pc, valid: 1'b1, target: ber_target_pc})
   );
 
   // output from br_checker
-  logic is_call;
-  logic is_ret;
+  logic [FETCH_W-1:0] call_mask;
+  logic [FETCH_W-1:0] ret_mask;
+  types::pc_t call_ret_pcs[FETCH_W];
 
   types::pc_t ras_target;
 
   ras #(
-      .RAS_SIZE(RAS_SIZE)
+      .RAS_SIZE(RAS_SIZE),
+      .MAX_BR(MAX_BR),
+      .FETCH_W(FETCH_W)
   ) u_ras (
       .clk(clk),
       .rst(rst),
-      .ras_push(fire_instr && is_call),
-      .ras_push_pc(target_pc),
-      .ras_pop(fire_instr && is_ret),
+      .ras_push(fire_instr ? call_mask : '0),
+      .ras_push_pc(call_ret_pcs),
+      .ras_pop(fire_instr ? ret_mask : '0),
+      .snap_push(fire_instr ? alive_branch_mask : '0),
+      .snap_push_tag(brtag_resp),
+      .snap_recov(ber),
+      .snap_recov_tag(br_update.tag),
+      .comm_recov(excp),
       .ras_target(ras_target)
   );
 
   logic [GHR_ENTRY-1:0] ghr;
 
   // output from br_checker
-  logic [$clog2(FETCH_W+1)-1:0] alive_branch_count;
+  logic [FETCH_W-1:0] cond_branch_mask;
   logic [FETCH_W-1:0] takens;
-
-  logic [$clog2(MAX_BR)-1:0] snap_push_idx;
 
   ghr #(
       .GHR_ENTRY(GHR_ENTRY),
-      .MAX_BR(MAX_BR)
+      .MAX_BR(MAX_BR),
+      .FETCH_W(FETCH_W)
   ) u_ghr (
       .clk(clk),
       .rst(rst),
       .ghr(ghr),
-      .ghr_push_spec('{
-          size:  fire_instr ? alive_branch_count : '0,
-          taken: fire_instr ? takens : '0
-      }),
+      .spec_valid(fire_instr ? cond_branch_mask : '0),
+      .spec_taken(takens),
       .ghr_push_comm(ghr_push_comm),
-      .snap_push(fire_instr && |alive_branch_mask),
-      .snap_push_idx(snap_push_idx),
-      .snap_recov(br_update.mispredict),
-      .snap_recov_idx(ftq_resp_redirect.bp_data.ghr_snap_idx),
+      .snap_push(fire_instr ? alive_branch_mask : '0),
+      .snap_push_tag(brtag_resp),
+      .snap_recov(ber),
+      .snap_recov_tag(br_update.tag),
+      .snap_recov_taken(br_update.taken),
       .comm_recov(excp)
   );
 
@@ -222,10 +246,11 @@ module frontend_top #(
       .predict_pcs(predict_pcs),
       .br_type(br_type),
       .alive_branch_mask(alive_branch_mask),
-      .alive_branch_count(alive_branch_count),
+      .cond_branch_mask(cond_branch_mask),
       .takens(takens),
-      .is_call(is_call),
-      .is_ret(is_ret)
+      .call_mask(call_mask),
+      .ret_mask(ret_mask),
+      .call_ret_pcs(call_ret_pcs)
   );
 
   ooo_types::br_tag_t brtag_resp[FETCH_W];
@@ -237,7 +262,7 @@ module frontend_top #(
       .FETCH_W(FETCH_W)
   ) u_brtag_mng (
       .clk(clk),
-      .rst(rst),
+      .rst(rst || excp),
       .req(alive_branch_mask),
       .alloc_en(fire_instr),
       .resp(brtag_resp),
@@ -282,7 +307,6 @@ module frontend_top #(
   frontend_pkg::ftq_data_t ftq_din;
   always_comb begin : calc_ftq_din
     ftq_din.pc = pcs_F1[0];
-    ftq_din.bp_data.ghr_snap_idx = snap_push_idx;
     ftq_din.bp_data.gshare_idx = bpd_resp.gshare_idx;
   end
 
@@ -290,7 +314,7 @@ module frontend_top #(
       .IDX_WIDTH(FTQ_IDX_WIDTH)
   ) u_ftq (
       .clk(clk),
-      .rst(rst),
+      .rst(rst || excp),
       .din(ftq_din),
       .push(fire_instr && |alive_branch_mask),
       .next_ftq_idx(ftq_next_idx),
@@ -299,7 +323,7 @@ module frontend_top #(
       .pop(ftq_pop),
       .full(ftq_full),
       .empty(ftq_empty),
-      .restore_en(ber),
+      .restore_en(!excp && ber),
       .restore_idx(br_update.ftq_idx)
   );
 

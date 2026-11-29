@@ -28,20 +28,23 @@ module br_checker #(
     output types::pc_t predict_pcs[FETCH_W],
     output frontend_pkg::branch_type_t br_type,  // bidxのbrtype
     output logic [FETCH_W-1:0] alive_branch_mask,
-    output logic [$clog2(FETCH_W+1)-1:0] alive_branch_count,  // alive_branch_maskの1の数
-    output logic [FETCH_W-1:0] takens, // alive_branch_maskのうちi番目のbranchがtakenかどうか
-    output logic is_call,
-    output logic is_ret
+    output logic [FETCH_W-1:0] cond_branch_mask,
+    output logic [FETCH_W-1:0] takens,  // cond_branch_maskの各レーンがtakenかどうか
+    output logic [FETCH_W-1:0] call_mask,
+    output logic [FETCH_W-1:0] ret_mask,
+    output types::pc_t call_ret_pcs[FETCH_W]
 );
 
   logic [FETCH_W-1:0] do_branch;
   logic [FETCH_W-1:0] is_branch;
+  logic [FETCH_W-1:0] is_cond_branch;
   logic [$clog2(FETCH_W)-1:0] bidx;
 
   assign instr_valid = valid ? ('1 >> (FETCH_W - bidx - 1)) : '0;
 
   always_comb begin : calc_do_branch
     for (int i = 0; i < FETCH_W; i++) begin
+      is_cond_branch[i] = 1'b0;
       unique case (brdec_resp.branch_types[i])
         frontend_pkg::BR_NONE: begin
           is_branch[i] = 1'b0;
@@ -49,6 +52,7 @@ module br_checker #(
         end
         frontend_pkg::BR_BRANCH: begin
           is_branch[i] = 1'b1;
+          is_cond_branch[i] = 1'b1;
           do_branch[i] = bpd_resp.taken[i];
         end
         frontend_pkg::BR_JAL: begin
@@ -65,6 +69,7 @@ module br_checker #(
 
   always_comb begin : calc_predict_pcs
     for (int i = 0; i < FETCH_W; i++) begin
+      call_ret_pcs[i] = pcs[i] + types::pc_t'(1);
       unique case (brdec_resp.branch_types[i])
         frontend_pkg::BR_NONE: predict_pcs[i] = pcs[i] + types::pc_t'(1);
         frontend_pkg::BR_BRANCH:
@@ -87,23 +92,17 @@ module br_checker #(
   assign branch_taken = valid && do_branch[bidx];
   assign target_pc = branch_taken ? predict_pcs[bidx] : pc_seq;
 
-  always_comb begin : calc_alive_branch_count
-    alive_branch_count = '0;
-    for (int i = 0; i < FETCH_W; i++) begin
-      if (alive_branch_mask[i]) alive_branch_count++;
-    end
-  end
-
   always_comb begin : calc_takens
     for (int i = 0; i < FETCH_W; i++) begin
-      takens[i] = alive_branch_mask[i] ? do_branch[i] : 1'b0;
+      takens[i] = cond_branch_mask[i] ? do_branch[i] : 1'b0;
     end
   end
 
   assign br_type = brdec_resp.branch_types[bidx];
   assign alive_branch_mask = instr_valid & is_branch;
-  assign is_call = |(instr_valid & brdec_resp.call);
-  assign is_ret = |(instr_valid & brdec_resp.ret);
+  assign cond_branch_mask = instr_valid & is_cond_branch;
+  assign call_mask = instr_valid & brdec_resp.call;
+  assign ret_mask = instr_valid & brdec_resp.ret;
 
 endmodule
 

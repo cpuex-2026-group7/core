@@ -1,7 +1,6 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// TODO need fix; save only JALR
 module btb
   import types::*;
 #(

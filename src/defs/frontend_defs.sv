@@ -34,7 +34,6 @@ package frontend_pkg;
   } pc_src_t;
 
   typedef struct packed {
-    logic [$clog2(MAX_BR)-1:0] ghr_snap_idx;
     gshare_idx_t gshare_idx;
   } ftq_bp_data_t;
   typedef struct packed {

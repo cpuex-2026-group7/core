@@ -2,15 +2,25 @@
 `default_nettype none
 
 module ras #(
-    parameter int RAS_SIZE = 8
+    parameter int RAS_SIZE = 8,
+    parameter int MAX_BR   = 8,
+    parameter int FETCH_W  = 2
 ) (
     input wire logic clk,
     input wire logic rst,
 
-    input wire logic ras_push,
-    input wire types::pc_t ras_push_pc,
+    input wire logic [FETCH_W-1:0] ras_push,
+    input wire types::pc_t ras_push_pc[FETCH_W],
+    input wire logic [FETCH_W-1:0] ras_pop,
 
-    input wire logic ras_pop,
+    input wire logic [FETCH_W-1:0] snap_push,
+    input wire ooo_types::br_tag_t snap_push_tag[FETCH_W],
+
+    input wire logic snap_recov,
+    input wire ooo_types::br_tag_t snap_recov_tag,
+
+    // load violation flush (committed call/ret tracking can replace reset when added)
+    input wire logic comm_recov,
 
     output types::pc_t ras_target
 );
@@ -19,36 +29,71 @@ module ras #(
   typedef logic [RAS_IDX_W-1:0] ras_idx_t;
   localparam ras_idx_t LAST_IDX = ras_idx_t'(RAS_SIZE - 1);
 
-  types::pc_t ras_entry[RAS_SIZE];
-  ras_idx_t ras_head;  // index of the current top-of-stack entry
-  ras_idx_t ras_head_next;
-  ras_idx_t ras_head_prev;
+  typedef struct packed {
+    ras_idx_t head;
+    types::pc_t [RAS_SIZE-1:0] entry;
+  } ras_state_t;
 
-  assign ras_head_next = (ras_head == LAST_IDX) ? '0 : ras_head + ras_idx_t'(1);
-  assign ras_head_prev = (ras_head == '0) ? LAST_IDX : ras_head - ras_idx_t'(1);
+  ras_state_t state;
+  ras_state_t snap[MAX_BR];
 
-  assign ras_target = ras_entry[ras_head];
+  function automatic ras_idx_t inc_idx(input ras_idx_t idx);
+    return (idx == LAST_IDX) ? '0 : (idx + ras_idx_t'(1));
+  endfunction
 
-  always_ff @(posedge clk) begin : update_ras
-    if (rst) begin
-      for (int i = 0; i < RAS_SIZE; i++) begin
-        ras_entry[i] <= '0;
-      end
-      ras_head <= LAST_IDX;
-    end else begin
-      unique case ({ras_push, ras_pop})
+  function automatic ras_idx_t dec_idx(input ras_idx_t idx);
+    return (idx == '0) ? LAST_IDX : (idx - ras_idx_t'(1));
+  endfunction
+
+  assign ras_target = state.entry[state.head];
+
+  ras_state_t state_after_lane[FETCH_W];
+  ras_state_t state_next;
+  always_comb begin : calc_next_state
+    ras_state_t cur;
+    cur = state;
+    for (int i = 0; i < FETCH_W; i++) begin
+      unique case ({ras_push[i], ras_pop[i]})
         2'b10: begin
-          ras_entry[ras_head_next] <= ras_push_pc;
-          ras_head <= ras_head_next;
+          cur.head = inc_idx(cur.head);
+          cur.entry[cur.head] = ras_push_pc[i];
         end
         2'b01: begin
-          ras_head <= ras_head_prev;
+          cur.head = dec_idx(cur.head);
         end
         2'b11: begin
-          ras_entry[ras_head] <= ras_push_pc;
+          cur.entry[cur.head] = ras_push_pc[i];
         end
         default: ;
       endcase
+      state_after_lane[i] = cur;
+    end
+    state_next = cur;
+  end
+
+  always_ff @(posedge clk) begin : update_ras
+    if (rst || comm_recov) begin
+      state.entry <= '0;
+      state.head  <= LAST_IDX;
+    end else if (snap_recov) begin
+      state <= snap[snap_recov_tag];
+    end else begin
+      state <= state_next;
+    end
+  end
+
+  always_ff @(posedge clk) begin : update_snap
+    if (rst || comm_recov) begin
+      for (int i = 0; i < MAX_BR; i++) begin
+        snap[i].entry <= '0;
+        snap[i].head  <= LAST_IDX;
+      end
+    end else if (!snap_recov) begin
+      for (int i = 0; i < FETCH_W; i++) begin
+        if (snap_push[i]) begin
+          snap[snap_push_tag[i]] <= state_after_lane[i];
+        end
+      end
     end
   end
 
