@@ -39,7 +39,6 @@ module frontend_top #(
     input wire types::pc_t excp_pc,
 
     // from commit
-    input wire frontend_pkg::gshare_idx_t gshare_upd_idx,
     input wire logic [FETCH_W-1:0] gshare_upd_taken,
     input wire logic [FETCH_W-1:0] gshare_upd_valid
 );
@@ -115,6 +114,7 @@ module frontend_top #(
 
   // output of ftq
   frontend_pkg::ftq_data_t ftq_resp_redirect;
+  frontend_pkg::ftq_data_t ftq_head_dout;
 
   // Record per br_tag whether the branch is a non-ret JALR (only these train BTB).
   logic [MAX_BR-1:0] brtag_is_jalr_nonret;
@@ -200,6 +200,7 @@ module frontend_top #(
 
   frontend_pkg::bpd_resp_t bpd_resp;
   gshare #(
+      .GHR_SIZE(GHR_ENTRY),
       .FETCH_W(FETCH_W)
   ) u_gshare (
       .clk(clk),
@@ -208,7 +209,7 @@ module frontend_top #(
       .req_pc(fetch_pcs[0]),
       .ghr(ghr),
       .resp(bpd_resp),
-      .upd_req_idx(gshare_upd_idx),
+      .upd_req_idx(ftq_head_dout.bp_data.gshare_idx),
       .upd_req_taken(gshare_upd_taken),
       .upd_req_valid(gshare_upd_valid)
   );
@@ -320,6 +321,7 @@ module frontend_top #(
       .next_ftq_idx(ftq_next_idx),
       .ftq_idx_req_redirect(br_update.ftq_idx),
       .ftq_resp_redirect(ftq_resp_redirect),
+      .ftq_head_dout(ftq_head_dout),
       .pop(ftq_pop),
       .full(ftq_full),
       .empty(ftq_empty),

@@ -19,6 +19,7 @@ module ftq #(
     input wire logic [IDX_WIDTH-1:0] ftq_idx_req_redirect,
     output frontend_pkg::ftq_data_t ftq_resp_redirect,
 
+    output frontend_pkg::ftq_data_t ftq_head_dout,
     input wire logic pop,
 
     output logic full,
@@ -33,6 +34,7 @@ module ftq #(
   frontend_pkg::ftq_data_t data[NENTRY];
 
   assign ftq_resp_redirect = data[ftq_idx_req_redirect];
+  assign ftq_head_dout = data[ptr_head];
 
   logic [IDX_WIDTH-1:0] ptr_head, ptr_tail, ptr_head_next, ptr_tail_next;
   assign ptr_head_next = ptr_head + IDX_WIDTH'(1);

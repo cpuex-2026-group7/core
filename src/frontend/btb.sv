@@ -27,12 +27,12 @@ module btb
   frontend_pkg::btb_idx_t pc_idx, btb_upd_idx;
   frontend_pkg::btb_tag_t pc_tag, btb_upd_tag;
 
-  function automatic frontend_pkg::btb_idx_t get_idx(input types::pc_t pc);
-    return pc[$clog2(BTB_ENTRY_SIZE)-1:0];
+  function automatic frontend_pkg::btb_idx_t get_idx(input types::pc_t in_pc);
+    return in_pc[$clog2(BTB_ENTRY_SIZE)-1:0];
   endfunction
 
-  function automatic frontend_pkg::btb_tag_t get_tag(input types::pc_t pc);
-    return pc[BTB_TAG_WIDTH+$clog2(BTB_ENTRY_SIZE)-1:$clog2(BTB_ENTRY_SIZE)];
+  function automatic frontend_pkg::btb_tag_t get_tag(input types::pc_t in_pc);
+    return in_pc[BTB_TAG_WIDTH+$clog2(BTB_ENTRY_SIZE)-1:$clog2(BTB_ENTRY_SIZE)];
   endfunction
 
   assign pc_idx = get_idx(pc);
