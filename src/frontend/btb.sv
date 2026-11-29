@@ -11,6 +11,7 @@ module btb
 ) (
     input wire logic clk,
     input wire logic rst,
+    input wire logic en,
 
     input wire pc_t pc,
 
@@ -22,7 +23,7 @@ module btb
 
   frontend_pkg::btb_entry_t btb_entry[BTB_ENTRY_SIZE];
 
-  frontend_pkg::btb_resp_t lookup_resp_F1;
+  frontend_pkg::btb_resp_t lookup_resp_F0;
 
   frontend_pkg::btb_idx_t pc_idx, btb_upd_idx;
   frontend_pkg::btb_tag_t pc_tag, btb_upd_tag;
@@ -35,17 +36,24 @@ module btb
     return pc[BTB_TAG_WIDTH+$clog2(BTB_ENTRY_SIZE)-1:$clog2(BTB_ENTRY_SIZE)];
   endfunction
 
-  assign resp = lookup_resp_F1;
   assign pc_idx = get_idx(pc);
   assign pc_tag = get_tag(pc);
   assign btb_upd_idx = get_idx(btb_update.pc);
   assign btb_upd_tag = get_tag(btb_update.pc);
 
   always_comb begin : find_entry
-    lookup_resp_F1 = '0;
+    lookup_resp_F0 = '0;
     if (btb_entry[pc_idx].valid && btb_entry[pc_idx].tag == pc_tag) begin
-      lookup_resp_F1.hit = 1'b1;
-      lookup_resp_F1.content = btb_entry[pc_idx];
+      lookup_resp_F0.hit = 1'b1;
+      lookup_resp_F0.content = btb_entry[pc_idx];
+    end
+  end
+
+  always_ff @(posedge clk) begin : register_resp
+    if (rst) begin
+      resp <= '0;
+    end else if (en) begin
+      resp <= lookup_resp_F0;
     end
   end
 

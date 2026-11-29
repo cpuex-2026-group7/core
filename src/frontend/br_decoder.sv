@@ -30,10 +30,14 @@ module br_decoder #(
           brdec_resp.call[i] = (instr[i].rd == types::reg_addr_t'(RA));
         end
         isa::JALR_OP5: begin
-          brdec_resp.branch_types[i] = (instr[i].op.id == 2'b00) ? frontend_pkg::BR_JALR : frontend_pkg::BR_NONE;
+          if (instr[i].op.id == 2'b00) begin
+            brdec_resp.branch_types[i] = frontend_pkg::BR_JALR;
+            brdec_resp.call[i] = (instr[i].rd == types::reg_addr_t'(RA));
+            brdec_resp.ret[i]  = (instr[i].rd != types::reg_addr_t'(RA)) && (instr[i].rs1 == types::reg_addr_t'(RA));
+          end else begin
+            brdec_resp.branch_types[i] = frontend_pkg::BR_NONE;
+          end
           brdec_resp.target_pcs[i] = pcs[i] + types::pc_t'(1);  // unknown or sequential
-          brdec_resp.call[i] = (instr[i].rd == types::reg_addr_t'(RA));
-          brdec_resp.ret[i]  = (instr[i].rd != types::reg_addr_t'(RA)) && (instr[i].rs1 == types::reg_addr_t'(RA));
         end
         default: begin
           brdec_resp.branch_types[i] = frontend_pkg::BR_NONE;

@@ -18,7 +18,8 @@ module br_checker #(
     input wire frontend_pkg::bpd_resp_t bpd_resp,
     input wire types::pc_t ras_target,
     input wire frontend_pkg::brdec_resp_t brdec_resp,
-    input wire types::pc_t pc_seq,  // pc_head + FETCH_W
+    input wire types::pc_t pcs[FETCH_W],  // F1 pcs
+    input wire types::pc_t pc_seq,  // F0 pc_head + FETCH_W
 
     output logic [FETCH_W-1:0] instr_valid,
     output types::pc_t target_pc,  // next fetch pc unless backend redirect
@@ -46,11 +47,15 @@ module br_checker #(
         end
         frontend_pkg::BR_BRANCH: begin
           is_branch[i] = 1'b1;
-          do_branch[i] = bpd_resp[i];
+          do_branch[i] = bpd_resp.taken[i];
         end
-        default: begin
+        frontend_pkg::BR_JAL: begin
           is_branch[i] = 1'b1;
           do_branch[i] = 1'b1;
+        end
+        frontend_pkg::BR_JALR: begin
+          is_branch[i] = 1'b1;
+          do_branch[i] = brdec_resp.ret[i] || btb_resp.hit;
         end
       endcase
     end
@@ -59,11 +64,13 @@ module br_checker #(
   always_comb begin : calc_predict_pcs
     for (int i = 0; i < FETCH_W; i++) begin
       unique case (brdec_resp.branch_types[i])
-        frontend_pkg::BR_NONE: predict_pcs[i] = pc_seq;
-        frontend_pkg::BR_BRANCH: predict_pcs[i] = do_branch[i] ? brdec_resp.target_pcs[i] : pc_seq;
+        frontend_pkg::BR_NONE: predict_pcs[i] = pcs[i] + types::pc_t'(1);
+        frontend_pkg::BR_BRANCH:
+        predict_pcs[i] = do_branch[i] ? brdec_resp.target_pcs[i] : (pcs[i] + types::pc_t'(1));
         frontend_pkg::BR_JAL: predict_pcs[i] = brdec_resp.target_pcs[i];
         frontend_pkg::BR_JALR:
-        predict_pcs[i] = brdec_resp.ret[i] ? ras_target : btb_resp.content.target;
+        predict_pcs[i] = brdec_resp.ret[i] ? ras_target
+                       : (btb_resp.hit ? btb_resp.content.target : (pcs[i] + types::pc_t'(1)));
       endcase
     end
   end
@@ -75,15 +82,7 @@ module br_checker #(
     end
   end
 
-  always_comb begin : calc_target_pc
-    unique case (brdec_resp.branch_types[bidx])
-      frontend_pkg::BR_NONE: target_pc = pc_seq;
-      frontend_pkg::BR_BRANCH: target_pc = brdec_resp.target_pcs[bidx];
-      frontend_pkg::BR_JAL: target_pc = brdec_resp.target_pcs[bidx];
-      frontend_pkg::BR_JALR:
-      target_pc = brdec_resp.ret[bidx] ? ras_target : brdec_resp.target_pcs[bidx];
-    endcase
-  end
+  assign target_pc = do_branch[bidx] ? predict_pcs[bidx] : pc_seq;
 
   always_comb begin : calc_alive_branch_count
     alive_branch_count = '0;
@@ -100,8 +99,8 @@ module br_checker #(
 
   assign br_type = brdec_resp.branch_types[bidx];
   assign alive_branch_mask = instr_valid & is_branch;
-  assign is_call = brdec_resp.call[bidx];
-  assign is_ret = brdec_resp.ret[bidx];
+  assign is_call = |(instr_valid & brdec_resp.call);
+  assign is_ret = |(instr_valid & brdec_resp.ret);
 
 endmodule
 

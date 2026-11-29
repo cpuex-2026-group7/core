@@ -9,6 +9,7 @@ module brtag_mng #(
     input wire logic clk,
 
     input wire logic [FETCH_W-1:0] req,
+    input wire logic alloc_en,
     output ooo_types::br_tag_t resp[FETCH_W],
     output logic [FETCH_W-1:0] resp_valid,
 
@@ -75,7 +76,7 @@ module brtag_mng #(
     if (rst) begin
       brtag_freelist <= '1;
     end else begin
-      brtag_freelist <= remaining | return_mask;
+      brtag_freelist <= (alloc_en ? remaining : brtag_freelist) | return_mask;
     end
   end
 
@@ -88,9 +89,11 @@ module brtag_mng #(
       for (int i = 0; i < MAX_BR; i++) begin
         brmask_storage[i] <= brmask_storage[i] & ~resolve_mask;
       end
-      for (int i = 0; i < FETCH_W; i++) begin
-        if (resp_valid[i]) begin
-          brmask_storage[resp[i]] <= brmask[i] & ~resolve_mask;
+      if (alloc_en) begin
+        for (int i = 0; i < FETCH_W; i++) begin
+          if (resp_valid[i]) begin
+            brmask_storage[resp[i]] <= brmask[i] & ~resolve_mask;
+          end
         end
       end
     end

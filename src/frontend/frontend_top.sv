@@ -116,6 +116,7 @@ module frontend_top #(
   ) u_btb (
       .clk(clk),
       .rst(rst),
+      .en(!frontend_stall),
       .pc(fetch_pcs[0]),
       .resp(btb_resp),
       .update_en(ber),
@@ -133,9 +134,9 @@ module frontend_top #(
   ) u_ras (
       .clk(clk),
       .rst(rst),
-      .ras_push(is_call),
+      .ras_push(fire_instr && is_call),
       .ras_push_pc(target_pc),
-      .ras_pop(is_ret),
+      .ras_pop(fire_instr && is_ret),
       .ras_target(ras_target)
   );
 
@@ -154,9 +155,12 @@ module frontend_top #(
       .clk(clk),
       .rst(rst),
       .ghr(ghr),
-      .ghr_push_spec('{size: alive_branch_count, taken: takens}),
+      .ghr_push_spec('{
+          size:  fire_instr ? alive_branch_count : '0,
+          taken: fire_instr ? takens : '0
+      }),
       .ghr_push_comm(ghr_push_comm),
-      .snap_push(|alive_branch_mask),
+      .snap_push(fire_instr && |alive_branch_mask),
       .snap_push_idx(snap_push_idx),
       .snap_recov(br_update.mispredict),
       .snap_recov_idx(ftq_resp_redirect.bp_data.ghr_snap_idx),
@@ -201,6 +205,7 @@ module frontend_top #(
       .bpd_resp(bpd_resp),
       .ras_target(ras_target),
       .brdec_resp(brdec_resp),
+      .pcs(pcs_F1),
       .pc_seq(pc_seq),
       .instr_valid(instr_valid),
       .target_pc(target_pc),
@@ -224,6 +229,7 @@ module frontend_top #(
       .clk(clk),
       .rst(rst),
       .req(alive_branch_mask),
+      .alloc_en(fire_instr),
       .resp(brtag_resp),
       .resp_valid(brtag_resp_valid),
       .resolve_mask(br_update.resolve_mask),
