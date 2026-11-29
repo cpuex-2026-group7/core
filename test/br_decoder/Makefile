@@ -5,6 +5,7 @@ VERILATOR ?= verilator
 
 SOURCES := $(ROOT_DIR)/src/defs/types.sv \
            $(ROOT_DIR)/src/defs/isa.sv \
+           $(ROOT_DIR)/src/defs/ooo_types.sv \
            $(ROOT_DIR)/src/defs/frontend_defs.sv \
            $(ROOT_DIR)/src/frontend/br_decoder.sv \
            $(TEST_DIR)/test_br_decoder.sv

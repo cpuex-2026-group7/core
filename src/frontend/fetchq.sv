@@ -7,11 +7,13 @@ module fetchq #(
     input wire logic clk,
     input wire logic rst,
 
-    input wire isa::instr_t din,
+    input wire frontend_pkg::fetch_packet_t din,
     input wire logic push,
 
-    output isa::instr_t dout,
-    input  wire logic   pop,
+    input wire ooo_types::brmask_t resolve_mask,
+
+    output frontend_pkg::fetch_packet_t dout,
+    input wire logic pop,
 
     output logic ready,
     output logic valid
@@ -19,10 +21,17 @@ module fetchq #(
 
   localparam int NENTRY = 2 ** IDX_WIDTH;
 
-  // TODO: Use fetch_packet_t as the queue entry type.
-  isa::instr_t data[NENTRY];
+  frontend_pkg::fetch_packet_t data[NENTRY];
+  frontend_pkg::fetch_packet_t din_resolved;
 
-  assign dout = data[ptr_head];
+  always_comb begin : calc_din_dout
+    din_resolved = din;
+    dout = data[ptr_head];
+    for (int k = 0; k < frontend_pkg::FETCH_W; k++) begin
+      din_resolved.brmask[k] = din.brmask[k] & ~resolve_mask;
+      dout.brmask[k] = data[ptr_head].brmask[k] & ~resolve_mask;
+    end
+  end
 
   logic [IDX_WIDTH-1:0] ptr_head, ptr_tail, ptr_head_next, ptr_tail_next;
   assign ptr_head_next = ptr_head + IDX_WIDTH'(1);
@@ -41,8 +50,15 @@ module fetchq #(
       ptr_head <= IDX_WIDTH'(0);
       ptr_tail <= IDX_WIDTH'(0);
     end else begin
+      for (int j = 0; j < NENTRY; j++) begin
+        if (!(do_push && (IDX_WIDTH'(j) == ptr_tail))) begin
+          for (int k = 0; k < frontend_pkg::FETCH_W; k++) begin
+            data[j].brmask[k] <= data[j].brmask[k] & ~resolve_mask;
+          end
+        end
+      end
       if (do_push) begin
-        data[ptr_tail] <= din;
+        data[ptr_tail] <= din_resolved;
         ptr_tail <= ptr_tail_next;
       end
       if (do_pop) begin
