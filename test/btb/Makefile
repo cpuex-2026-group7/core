@@ -4,6 +4,8 @@ ROOT_DIR := $(abspath $(TEST_DIR)/../..)
 VERILATOR ?= verilator
 
 SOURCES := $(ROOT_DIR)/src/defs/types.sv \
+           $(ROOT_DIR)/src/defs/isa.sv \
+           $(ROOT_DIR)/src/defs/ooo_types.sv \
            $(ROOT_DIR)/src/defs/frontend_defs.sv \
            $(ROOT_DIR)/src/frontend/btb.sv \
            $(TEST_DIR)/test_btb.sv

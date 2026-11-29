@@ -64,11 +64,11 @@ package ooo_types;
     logic     mispredict;
     ftq_idx_t ftq_idx;
     // これ以降は復帰用の情報
-    br_tag_t  tag;
-    logic     taken;
-    pc_t      pc;
-    pc_t      target;
-    rob_idx_t rob_idx;
+    br_tag_t                tag;
+    logic                   taken;
+    pc_t                    pc;
+    pc_t                    target;
+    rob_idx_t               rob_idx;
   } br_update_t;
 endpackage
 
