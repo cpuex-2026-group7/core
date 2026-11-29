@@ -14,6 +14,7 @@ module br_checker #(
     // output types::pc_t redirect_F_target,
     // output frontend_pkg::branch_type_t br_type_F3_actual  // bidxのbrtype
 
+    input wire logic valid,
     input wire frontend_pkg::btb_resp_t btb_resp,
     input wire frontend_pkg::bpd_resp_t bpd_resp,
     input wire types::pc_t ras_target,
@@ -22,6 +23,7 @@ module br_checker #(
     input wire types::pc_t pc_seq,  // F0 pc_head + FETCH_W
 
     output logic [FETCH_W-1:0] instr_valid,
+    output logic branch_taken,  // 1 if valid F1 redirects F0 to target_pc
     output types::pc_t target_pc,  // next fetch pc unless backend redirect
     output types::pc_t predict_pcs[FETCH_W],
     output frontend_pkg::branch_type_t br_type,  // bidxのbrtype
@@ -36,7 +38,7 @@ module br_checker #(
   logic [FETCH_W-1:0] is_branch;
   logic [$clog2(FETCH_W)-1:0] bidx;
 
-  assign instr_valid = '1 >> (FETCH_W - bidx - 1);
+  assign instr_valid = valid ? ('1 >> (FETCH_W - bidx - 1)) : '0;
 
   always_comb begin : calc_do_branch
     for (int i = 0; i < FETCH_W; i++) begin
@@ -82,7 +84,8 @@ module br_checker #(
     end
   end
 
-  assign target_pc = do_branch[bidx] ? predict_pcs[bidx] : pc_seq;
+  assign branch_taken = valid && do_branch[bidx];
+  assign target_pc = branch_taken ? predict_pcs[bidx] : pc_seq;
 
   always_comb begin : calc_alive_branch_count
     alive_branch_count = '0;

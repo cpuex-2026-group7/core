@@ -13,12 +13,11 @@ module i_mem
     output instr_t instr[FETCH_W]
 );
 
-  types::pc_t addr_inner[FETCH_W];
   logic [9:0] r_addr[FETCH_W];
   word_t r_data[FETCH_W];
 
   always_comb begin
-    for (int i = 0; i < FETCH_W; i++) r_addr[i] = addr_inner[i][9:0];
+    for (int i = 0; i < FETCH_W; i++) r_addr[i] = addr[i][9:0];
   end
   multi_port_ram #(
       .SIZE(1024),
@@ -37,9 +36,8 @@ module i_mem
   );
 
   always_ff @(posedge clk) begin
-    for (int i = 0; i < FETCH_W; i++) begin
-      if (en) begin
-        addr_inner[i] <= addr[i];
+    if (en) begin
+      for (int i = 0; i < FETCH_W; i++) begin
         instr[i] <= instr_t'(r_data[i]);
       end
     end

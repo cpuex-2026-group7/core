@@ -8,6 +8,7 @@ module gshare #(
 ) (
     input wire logic clk,
     input wire logic rst,
+    input wire logic en,
 
     input wire types::pc_t req_pc,
     input wire logic [GHR_SIZE-1:0] ghr,
@@ -43,8 +44,12 @@ module gshare #(
   end
 
   always_ff @(posedge clk) begin : calc_resp
-    resp.gshare_idx <= hashed_PC;
-    resp.taken <= gshare_table_p[hashed_PC];
+    if (rst) begin
+      resp <= '0;
+    end else if (en) begin
+      resp.gshare_idx <= hashed_PC;
+      resp.taken <= gshare_table_p[hashed_PC];
+    end
   end
 
   always_ff @(posedge clk) begin : update_pht

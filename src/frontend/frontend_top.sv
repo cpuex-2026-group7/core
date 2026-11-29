@@ -12,12 +12,14 @@ module frontend_top #(
     parameter int MAX_BR = 8,
     parameter int GHR_ENTRY = 16,
     parameter int FETCHQ_IDX_WIDTH = 5,
-    parameter int FTQ_IDX_WIDTH = 5
+    parameter int FTQ_IDX_WIDTH = 5,
+    parameter types::pc_t RESET_PC = '0
 ) (
     input wire logic clk,
     input wire logic rst,
 
     output types::pc_t fetch_pcs[FETCH_W],
+    output logic fetch_en,
     input wire isa::instr_t instrs[FETCH_W],
 
     input wire ooo_types::br_update_t br_update,
@@ -53,6 +55,7 @@ module frontend_top #(
   assign ber_target_pc = br_update.target;
 
   types::pc_t target_pc;
+  logic branch_taken;
 
   types::pc_t next_pc;
   assign next_pc = ber ? ber_target_pc : target_pc;
@@ -60,7 +63,7 @@ module frontend_top #(
   always_ff @(posedge clk) begin : update_fetch_pcs
     if (rst) begin
       for (int i = 0; i < FETCH_W; i++) begin
-        fetch_pcs[i] <= '0;
+        fetch_pcs[i] <= RESET_PC + types::pc_t'(i);
       end
     end else if (!frontend_stall) begin
       fetch_pcs[0] <= next_pc;
@@ -71,13 +74,18 @@ module frontend_top #(
   end
 
   types::pc_t pcs_F1[FETCH_W];
+  logic valid_F1;
   always_ff @(posedge clk) begin : update_pcs_F1
     if (rst) begin
       for (int i = 0; i < FETCH_W; i++) begin
         pcs_F1[i] <= '0;
       end
+      valid_F1 <= 1'b0;
+    end else if (ber || excp) begin
+      valid_F1 <= 1'b0;
     end else if (!frontend_stall) begin
       pcs_F1 <= fetch_pcs;
+      valid_F1 <= !branch_taken;
     end
   end
 
@@ -102,6 +110,7 @@ module frontend_top #(
       (|instr_valid && 
           (!(fetchq_ready && ftq_ready) || (brtag_empty && |alive_branch_mask)))
       );
+  assign fetch_en = !frontend_stall;
 
   logic fire_instr;
   assign fire_instr = !ber && !excp && |instr_valid && !frontend_stall;
@@ -173,6 +182,7 @@ module frontend_top #(
   ) u_gshare (
       .clk(clk),
       .rst(rst),
+      .en(!frontend_stall),
       .req_pc(fetch_pcs[0]),
       .ghr(ghr),
       .resp(bpd_resp),
@@ -201,6 +211,7 @@ module frontend_top #(
   br_checker #(
       .FETCH_W(FETCH_W)
   ) u_br_checker (
+      .valid(valid_F1),
       .btb_resp(btb_resp),
       .bpd_resp(bpd_resp),
       .ras_target(ras_target),
@@ -208,6 +219,7 @@ module frontend_top #(
       .pcs(pcs_F1),
       .pc_seq(pc_seq),
       .instr_valid(instr_valid),
+      .branch_taken(branch_taken),
       .target_pc(target_pc),
       .predict_pcs(predict_pcs),
       .br_type(br_type),
@@ -259,7 +271,7 @@ module frontend_top #(
       .IDX_WIDTH(FETCHQ_IDX_WIDTH)
   ) u_fetchq (
       .clk  (clk),
-      .rst  (rst),
+      .rst  (rst || ber || excp),
       .din  (fetchq_din),
       .push (fire_instr),
       .dout (fetchq_dout),
