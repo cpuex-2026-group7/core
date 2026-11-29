@@ -52,7 +52,7 @@ module backend_top
   output br_update_t br_update_ff,
 
   // ROB
-  output complete_t complete_idx[5],
+  output complete_t complete_idx[4],
   output complete_t complete_st,
   output logic stq_empty,
   output load_violation_t load_violation[COMMIT_W],
@@ -85,18 +85,18 @@ module backend_top
   iq_rr_t rr_mem_ff[1];
   mem_payload_t rr_payload_mem_ff[1];
   logic [1:0] rr_issue_part_mem_ff[1];
-  iq_rr_t rr_f_ff[3];
-  f_payload_t rr_payload_f_ff[3];
+  iq_rr_t rr_f_ff[2];
+  f_payload_t rr_payload_f_ff[2];
 
   // RR -> EX
   rr_ex_i_t rr_ex_i[1];
   rr_ex_mem_t rr_ex_mem[1];
-  rr_ex_f_t rr_ex_f[3];
+  rr_ex_f_t rr_ex_f[2];
 
   // EX, LSU -> WB
   ex_wb_t wb_i_int[1];
   ex_wb_t wb_mem[1];
-  ex_wb_t wb_f_float[3];
+  ex_wb_t wb_f_float[2];
   ex_wb_t wb_f_int;
 
   // EX -> LSU

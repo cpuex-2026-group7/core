@@ -17,11 +17,11 @@ module ex_top
   // RRから
   input wire rr_ex_i_t   rr_ex_i  [1],
   input wire rr_ex_mem_t rr_ex_mem[1],
-  input wire rr_ex_f_t   rr_ex_f  [3],
+  input wire rr_ex_f_t   rr_ex_f  [2],
 
   // RFへ
   output ex_wb_t wb_i_int  [1],
-  output ex_wb_t wb_f_float[3],
+  output ex_wb_t wb_f_float[2],
   output ex_wb_t wb_f_int,
 
   // LSUへ
@@ -84,15 +84,6 @@ module ex_top
     .rr_ex(rr_ex_f[1]),
     .br_update_ff(br_update_ff),
     .to_wb_float(wb_f_float[1])
-  );
-
-  eu_4_top u_eu_4_top (
-    .clk(clk),
-    .rst(rst),
-    .flush(flush),
-    .rr_ex(rr_ex_f[2]),
-    .br_update_ff(br_update_ff),
-    .to_wb_float(wb_f_float[2])
   );
 
   // 分岐をまとめる

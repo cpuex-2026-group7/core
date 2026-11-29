@@ -23,22 +23,22 @@ module rf_top
   input wire mem_payload_t rr_payload_mem_ff[1],
   input wire logic [1:0] rr_issue_part_mem_ff[1],
 
-  input wire iq_rr_t rr_f_ff[3],
-  input wire f_payload_t rr_payload_f_ff[3],
+  input wire iq_rr_t rr_f_ff[2],
+  input wire f_payload_t rr_payload_f_ff[2],
 
   // to EX
   output rr_ex_i_t   rr_ex_i  [1],
   output rr_ex_mem_t rr_ex_mem[1],
-  output rr_ex_f_t   rr_ex_f  [3],
+  output rr_ex_f_t   rr_ex_f  [2],
 
   // WB input
   input wire ex_wb_t wb_i_int[1],
   input wire ex_wb_t wb_mem[1],
-  input wire ex_wb_t wb_f_float[3],
+  input wire ex_wb_t wb_f_float[2],
   input wire ex_wb_t wb_f_int,
 
   // to ROB
-  output complete_t complete_idx[5],
+  output complete_t complete_idx[4],
 
   // ex_topのFFから
   input wire br_update_t br_update_ff
@@ -49,8 +49,8 @@ module rf_top
   localparam int W_INT = 3;
 
   localparam int ENTRY_WIDTH_FLOAT = 32;
-  localparam int R_FLOAT = 7;
-  localparam int W_FLOAT = 4;
+  localparam int R_FLOAT = 5;
+  localparam int W_FLOAT = 3;
 
   // 書き込みをint/floatに分ける
   ex_wb_t wb_int  [  W_INT];
@@ -69,7 +69,6 @@ module rf_top
     wb_float[0] = type_check(wb_mem[0], PREG_TYPE_FLOAT);
     wb_float[1] = type_check(wb_f_float[0], PREG_TYPE_FLOAT);
     wb_float[2] = type_check(wb_f_float[1], PREG_TYPE_FLOAT);
-    wb_float[3] = type_check(wb_f_float[2], PREG_TYPE_FLOAT);
   end
 
   word_t r_data_int[R_INT];
@@ -97,20 +96,10 @@ module rf_top
     .W(W_FLOAT)
   ) u_rf_float (
     .clk(clk),
-    .w_en('{wb_float[0].valid, wb_float[1].valid, wb_float[2].valid, wb_float[3].valid}),
-    .w_addr('{wb_float[0].rd.idx, wb_float[1].rd.idx, wb_float[2].rd.idx, wb_float[3].rd.idx}),
-    .w_data('{wb_float[0].value, wb_float[1].value, wb_float[2].value, wb_float[3].value}),
-    .r_addr(
-    '{
-      rr_mem_ff[0].rs2.idx,
-      rr_f_ff[0].rs1.idx,
-      rr_f_ff[0].rs2.idx,
-      rr_f_ff[1].rs1.idx,
-      rr_f_ff[1].rs2.idx,
-      rr_f_ff[2].rs1.idx,
-      rr_f_ff[2].rs2.idx
-    }
-    ),
+    .w_en('{wb_float[0].valid, wb_float[1].valid, wb_float[2].valid}),
+    .w_addr('{wb_float[0].rd.idx, wb_float[1].rd.idx, wb_float[2].rd.idx}),
+    .w_data('{wb_float[0].value, wb_float[1].value, wb_float[2].value}),
+    .r_addr('{rr_mem_ff[0].rs2.idx, rr_f_ff[0].rs1.idx, rr_f_ff[0].rs2.idx, rr_f_ff[1].rs1.idx, rr_f_ff[1].rs2.idx}),
     .r_data(r_data_float)
   );
 
@@ -194,17 +183,6 @@ module rf_top
     rr_ex_f[1].common.dest_fu = rr_f_ff[1].dest_fu;
     rr_ex_f[1].common.brmask = apply_br_resolve(rr_f_ff[1].brmask, br_update_ff);
     rr_ex_f[1].payload = rr_payload_f_ff[1];
-
-    // F3
-    rr_ex_f[2].common.valid = !flush & rr_f_ff[2].valid & !br_kill_check(rr_f_ff[2].brmask, br_update_ff);
-    rr_ex_f[2].common.rd = rr_f_ff[2].rd;
-    rr_ex_f[2].common.rs1 = rr_f_ff[2].rs1;
-    rr_ex_f[2].common.rs2 = rr_f_ff[2].rs2;
-    rr_ex_f[2].common.rs1_val = get_val_float(rr_f_ff[2].rs1, r_data_float[5]);
-    rr_ex_f[2].common.rs2_val = get_val_float(rr_f_ff[2].rs2, r_data_float[6]);
-    rr_ex_f[2].common.dest_fu = rr_f_ff[2].dest_fu;
-    rr_ex_f[2].common.brmask = apply_br_resolve(rr_f_ff[2].brmask, br_update_ff);
-    rr_ex_f[2].payload = rr_payload_f_ff[2];
   end
 
   always_comb begin
@@ -217,8 +195,6 @@ module rf_top
     complete_idx[2].rob_idx = wb_f_float[0].rob_idx;
     complete_idx[3].valid   = wb_f_float[1].valid;
     complete_idx[3].rob_idx = wb_f_float[1].rob_idx;
-    complete_idx[4].valid   = wb_f_float[2].valid;
-    complete_idx[4].rob_idx = wb_f_float[2].rob_idx;
   end
 
 endmodule

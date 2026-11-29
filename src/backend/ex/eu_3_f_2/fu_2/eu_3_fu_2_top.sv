@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-module eu_4_fu_0_top
+module eu_3_fu_2_top
   import types::*;
 (
   input wire logic  clk,

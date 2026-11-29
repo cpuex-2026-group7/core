@@ -18,7 +18,6 @@ package uop_types;
   localparam dest_eu_t EU_MEM    = 3'd1;
   localparam dest_eu_t EU_F_1    = 3'd2;
   localparam dest_eu_t EU_F_2    = 3'd3;
-  localparam dest_eu_t EU_F_3    = 3'd4;
 
   // I
   localparam dest_fu_t FU_IBR    = 2'd0;                   // 分岐, jal, jalr
@@ -32,8 +31,7 @@ package uop_types;
   // F2
   localparam dest_fu_t FU_ITOF   = 2'd0;
   localparam dest_fu_t FU_FADD   = 2'd1;                   // fadd, fsub, fsqrt
-  // F3
-  localparam dest_fu_t FU_FDIV   = 2'd0;
+  localparam dest_fu_t FU_FDIV   = 2'd2;
 
   // fu_op_t = op[28:25]になりました
   typedef logic [3:0] fu_op_t;
@@ -75,8 +73,7 @@ package uop_types;
   localparam uop_route_t ROUTE_FSQRT  = '{dest_eu: EU_F_2, dest_fu: FU_FADD};
   localparam uop_route_t ROUTE_FADD   = '{dest_eu: EU_F_2, dest_fu: FU_FADD};
   localparam uop_route_t ROUTE_FSUB   = '{dest_eu: EU_F_2, dest_fu: FU_FADD};
-  // F3
-  localparam uop_route_t ROUTE_FDIV   = '{dest_eu: EU_F_3, dest_fu: FU_FDIV};
+  localparam uop_route_t ROUTE_FDIV   = '{dest_eu: EU_F_2, dest_fu: FU_FDIV};
 
   // 使わんレジスタは typ=PREG_TYPE_NONE
   typedef struct packed {
