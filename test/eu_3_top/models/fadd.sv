@@ -2,10 +2,9 @@
 `default_nettype none
 
 // テスト用の fadd の代わり（fadd / fsub）
-// 入口の FF から結果が出るまで LAT_FADD + 1 段。中身は eu_3_model_pkg の m_fadd
+// 入口の FF から結果が出るまで FADD_STAGES 段。中身は eu_3_model_pkg の m_fadd
 module fadd
   import types::*;
-  import uop_types::*;
   import eu_3_model_pkg::*;
 (
   input wire logic  clk,
@@ -16,16 +15,14 @@ module fadd
   output word_t result
 );
 
-  localparam int STAGES = LAT_FADD + 1;
-
-  word_t pipe_ff[STAGES];
+  word_t pipe_ff[FADD_STAGES];
 
   always_ff @(posedge clk) begin
     pipe_ff[0] <= m_fadd(rs1_val, rs2_val, aux);
-    for (int i = 1; i < STAGES; i++) pipe_ff[i] <= pipe_ff[i-1];
+    for (int i = 1; i < FADD_STAGES; i++) pipe_ff[i] <= pipe_ff[i-1];
   end
 
-  assign result = pipe_ff[STAGES-1];
+  assign result = pipe_ff[FADD_STAGES-1];
 
 endmodule
 

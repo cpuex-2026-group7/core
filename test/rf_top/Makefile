@@ -17,13 +17,13 @@ CYCLES ?= 200000
 SEED   ?= 1
 CXXOPT ?= -Os
 
-# 構成: I_PREG_NUM F_PREG_NUM BR_UPDATE_W
-CFG_base  := 64 64 1
-CFG_br2   := 64 64 2
-CFG_wide  := 64 64 3
-CFG_small := 8 4 2
-CFG_mix   := 32 64 1
-CONFIGS := base br2 wide small mix
+# 構成: BR_UPDATE_W NONE_F23（物理レジスタの数は ooo_types の PREG_NUM_INT / PREG_NUM_FLOAT で決まる）
+# none_f23 は F2 / F3 の WB に rd が NONE（f0 に書く命令）のものを混ぜる
+CFG_base     := 1 0
+CFG_br2      := 2 0
+CFG_wide     := 3 0
+CFG_none_f23 := 1 1
+CONFIGS := base br2 wide none_f23
 
 TEST_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 RTL_DIR  := $(abspath $(TEST_DIR)/../../src)
@@ -52,7 +52,7 @@ VFLAGS := --binary --timing --build-jobs 0 --verilate-jobs 1 --top-module tb_rf_
           -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND \
           -MAKEFLAGS OPT_FAST=$(CXXOPT) -MAKEFLAGS OPT_SLOW=$(CXXOPT) -MAKEFLAGS OPT_GLOBAL=$(CXXOPT)
 
-gparams = -GI_PREG_NUM=$(word 1,$(1)) -GF_PREG_NUM=$(word 2,$(1)) -GBR_UPDATE_W=$(word 3,$(1))
+gparams = -GBR_UPDATE_W=$(word 1,$(1)) -GNONE_F23=$(word 2,$(1))
 
 .DEFAULT_GOAL := all
 # 1 構成のビルドで CPU を使い切る（--build-jobs 0）ので、構成は 1 つずつ回す。

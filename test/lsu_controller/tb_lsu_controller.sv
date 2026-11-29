@@ -22,9 +22,9 @@
 //     空いた（valid でない、kill された、accept された）サイクルに次を選ぶ
 //     load の番か store が無ければ load、そうでなければ store。
 //     load を出したら stq_cnt < STQ_SIZE/2 のときだけ次も load の番、store を出したら次は load の番
-//   - WB は D$ の返事（load の ack で、stale でも stale_mask でもない）が優先。無ければ forward
-//     （stale_mask が立っていたら出さない）。slow_wakeup_mem と ld_gone_to_wb も同時に出す
-//   - ld_nack は load の返事が nack か、stale か、stale_mask のとき。store の返事はそのまま st_ack / st_nack
+//   - WB は D$ の返事（load の ack で、stale でない）が優先。無ければ forward。slow_wakeup_mem と ld_gone_to_wb も同時に出す
+//     （同じサイクルに searcher の stale_mask が当たった load も WB に出す。それは LDQ が violated にする）
+//   - ld_nack は load の返事が nack か stale のとき。store の返事はそのまま st_ack / st_nack
 //   - D$ の load の返事は ld_requested なエントリにだけ来る
 //   - D$ の返事は accept のちょうど次のサイクル（memory の今の実装）。accept と同じサイクルに kill / flush された load は、
 //     次のサイクルにその返事が来て、controller はそれを WB にも ld_nack にも出さない
@@ -59,7 +59,6 @@ module tb_lsu_controller
   logic                st_requested;
   stq_idx_with_valid_t st_ack;
   stq_idx_with_valid_t st_nack;
-  ldq_mask_t           stale_mask;
   lsu_wb_t             wb_mem;
   wakeup_t             slow_wakeup_mem;
   dc_req_t             dc_req_ff;
@@ -77,7 +76,6 @@ module tb_lsu_controller
   stq_controller_t t_head_store;
   stq_cnt_t        t_stq_cnt;
   stq_fwd_t        t_stq_fwd     [SN];
-  ldq_mask_t       t_stale_mask;
   logic            t_dc_accepted;
   dc_resp_t        t_dc_resp;
 
@@ -89,7 +87,6 @@ module tb_lsu_controller
     head_store <= t_head_store;
     stq_cnt <= t_stq_cnt;
     stq_fwd <= t_stq_fwd;
-    stale_mask <= t_stale_mask;
     dc_accepted <= t_dc_accepted;
     dc_resp <= t_dc_resp;
   end
@@ -123,7 +120,7 @@ module tb_lsu_controller
 
   // ---------------- 入力の出し方 ----------------
 
-  int ready_rate, fwd_rate, data_rate, store_rate, accept_rate, resp_rate, kill_rate, stale_rate;
+  int ready_rate, fwd_rate, data_rate, store_rate, accept_rate, resp_rate, kill_rate;
 
   task automatic pick_rates();
     ready_rate = rnd(3) == 0 ? 15 : 60;
@@ -133,7 +130,6 @@ module tb_lsu_controller
     accept_rate = rnd(3) == 0 ? 20 : 80;
     resp_rate = rnd(2) == 0 ? 20 : 70;
     kill_rate = rnd(2) == 0 ? 2 : 10;
-    stale_rate = rnd(2) == 0 ? 2 : 15;
   endtask
 
   // ---------------- 集計 ----------------
@@ -144,7 +140,7 @@ module tb_lsu_controller
   int errors;
 
   int n_ld_req, n_st_req, n_hold, n_kill_req, n_flush_req, n_accept;
-  int n_wb_resp, n_wb_fwd, n_fwd_lost_resp, n_fwd_lost_stale, n_resp_stale, n_nack, n_both, n_skip_wait;
+  int n_wb_resp, n_wb_fwd, n_fwd_lost_resp, n_resp_stale, n_nack, n_both, n_skip_wait;
   int n_resp_killed;
   int n_turn_store;
 
@@ -165,7 +161,6 @@ module tb_lsu_controller
     stq_controller_t hs;
     br_update_t u;
     dc_resp_t rsp;
-    ldq_mask_t sm;
     bit do_flush, acc;
     int head, cnt, idx, ri;
     int dc_cand, fw_cand;
@@ -223,10 +218,6 @@ module tb_lsu_controller
     hs.stq_idx = stq_idx_t'($urandom());
     hs.addr = $urandom();
     hs.data = $urandom();
-    sm = '0;
-    for (int i = 0; i < LN; i++) begin
-      if (rnd(100) < stale_rate) sm[i] = 1'b1;
-    end
 
     rsp = '0;
     rsp.tag = lsu_tag_t'($urandom());
@@ -268,7 +259,6 @@ module tb_lsu_controller
     t_head_store = hs;
     t_stq_cnt = stq_cnt_t'(cnt);
     t_stq_fwd = f;
-    t_stale_mask = sm;
     t_dc_accepted = acc;
     t_dc_resp = rsp;
 
@@ -298,7 +288,7 @@ module tb_lsu_controller
     exp_st_ack = rsp.valid && rsp.tag.is_store && rsp.ack;
     exp_st_nack = rsp.valid && rsp.tag.is_store && !rsp.ack;
     ri = int'(rsp.tag.ldq_idx);
-    resp_ok = rsp.valid && !rsp.tag.is_store && rsp.ack && !l[ri].stale && !sm[ri] && !m_resp_killed;
+    resp_ok = rsp.valid && !rsp.tag.is_store && rsp.ack && !l[ri].stale && !m_resp_killed;
     exp_ld_nack = rsp.valid && !rsp.tag.is_store && !resp_ok && !m_resp_killed;
     if (m_resp_killed) n_resp_killed++;
     if (st_ack.valid != exp_st_ack) err($sformatf("st_ack.valid = %0b、期待値 %0b", st_ack.valid, exp_st_ack));
@@ -308,8 +298,8 @@ module tb_lsu_controller
     else if (exp_st_nack && st_nack.stq_idx != rsp.tag.stq_idx)
       err($sformatf("st_nack.stq_idx = %0d、期待値 %0d", st_nack.stq_idx, rsp.tag.stq_idx));
     if (ld_nack.valid != exp_ld_nack)
-      err($sformatf("ld_nack.valid = %0b、期待値 %0b（ack %0b stale %0b stale_mask %0b）", ld_nack.valid, exp_ld_nack,
-                    rsp.ack, l[ri].stale, sm[ri]));
+      err($sformatf("ld_nack.valid = %0b、期待値 %0b（ack %0b stale %0b）", ld_nack.valid, exp_ld_nack, rsp.ack,
+                    l[ri].stale));
     else if (exp_ld_nack && int'(ld_nack.ldq_idx) != ri)
       err($sformatf("ld_nack.ldq_idx = %0d、期待値 %0d", ld_nack.ldq_idx, ri));
     if (exp_ld_nack) begin
@@ -409,8 +399,7 @@ module tb_lsu_controller
       n_wb_resp++;
       if (fw_cand >= 0) n_fwd_lost_resp++;
     end else if (fw_cand >= 0) begin
-      if (sm[fw_cand]) n_fwd_lost_stale++;
-      else begin
+      begin
         exp_wb = 1'b1;
         exp_wb_fwd = 1'b1;
         exp_rd = l[fw_cand].rd;
@@ -431,8 +420,6 @@ module tb_lsu_controller
       if (wb_mem.rob_idx != exp_rob) err($sformatf("wb_mem.rob_idx = %h、期待値 %h", wb_mem.rob_idx, exp_rob));
       if (slow_wakeup_mem.preg != exp_rd)
         err($sformatf("slow_wakeup_mem.preg = %h、期待値 %h", slow_wakeup_mem.preg, exp_rd));
-      if (slow_wakeup_mem.latency != LAT_FAST)
-        err($sformatf("slow_wakeup_mem.latency = %0d、期待値 %0d", slow_wakeup_mem.latency, LAT_FAST));
       if (int'(ld_gone_to_wb.ldq_idx) != exp_gone_idx)
         err($sformatf("ld_gone_to_wb.ldq_idx = %0d、期待値 %0d（forward %0b）", ld_gone_to_wb.ldq_idx, exp_gone_idx,
                       exp_wb_fwd));
@@ -470,7 +457,6 @@ module tb_lsu_controller
     t_head_store = '0;
     t_stq_cnt = '0;
     for (int i = 0; i < SN; i++) t_stq_fwd[i] = '0;
-    t_stale_mask = '0;
     t_dc_accepted = 1'b0;
     t_dc_resp = '0;
     m_valid = 1'b0;
@@ -498,8 +484,8 @@ module tb_lsu_controller
              n_hold, n_kill_req, n_flush_req);
     $display("WB：D$ の返事 %0d、forward %0d（同じサイクルに別の load を D$ にも出した %0d）", n_wb_resp, n_wb_fwd,
              n_both);
-    $display("forward を見送った：返事と重なった %0d、stale_mask %0d。ld_nack %0d（ack だが stale %0d）",
-             n_fwd_lost_resp, n_fwd_lost_stale, n_nack, n_resp_stale);
+    $display("forward を見送った：返事と重なった %0d。ld_nack %0d（ack だが stale %0d）", n_fwd_lost_resp, n_nack,
+             n_resp_stale);
     $display("accept と同時に kill された load の返事を捨てた %0d", n_resp_killed);
     if (errors == 0) $display("PASS");
     else $display("FAIL（%0d 件）", errors);

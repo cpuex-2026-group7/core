@@ -1,4 +1,4 @@
-# eu_4_top（F超長 の EU）の単体テスト（WSL2 の Ubuntu で実行）
+# eu_4_top（F3 の EU）の単体テスト（WSL2 の Ubuntu で実行）
 #
 #   make                         ビルドして実行
 #   make CYCLES=1000000 SEED=7   ランダムテストのサイクル数と乱数の種
@@ -6,7 +6,7 @@
 #   make clean                   ビルド結果を消す
 #
 # RTL はこの Makefile の 2 つ上（リポジトリ直下）の src/ から読む。
-# 演算器（fsqrt / fdiv）は FPU 担当の実装ができるまで、models/ のテスト用の代わりを使う。
+# FPU 担当の演算器（fdiv）は models/ のテスト用の代わり（段数は本物と同じ）を使う。
 
 CYCLES ?= 200000
 SEED   ?= 1
@@ -21,7 +21,7 @@ endif
 # package は使う側より先に読む
 PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) \
         $(addprefix $(RTL_DIR)/backend/defs/,back_types.sv iq_types.sv rr_types.sv ex_types.sv)
-MODS := eu_4_top eu_4_fu_0_top eu_4_fu_1_top
+MODS := eu_4_top eu_4_fu_0_top
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))
 ifneq ($(words $(RTL)),$(words $(MODS)))
@@ -29,7 +29,7 @@ ifneq ($(words $(RTL)),$(words $(MODS)))
 endif
 
 # 演算器の代わり（src/ の同名モジュールは読まない）
-MODELS := $(addprefix $(TEST_DIR)/models/,eu_4_model_pkg.sv fsqrt.sv fdiv.sv)
+MODELS := $(addprefix $(TEST_DIR)/models/,eu_4_model_pkg.sv fdiv.sv)
 
 TB := $(TEST_DIR)/tb_eu_4_top.sv
 

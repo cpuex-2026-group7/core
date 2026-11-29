@@ -85,12 +85,12 @@ module eu_2_top
     n_meta.brmask = apply_br_resolve(meta_ff.brmask, br_update_ff);
   end
 
-  assign to_wb_float.valid    = n_meta.valid & (n_meta.rd.typ != PREG_TYPE_INT);
+  assign to_wb_float.valid    = n_meta.valid;
   assign to_wb_float.rd       = n_meta.rd;
   assign to_wb_float.value    = fu_1_result;
   assign to_wb_float.rob_idx  = n_meta.rob_idx;
 
-  assign to_wb_int.valid      = n_meta.valid & (n_meta.rd.typ == PREG_TYPE_INT);
+  assign to_wb_int.valid      = n_meta.valid;
   assign to_wb_int.rd         = n_meta.rd;
   assign to_wb_int.value      = fu_2_result;
   assign to_wb_int.rob_idx    = n_meta.rob_idx;

@@ -64,12 +64,12 @@ module rf_top
   always_comb begin
     wb_int[0]   = type_check(wb_i_int[0], PREG_TYPE_INT);
     wb_int[1]   = type_check(wb_mem[0], PREG_TYPE_INT);
-    wb_int[2]   = wb_f_int;
+    wb_int[2]   = type_check(wb_f_int, PREG_TYPE_INT);
 
     wb_float[0] = type_check(wb_mem[0], PREG_TYPE_FLOAT);
     wb_float[1] = type_check(wb_f_float[0], PREG_TYPE_FLOAT);
-    wb_float[2] = wb_f_float[1];
-    wb_float[3] = wb_f_float[2];
+    wb_float[2] = type_check(wb_f_float[1], PREG_TYPE_FLOAT);
+    wb_float[3] = type_check(wb_f_float[2], PREG_TYPE_FLOAT);
   end
 
   word_t r_data_int[R_INT];

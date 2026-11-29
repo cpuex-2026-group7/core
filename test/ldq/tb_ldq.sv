@@ -23,6 +23,7 @@
 //     ld_requested：ld_requested=1
 //     ld_gone_to_wb：ld_requested=0、gone_to_wb=1
 //     violation_mask：violated を立てる
+//     stale_mask：上の更新の後で gone_to_wb なら violated を立てる（同じサイクルの ld_gone_to_wb を含む）
 //     stale_mask：上の更新の後で ld_requested なら stale を立てる
 //     ld_nack：ld_requested=0、stale=0（stale_mask より優先）
 //   - violation_mask / stale_mask が立つのは store のアドレスが AGU から来たサイクルだけ
@@ -570,7 +571,8 @@ module tb_ldq
     end
     for (int q = head_pos; q < tail_pos; q++) begin
       idx = q % N;
-      if (vm[idx]) m_viol[idx] = 1'b1;
+      // WB に行った（このサイクルの ld_gone_to_wb を含む）load に stale_mask が当たっても違反
+      if (vm[idx] || (sm[idx] && m_gone[idx])) m_viol[idx] = 1'b1;
       if (sm[idx] && m_req[idx] && !m_stale[idx] && idx != n_idx) begin
         m_stale[idx] = 1'b1;
         n_stale_set++;

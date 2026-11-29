@@ -745,9 +745,9 @@ module tb_lsu_top
         if (pos_of(id) >= c_kill_from) n_wb_killed++;
         if (cyc - i_disp_cyc[id] > n_ld_wait_max) n_ld_wait_max = cyc - i_disp_cyc[id];
       end
-      if (!slow_wakeup_mem.valid || slow_wakeup_mem.preg != wb_mem[0].rd || slow_wakeup_mem.latency != LAT_FAST)
-        err($sformatf("slow_wakeup_mem = {%0b, %h, %0d}、期待値 {1, %h, %0d}", slow_wakeup_mem.valid, slow_wakeup_mem.preg,
-                      slow_wakeup_mem.latency, wb_mem[0].rd, LAT_FAST));
+      if (!slow_wakeup_mem.valid || slow_wakeup_mem.preg != wb_mem[0].rd)
+        err($sformatf("slow_wakeup_mem = {%0b, %h}、期待値 {1, %h}", slow_wakeup_mem.valid, slow_wakeup_mem.preg,
+                      wb_mem[0].rd));
     end else begin
       if (slow_wakeup_mem.valid) err("WB が無いのに slow_wakeup_mem.valid = 1");
     end

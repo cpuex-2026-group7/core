@@ -8,7 +8,7 @@
 //   +seed=N    乱数の種（既定 1）
 //
 // 各モジュールの中身はそれぞれのテストで見ているので、ここで確かめるのは繋いだときの振る舞い。
-//   - wakeup の lat と、実際に値が RR に届くサイクル（WB からのバイパス、F長 の途中からのバイパス、PRF）が合っていること
+//   - wakeup を出すサイクルと、実際に値が RR に届くサイクル（WB からのバイパス、PRF）が合っていること
 //     （定型テストで、依存する 2 命令の書き込みの間隔を決め打ちで見る）
 //   - 依存のある命令列を流したとき、全部の結果が正しいこと（ランダムテスト。値は dispatch の時点でテスト側が計算する）
 //   - 分岐の mispredict と flush で、消えるべき命令が消え、残るべき命令が残ること
@@ -43,7 +43,8 @@
 // LSU が WB に出す load は、kill のサイクル（br_update_ff / flush）に D$ の返事が来るとそのまま WB に出る。
 // EU の WB と違うが、ここではそのサイクルに消えた load のものだけ許して数える。
 //
-// 演算器（fmul / itof / ftoi / fadd / fsqrt / fdiv）は test/eu_3_top/models/ と test/eu_4_top/models/ の代わりを使う。
+// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/、
+// test/eu_4_top/models/ の代わり（段数は本物と同じ）を使う。
 //
 // テストベンチは rename / dispatch / ROB の代わりをする
 //   - 物理レジスタは I / F それぞれ 64 本を自分で割り当てる（rename はしない）。rd には空いているものを取り、
@@ -61,20 +62,20 @@
 // negedge で次のサイクルの入力を入れ、1ns 待ってから出力を見る。
 //
 // テストの前提にしている仕様
-//   - 書き込み（WB）：ALU は wb_alu[0]、F短 / F長 / F超長 は wb_fpu[0..2]。complete_idx[0, 2, 3, 4] は同じ valid と rob_idx
+//   - 書き込み（WB）：I は wb_i_int[0]、F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0]、F2 / F3 は
+//     wb_f_float[1] / [2]。complete_idx[0, 2, 3, 4] は同じ valid と rob_idx（[2] は F1 の 2 本のどちらか）
 //     MEM（load）は wb_mem[0] と complete_idx[1]、store の complete は complete_st
+//   - EU と FU：I は FU_IBR（分岐 / jal / jalr）と FU_IARITH（add / addi / sub / sra）、F1 は FU_FBR（fb*）/
+//     FU_FSHORT（fli / flhi / fcsign / fmul）/ FU_FTOI、F2 は FU_ITOF / FU_FADD（fadd / fsub / fsqrt）、F3 は FU_FDIV。
+//     fu_op は命令の [28:25]
 //   - 分岐の結果は WB の次のサイクルの br_update_ff に出る。mispredict なら kill_mask、当たりなら resolve_mask
 //   - br_update_ff の kill_mask が見えたサイクルから、それより若い命令は WB にも ex_lsu にも出ない（LSU の WB は上の例外あり）
 //   - flush のサイクルから、それまでに出した命令は WB にも ex_lsu にも出ない
-//   - 値：ALU / F短 は ex_top のテストと同じ。F長 / F超長 は eu_3_model_pkg / eu_4_model_pkg の m_*
+//   - 値：I / F1 の fli / flhi / fcsign / fb* は ex_top のテストと同じ。fmul / ftoi / F2 / F3 は eu_*_model_pkg の m_*
 //     jal / jalr の rd は 16bit で計算した pc+1 をゼロ拡張したもの
-//   - 定型テストの間隔（issue を i とすると、ALU / MEM / F短 は i+2、F長 は i+5 に書く。
-//     固定レイテンシの wakeup は issue のサイクルに lat で出て、消費側は i+1+lat に issue できる。
-//     F超長 は書き込みのサイクルに lat=0 で出す）
-//       addi→addi 1、fli→fcsign 1、fmul→fmul 2、itof→fadd 3、fadd→fmul 4、fmul→fcsign -1、ftoi→addi 0、
-//       addi→itof 4、fmul→ftoi 2、ftoi→itof 3、addi→beq 1、fadd→fbeq 1、
-//       addi→sw（アドレス）1、fli→fsw（データ）1、fmul→fsw（データ）-1、ftoi→sw（データ）0、
-//       addi→lw（アドレス）1、ftoi→lw（アドレス）0、fsqrt→fadd 6、fdiv→fcsign 3、fsqrt→fsw（データ）3
+//   - 定型テストの間隔（issue を i とすると、I / MEM / F1 は i+2、F2 は i+3、F3 は i+4 に書く。
+//     wakeup は I / F1 が issue のサイクル、F2 / F3 は 1 / 2 サイクル後にバスに出て、消費側はその次のサイクルに issue できる。
+//     なので生産側によらず、消費側が I / F1 / MEM なら 1、F2 なら 2、F3 なら 3）
 
 module tb_backend_top
   import types::*;
@@ -87,6 +88,7 @@ module tb_backend_top
   import ex_types::*;
   import rob_types::*;
   import lsu_types::*;
+  import eu_2_model_pkg::*;
   import eu_3_model_pkg::*;
   import eu_4_model_pkg::*;
 ();
@@ -105,12 +107,33 @@ module tb_backend_top
   localparam int Q_MEM = 1;
   localparam int Q_FPU = 2;
 
-  // レーン（= 書き込みのポート）
+  // レーン（= EU。complete_idx の番号）
   localparam int L_ALU = 0;
   localparam int L_MEM = 1;
-  localparam int L_FS  = 2;
-  localparam int L_FL  = 3;
-  localparam int L_FVL = 4;
+  localparam int L_FS  = 2;  // F1
+  localparam int L_FL  = 3;  // F2
+  localparam int L_FVL = 4;  // F3
+
+  // fu_op（命令の [28:25]）
+  localparam fu_op_t OP_ADD    = 4'b1100;
+  localparam fu_op_t OP_ADDI   = 4'b1001;
+  localparam fu_op_t OP_SUB    = 4'b1101;
+  localparam fu_op_t OP_SRA    = 4'b1011;
+  localparam fu_op_t OP_JAL    = 4'b0100;
+  localparam fu_op_t OP_JALR   = 4'b1000;
+  localparam fu_op_t OP_BEQ    = 4'b1100;  // 条件分岐は 11xx（bne 1101、blt 1110、bge 1111。fb* も同じ）
+  localparam fu_op_t OP_FLI    = 4'b0000;
+  localparam fu_op_t OP_FLHI   = 4'b0100;
+  localparam fu_op_t OP_FCSIGN = 4'b1001;
+  localparam fu_op_t OP_FMUL   = 4'b1110;
+  localparam fu_op_t OP_FTOI   = 4'b1000;
+  localparam fu_op_t OP_ITOF   = 4'b1000;
+  localparam fu_op_t OP_FSQRT  = 4'b1010;
+  localparam fu_op_t OP_FADD   = 4'b1100;
+  localparam fu_op_t OP_FSUB   = 4'b1101;
+  localparam fu_op_t OP_FDIV   = 4'b1111;
+  localparam fu_op_t OP_LW     = 4'b1010;
+  localparam fu_op_t OP_SW     = 4'b1100;
 
   // 命令の種類
   localparam int K_ADD    = 0;
@@ -242,15 +265,15 @@ module tb_backend_top
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .disp_valid_int(disp_valid_int),
-    .disp_uop_int(disp_uop_int),
-    .disp_full_int(disp_full_int),
+    .disp_valid_i(disp_valid_int),
+    .disp_uop_i(disp_uop_int),
+    .disp_full_i(disp_full_int),
     .disp_valid_mem(disp_valid_mem),
     .disp_uop_mem(disp_uop_mem),
     .disp_full_mem(disp_full_mem),
-    .disp_valid_fpu(disp_valid_fpu),
-    .disp_uop_fpu(disp_uop_fpu),
-    .disp_full_fpu(disp_full_fpu),
+    .disp_valid_f(disp_valid_fpu),
+    .disp_uop_f(disp_uop_fpu),
+    .disp_full_f(disp_full_fpu),
     .disp_ld(disp_ld),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_ld_full(disp_ld_full),
@@ -355,21 +378,22 @@ module tb_backend_top
     return a[30:0] > b[30:0];
   endfunction
 
+  // 条件分岐の fu_op は 11xx：1100 beq、1101 bne、1110 blt、1111 bge
   function automatic logic alu_taken(fu_op_t op, word_t a, word_t b);
     case (op)
-      FU_OP_BEQ: return a == b;
-      FU_OP_BNE: return a != b;
-      FU_OP_BLT: return $signed(a) < $signed(b);
-      default:   return $signed(a) >= $signed(b);  // BGE
+      4'b1100: return a == b;
+      4'b1101: return a != b;
+      4'b1110: return $signed(a) < $signed(b);
+      default: return $signed(a) >= $signed(b);
     endcase
   endfunction
 
   function automatic logic fs_taken(fu_op_t op, word_t a, word_t b);
     case (op)
-      FU_OP_FBEQ: return ref_feq(a, b);
-      FU_OP_FBNE: return !ref_feq(a, b);
-      FU_OP_FBLT: return ref_flt(a, b);
-      default:    return !ref_flt(a, b);  // FBGE
+      4'b1100: return ref_feq(a, b);
+      4'b1101: return !ref_feq(a, b);
+      4'b1110: return ref_flt(a, b);
+      default: return !ref_flt(a, b);
     endcase
   endfunction
 
@@ -410,11 +434,13 @@ module tb_backend_top
   endfunction
 
   function automatic int lane_of(int k);
-    if (k <= K_BR) return L_ALU;
-    if (k >= K_LW) return L_MEM;
-    if (k <= K_FBR) return L_FS;
-    if (k <= K_FSUB) return L_FL;
-    return L_FVL;
+    case (k)
+      K_ADD, K_ADDI, K_SUB, K_SRA, K_JAL, K_JALR, K_BR: return L_ALU;
+      K_LW, K_SW: return L_MEM;
+      K_FLI, K_FLHI, K_FCSIGN, K_FBR, K_FMUL, K_FTOI: return L_FS;
+      K_ITOF, K_FADD, K_FSUB, K_FSQRT: return L_FL;
+      default: return L_FVL;  // K_FDIV
+    endcase
   endfunction
 
   function automatic string kind_name(int k);
@@ -466,6 +492,7 @@ module tb_backend_top
     logic      taken;
     pc_t       pc;
     pc_t       target;
+    ftq_idx_t  ftq;
     // MEM
     logic      is_store;
     logic      seen_addr;
@@ -646,7 +673,7 @@ module tb_backend_top
   endfunction
 
   function automatic int typ_i(preg_t p);
-    return (p.typ == PREG_TYPE_F) ? 1 : 0;
+    return (p.typ == PREG_TYPE_FLOAT) ? 1 : 0;
   endfunction
 
   function automatic word_t val_of(preg_t p);
@@ -708,7 +735,7 @@ module tb_backend_top
   // ソースを選ぶ。最近 rd にしたものを多めに選んで依存を作る
   function automatic preg_t pick_src(preg_type_t typ);
     int t, c, k, n, r;
-    t = (typ == PREG_TYPE_F) ? 1 : 0;
+    t = (typ == PREG_TYPE_FLOAT) ? 1 : 0;
     if (rnd(20) == 0) return PNONE;
     if (rnd(10) < 6) begin
       r = recent[t][rnd(8)];
@@ -747,7 +774,7 @@ module tb_backend_top
       return;
     end
     if (r >= 8) begin
-      base = pick_src(PREG_TYPE_I);
+      base = pick_src(PREG_TYPE_INT);
       return;
     end
     t = int'(rnd(6));
@@ -767,7 +794,7 @@ module tb_backend_top
     end
     if (n_pend > 0 && rnd(10) < 7) idx = addr_cand[rnd(n_pend)];
     else idx = addr_cand[rnd(addr_cand.size())];
-    base = '{typ: PREG_TYPE_I, idx: preg_idx_t'(idx)};
+    base = '{typ: PREG_TYPE_INT, idx: preg_idx_t'(idx)};
     is_near = 1'b1;
     off = t - int'($signed(pval[0][idx]));
   endfunction
@@ -911,17 +938,17 @@ module tb_backend_top
 
     case (k)
       K_BR, K_FBR, K_SW: rd_typ = PREG_TYPE_NONE;
-      K_LW: rd_typ = (dir < 0 && rnd(2) == 0) ? PREG_TYPE_F : PREG_TYPE_I;
-      K_JALR: rd_typ = (dir < 0 && rnd(3) == 0) ? PREG_TYPE_NONE : PREG_TYPE_I;
-      K_ADD, K_ADDI, K_SUB, K_SRA, K_JAL, K_FTOI: rd_typ = PREG_TYPE_I;
-      default: rd_typ = PREG_TYPE_F;
+      K_LW: rd_typ = (dir < 0 && rnd(2) == 0) ? PREG_TYPE_FLOAT : PREG_TYPE_INT;
+      K_JALR: rd_typ = (dir < 0 && rnd(3) == 0) ? PREG_TYPE_NONE : PREG_TYPE_INT;
+      K_ADD, K_ADDI, K_SUB, K_SRA, K_JAL, K_FTOI: rd_typ = PREG_TYPE_INT;
+      default: rd_typ = PREG_TYPE_FLOAT;
     endcase
 
     rob_i = pick_free(ROB_SIZE, 0);
     if (rob_i < 0) return 1'b0;
     rd_i = 0;
     if (rd_typ != PREG_TYPE_NONE) begin
-      rd_i = pick_free_preg(rd_typ == PREG_TYPE_F ? 1 : 0);
+      rd_i = pick_free_preg(rd_typ == PREG_TYPE_FLOAT ? 1 : 0);
       if (rd_i < 0) return 1'b0;
     end
     tag_i = 0;
@@ -971,20 +998,20 @@ module tb_backend_top
     end else begin
       case (k)
         K_ADD, K_SUB, K_BR: begin
-          e.rs1 = pick_src(PREG_TYPE_I);
-          e.rs2 = pick_src(PREG_TYPE_I);
+          e.rs1 = pick_src(PREG_TYPE_INT);
+          e.rs2 = pick_src(PREG_TYPE_INT);
         end
-        K_ADDI, K_SRA, K_JALR, K_ITOF: e.rs1 = pick_src(PREG_TYPE_I);
+        K_ADDI, K_SRA, K_JALR, K_ITOF: e.rs1 = pick_src(PREG_TYPE_INT);
         // アドレスは x0 + 小さい即値を多めにして、load と store をぶつける
         K_LW: pick_mem_base(e.rs1, mem_small, mem_near, mem_off);
-        K_FCSIGN, K_FTOI, K_FSQRT: e.rs1 = pick_src(PREG_TYPE_F);
+        K_FCSIGN, K_FTOI, K_FSQRT: e.rs1 = pick_src(PREG_TYPE_FLOAT);
         K_FBR, K_FMUL, K_FADD, K_FSUB, K_FDIV: begin
-          e.rs1 = pick_src(PREG_TYPE_F);
-          e.rs2 = pick_src(PREG_TYPE_F);
+          e.rs1 = pick_src(PREG_TYPE_FLOAT);
+          e.rs2 = pick_src(PREG_TYPE_FLOAT);
         end
         K_SW: begin
           pick_mem_base(e.rs1, mem_small, mem_near, mem_off);
-          s2_typ = rnd(2) ? PREG_TYPE_F : PREG_TYPE_I;
+          s2_typ = rnd(2) ? PREG_TYPE_FLOAT : PREG_TYPE_INT;
           e.rs2 = pick_src(s2_typ);
         end
         default: ;
@@ -1004,37 +1031,42 @@ module tb_backend_top
     b = val_of(e.rs2);
 
     // 演算の中身
-    u.lat = LAT_FAST;
     u.dest_fu = 2'd0;
     case (k)
       K_ADD: begin
         u.imm_type = IMM_D;
-        u.fu_op = FU_OP_ADD;
+        u.dest_fu = FU_IARITH;
+        u.fu_op = OP_ADD;
         e.value = a + b;
       end
       K_ADDI: begin
         u.imm_type = IMM_C;
-        u.fu_op = FU_OP_ADDI;
+        u.dest_fu = FU_IARITH;
+        u.fu_op = OP_ADDI;
         e.value = a + ref_ext(IMM_C, u.imm);
       end
       K_SUB: begin
         u.imm_type = IMM_D;
-        u.fu_op = FU_OP_SUB;
+        u.dest_fu = FU_IARITH;
+        u.fu_op = OP_SUB;
         e.value = a - b;
       end
       K_SRA: begin
         u.imm_type = IMM_C;
-        u.fu_op = FU_OP_SRA;
+        u.dest_fu = FU_IARITH;
+        u.fu_op = OP_SRA;
         e.value = ref_sra(a, u.imm[5:0]);
       end
       K_JAL: begin
         u.imm_type = IMM_B;
-        u.fu_op = FU_OP_JAL;
+        u.dest_fu = FU_IBR;
+        u.fu_op = OP_JAL;
         e.value = word_t'(pc_t'(e.pc + 16'd1));
       end
       K_JALR: begin
         u.imm_type = IMM_C;
-        u.fu_op = FU_OP_JALR;
+        u.dest_fu = FU_IBR;
+        u.fu_op = OP_JALR;
         e.value = word_t'(pc_t'(e.pc + 16'd1));
         e.is_br = 1'b1;
         e.taken = 1'b1;
@@ -1042,76 +1074,84 @@ module tb_backend_top
       end
       K_BR: begin
         u.imm_type = IMM_D;
-        u.fu_op = (dir >= 0) ? dir_op[dir] : fu_op_t'(rnd(4));
+        u.dest_fu = FU_IBR;
+        u.fu_op = (dir >= 0) ? dir_op[dir] : {2'b11, 2'(rnd(4))};
         e.is_br = 1'b1;
         e.taken = alu_taken(u.fu_op, a, b);
         e.target = e.taken ? pc_t'(word_t'(e.pc) + ref_ext(IMM_D, u.imm)) : pc_t'(e.pc + 16'd1);
       end
       K_FLI: begin
         u.imm_type = IMM_A;
-        u.fu_op = FU_OP_FLI;
+        u.dest_fu = FU_FSHORT;
+        u.fu_op = OP_FLI;
         e.value = ref_ext(IMM_A, u.imm);
       end
       K_FLHI: begin
         u.imm_type = IMM_B;
-        u.fu_op = FU_OP_FLHI;
+        u.dest_fu = FU_FSHORT;
+        u.fu_op = OP_FLHI;
         e.value = ref_flhi(u.imm[4:0]);
       end
       K_FCSIGN: begin
         u.imm_type = IMM_C;
-        u.fu_op = FU_OP_FCSIGN;
+        u.dest_fu = FU_FSHORT;
+        u.fu_op = OP_FCSIGN;
         e.value = ref_fcsign(a, u.imm[1:0]);
       end
       K_FBR: begin
         u.imm_type = IMM_D;
-        u.fu_op = (dir >= 0) ? dir_op[dir] : fu_op_t'(rnd(4));
+        u.dest_fu = FU_FBR;
+        u.fu_op = (dir >= 0) ? dir_op[dir] : {2'b11, 2'(rnd(4))};
         e.is_br = 1'b1;
         e.taken = fs_taken(u.fu_op, a, b);
         e.target = e.taken ? pc_t'(word_t'(e.pc) + ref_ext(IMM_D, u.imm)) : pc_t'(e.pc + 16'd1);
       end
       K_FMUL: begin
-        u.dest_fu = FU_FMUL;
-        u.fu_op = FU_OP_FMUL;
-        u.lat = LAT_FMUL;
+        u.imm_type = IMM_D;
+        u.dest_fu = FU_FSHORT;
+        u.fu_op = OP_FMUL;
         e.value = m_fmul(a, b);
       end
-      K_ITOF: begin
-        u.dest_fu = FU_FCVT;
-        u.fu_op = FU_OP_ITOF;
-        u.lat = LAT_ITOF;
-        e.value = m_itof(a);
-      end
       K_FTOI: begin
-        u.dest_fu = FU_FCVT;
-        u.fu_op = FU_OP_FTOI;
-        u.lat = LAT_ITOF;
+        u.imm_type = IMM_C;
+        u.dest_fu = FU_FTOI;
+        u.fu_op = OP_FTOI;
         e.value = m_ftoi(a);
       end
+      K_ITOF: begin
+        u.imm_type = IMM_C;
+        u.dest_fu = FU_ITOF;
+        u.fu_op = OP_ITOF;
+        e.value = m_itof(a);
+      end
       K_FADD: begin
+        u.imm_type = IMM_D;
         u.dest_fu = FU_FADD;
-        u.fu_op = FU_OP_FADD;
-        u.lat = LAT_FADD;
+        u.fu_op = OP_FADD;
         e.value = m_fadd(a, b, 1'b0);
       end
       K_FSUB: begin
+        u.imm_type = IMM_D;
         u.dest_fu = FU_FADD;
-        u.fu_op = FU_OP_FSUB;
-        u.lat = LAT_FADD;
+        u.fu_op = OP_FSUB;
         e.value = m_fadd(a, b, 1'b1);
       end
       K_FSQRT: begin
-        u.dest_fu = FU_FSQRT;
-        u.fu_op = FU_OP_FSQRT;
+        u.imm_type = IMM_C;
+        u.dest_fu = FU_FADD;
+        u.fu_op = OP_FSQRT;
         e.value = m_fsqrt(a);
       end
       K_FDIV: begin
+        u.imm_type = IMM_D;
         u.dest_fu = FU_FDIV;
-        u.fu_op = FU_OP_FDIV;
+        u.fu_op = OP_FDIV;
         e.value = m_fdiv(a, b);
       end
       K_LW: begin
         u.imm_type = IMM_C;
-        u.fu_op = FU_OP_AGU;
+        u.dest_fu = FU_MEM;
+        u.fu_op = OP_LW;
         e.addr = a + ref_ext(IMM_C, u.imm);
         // TX は書くだけなので load しない
         if (e.addr == MMIO_TX_ADDR) begin
@@ -1124,7 +1164,8 @@ module tb_backend_top
       end
       default: begin  // K_SW
         u.imm_type = IMM_D;
-        u.fu_op = FU_OP_AGU;
+        u.dest_fu = FU_MEM;
+        u.fu_op = OP_SW;
         u.is_store = 1'b1;
         e.is_store = 1'b1;
         e.addr = a + ref_ext(IMM_D, u.imm);
@@ -1135,11 +1176,11 @@ module tb_backend_top
     endcase
 
     case (lane_of(k))
-      L_ALU: u.dest_eu = EU_ALU;
+      L_ALU: u.dest_eu = EU_I;
       L_MEM: u.dest_eu = EU_MEM;
-      L_FS:  u.dest_eu = EU_F_SHORT;
-      L_FL:  u.dest_eu = EU_F_LONG;
-      default: u.dest_eu = EU_F_VERY_LONG;
+      L_FS:  u.dest_eu = EU_F_1;
+      L_FL:  u.dest_eu = EU_F_2;
+      default: u.dest_eu = EU_F_3;
     endcase
 
     // 分岐の予測
@@ -1161,6 +1202,7 @@ module tb_backend_top
     u.rs2 = e.rs2;
     u.pc = e.pc;
     u.ftq_idx = ftq_idx_t'(rnd(32));
+    e.ftq = u.ftq_idx;
     u.rob_idx = e.rob;
     u.brmask = cur_brmask();
     u.br_tag = e.tag;
@@ -1309,9 +1351,10 @@ module tb_backend_top
     end
     if (oldest >= 0) begin
       e = tbl[oldest];
-      if (u.tag !== e.tag || u.taken !== e.taken || u.pc !== e.pc || u.target !== e.target || u.rob_idx !== e.rob)
-        note_bad(oldest, $sformatf("br_update_ff 復帰用 tag=%0d taken=%b pc=%h target=%h rob=%0d 期待 %0d %b %h %h %0d", u.tag,
-                       u.taken, u.pc, u.target, u.rob_idx, e.tag, e.taken, e.pc, e.target, e.rob));
+      if (u.tag !== e.tag || u.taken !== e.taken || u.pc !== e.pc || u.target !== e.target || u.rob_idx !== e.rob
+          || u.ftq_idx !== e.ftq)
+        note_bad(oldest, $sformatf("br_update_ff 復帰用 tag=%0d taken=%b pc=%h target=%h rob=%0d ftq=%0d 期待 %0d %b %h %h %0d %0d",
+                       u.tag, u.taken, u.pc, u.target, u.rob_idx, u.ftq_idx, e.tag, e.taken, e.pc, e.target, e.rob, e.ftq));
       n_mis++;
       if (nmis > 1) n_two_mis++;
     end
@@ -1660,11 +1703,17 @@ module tb_backend_top
     free_pregs();
     gen_dispatch();
     #1;
-    check_wb_lane(L_ALU, complete_idx[0], dut.wb_alu[0]);
+    check_wb_lane(L_ALU, complete_idx[0], dut.wb_i_int[0]);
     check_wb_lane(L_MEM, complete_idx[1], dut.wb_mem[0]);
-    check_wb_lane(L_FS, complete_idx[2], dut.wb_fpu[0]);
-    check_wb_lane(L_FL, complete_idx[3], dut.wb_fpu[1]);
-    check_wb_lane(L_FVL, complete_idx[4], dut.wb_fpu[2]);
+    // F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0]。両方が同じサイクルに出ることは無い
+    if (dut.wb_f_float[0].valid && dut.wb_f_int.valid) fail("wb_f_float[0] と wb_f_int が同じサイクルに出た");
+    if (dut.wb_f_int.valid && dut.wb_f_int.rd.typ != PREG_TYPE_INT)
+      fail($sformatf("wb_f_int の rd=%h が I でない", dut.wb_f_int.rd));
+    if (dut.wb_f_float[0].valid && dut.wb_f_float[0].rd.typ == PREG_TYPE_INT)
+      fail($sformatf("wb_f_float[0] の rd=%h が I", dut.wb_f_float[0].rd));
+    check_wb_lane(L_FS, complete_idx[2], dut.wb_f_int.valid ? dut.wb_f_int : dut.wb_f_float[0]);
+    check_wb_lane(L_FL, complete_idx[3], dut.wb_f_float[1]);
+    check_wb_lane(L_FVL, complete_idx[4], dut.wb_f_float[2]);
     check_lsu();
     dc_post();
     if (cyc % 64 == 0) check_stuck();
@@ -1726,9 +1775,9 @@ module tb_backend_top
     ev_wb.delete();
     ev_addr.delete();
     ev_data.delete();
-    p = dir_add(kp, -1, -1, FU_OP_BEQ, 20'h00011);
-    if (c_src == 1) c = dir_add(kc, p, -1, FU_OP_BEQ, imm_c);
-    else c = dir_add(kc, -1, p, FU_OP_BEQ, imm_c);
+    p = dir_add(kp, -1, -1, OP_BEQ, 20'h00011);
+    if (c_src == 1) c = dir_add(kc, p, -1, OP_BEQ, imm_c);
+    else c = dir_add(kc, -1, p, OP_BEQ, imm_c);
     mode = M_DIR;
     while (dir_pos < dir_n) tick();
     drain("定型テスト");
@@ -1746,9 +1795,9 @@ module tb_backend_top
     dir_n = 0;
     dir_pos = 0;
     ev_wb.delete();
-    prev = dir_add(k, -1, -1, FU_OP_BEQ, 20'h00003);
+    prev = dir_add(k, -1, -1, OP_BEQ, 20'h00003);
     for (int i = 1; i < n; i++) begin
-      cur = dir_add(k, prev, -1, FU_OP_BEQ, 20'h00005);
+      cur = dir_add(k, prev, -1, OP_BEQ, 20'h00005);
       prev = cur;
     end
     mode = M_DIR;
@@ -1768,28 +1817,36 @@ module tb_backend_top
     rec_ev = 1'b1;
     dir_chain(K_ADDI, 8, 1);
     dir_chain(K_FCSIGN, 6, 1);
-    dir_chain(K_FMUL, 5, 2);
-    dir_chain(K_FADD, 4, 4);
+    dir_chain(K_FMUL, 5, 1);
+    dir_chain(K_FADD, 4, 2);
+    dir_chain(K_FSQRT, 4, 2);
+    dir_chain(K_FDIV, 4, 3);
     dir_pair(K_FLI, K_FCSIGN, 1, EV_WB, 1, 20'h00001);
-    dir_pair(K_FMUL, K_FMUL, 1, EV_WB, 2, '0);
-    dir_pair(K_ITOF, K_FADD, 2, EV_WB, 3, '0);
-    dir_pair(K_FADD, K_FMUL, 1, EV_WB, 4, '0);
-    dir_pair(K_FMUL, K_FCSIGN, 1, EV_WB, -1, 20'h00001);
-    dir_pair(K_FTOI, K_ADDI, 1, EV_WB, 0, 20'h00007);
-    dir_pair(K_ADDI, K_ITOF, 1, EV_WB, 4, '0);
-    dir_pair(K_FMUL, K_FTOI, 1, EV_WB, 2, '0);
-    dir_pair(K_FTOI, K_ITOF, 1, EV_WB, 3, '0);
+    dir_pair(K_FMUL, K_FMUL, 1, EV_WB, 1, '0);
+    dir_pair(K_ITOF, K_FADD, 2, EV_WB, 2, '0);
+    dir_pair(K_FADD, K_FMUL, 1, EV_WB, 1, '0);
+    dir_pair(K_FMUL, K_FCSIGN, 1, EV_WB, 1, 20'h00001);
+    dir_pair(K_FTOI, K_ADDI, 1, EV_WB, 1, 20'h00007);
+    dir_pair(K_ADDI, K_ITOF, 1, EV_WB, 2, '0);
+    dir_pair(K_FMUL, K_FTOI, 1, EV_WB, 1, '0);
+    dir_pair(K_FTOI, K_ITOF, 1, EV_WB, 2, '0);
+    dir_pair(K_FDIV, K_FTOI, 1, EV_WB, 1, '0);
+    dir_pair(K_FADD, K_FDIV, 2, EV_WB, 3, '0);
+    dir_pair(K_FDIV, K_FADD, 1, EV_WB, 2, '0);
+    dir_pair(K_FMUL, K_FDIV, 1, EV_WB, 3, '0);
     dir_pair(K_ADDI, K_BR, 1, EV_WB, 1, 20'h00010);
     dir_pair(K_FADD, K_FBR, 2, EV_WB, 1, 20'h00010);
+    dir_pair(K_FDIV, K_FBR, 1, EV_WB, 1, 20'h00010);
     dir_pair(K_ADDI, K_SW, 1, EV_ADDR, 1, 20'h00004);
     dir_pair(K_FLI, K_SW, 2, EV_DATA, 1, 20'h00004);
-    dir_pair(K_FMUL, K_SW, 2, EV_DATA, -1, 20'h00004);
-    dir_pair(K_FTOI, K_SW, 2, EV_DATA, 0, 20'h00004);
+    dir_pair(K_FMUL, K_SW, 2, EV_DATA, 1, 20'h00004);
+    dir_pair(K_FTOI, K_SW, 2, EV_DATA, 1, 20'h00004);
     dir_pair(K_ADDI, K_LW, 1, EV_ADDR, 1, 20'h00004);
-    dir_pair(K_FTOI, K_LW, 1, EV_ADDR, 0, 20'h00004);
-    dir_pair(K_FSQRT, K_FADD, 1, EV_WB, 6, '0);
-    dir_pair(K_FDIV, K_FCSIGN, 1, EV_WB, 3, 20'h00002);
-    dir_pair(K_FSQRT, K_SW, 2, EV_DATA, 3, 20'h00004);
+    dir_pair(K_FTOI, K_LW, 1, EV_ADDR, 1, 20'h00004);
+    dir_pair(K_FSQRT, K_FADD, 1, EV_WB, 2, '0);
+    dir_pair(K_FDIV, K_FCSIGN, 1, EV_WB, 1, 20'h00002);
+    dir_pair(K_FSQRT, K_SW, 2, EV_DATA, 1, 20'h00004);
+    dir_pair(K_FDIV, K_SW, 2, EV_DATA, 1, 20'h00004);
     rec_ev = 1'b0;
   endtask
 
