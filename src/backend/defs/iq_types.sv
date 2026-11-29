@@ -12,24 +12,15 @@ package iq_types;
     disp_uop_t uop;
   } disp_iq_t;
 
-  typedef latency_t cnt_down_t;
-
   typedef struct packed {
-    // counting && cnt == 0がready
-    logic      counting;
-    cnt_down_t cnt;
-  } src_state_t;
-
-  typedef struct packed {
-    preg_t      preg;
-    src_state_t st;
+    preg_t preg;
+    logic  ready;  // wakeupが来た
   } src_reg_t;
 
   typedef struct packed {
     preg_t    rd;
     src_reg_t rs1;
     src_reg_t rs2;
-    latency_t lat;
     dest_eu_t dest_eu;
     dest_fu_t dest_fu;
     brmask_t  brmask;
@@ -44,7 +35,7 @@ package iq_types;
     ftq_idx_t ftq_idx;
     rob_idx_t rob_idx;
     br_tag_t  br_tag;
-  } int_payload_t;
+  } i_payload_t;
 
   typedef struct packed {
     imm_t     imm_type;
@@ -64,7 +55,7 @@ package iq_types;
     ftq_idx_t ftq_idx;
     rob_idx_t rob_idx;
     br_tag_t  br_tag;
-  } float_payload_t;
+  } f_payload_t;
 
   // IQとRRの間のFF
   typedef struct packed {

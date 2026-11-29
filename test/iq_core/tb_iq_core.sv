@@ -9,26 +9,29 @@
 //   +cycles=N  ランダムテストのサイクル数（既定 200000）
 //   +seed=N    乱数の種（既定 1）
 //
-// 参照モデルは RTL のカウンタを写さず、各ソースが「何サイクル目から使えるか」を絶対時刻で持つ。
+// 参照モデルは各ソースが「何サイクル目から使えるか」を絶対時刻で持つ。
 // 毎サイクル次のものを独立に計算して DUT と突き合わせる
-//   - sending_wakeup / disp_full（組み合わせ出力）、内部の dut.issued / dut.issued_dest_fu
+//   - sending_wakeup / disp_full（組み合わせ出力）、内部の dut.grant / dut.iq_ff[dut.issued_slot].dest_fu
 //   - 次のサイクルの rr_ff / rr_payload / rr_issue_part
 //
 // FU はテストの中では通し番号 f（0〜DEST_FU_NUM-1、FU_LISTEN_PORT で port を 1 つ持つ）で扱う。
 // DUT には dest_eu = EU_BASE + port、dest_fu = その port の中で何番目か、に直して渡す
 //
 // テストの前提にしている仕様
-//   - サイクル t に latency=L の wakeup が来たら、t+1+L から issue できる（L は「レイテンシ-1」）
-//   - dispatch で counting=1, cnt=C として入れたソースは t+1+max(C-1,0) から使える
-//     （C は dispatch のサイクルの busy table の値。IQ に入るときに 1 減らす）
-//   - 既に wakeup 済みのソースに来た wakeup は無視する
+//   - サイクル t に wakeup が来たら、t+1 から issue できる（wakeup に latency は無い）
+//   - dispatch で ready=1 として入れたソースは t+1 から使える。ready=0 のソースは wakeup を待つ
+//     （dispatch と同じサイクルの wakeup も当たる）
+//   - wakeup のバスは int / float の 2 本で、比べるのは idx だけ。テストは種類の違うものの valid を落として渡す
+//   - 既に wakeup 済みのソースに来た wakeup は何もしない
 //   - ポートごとに、受け付ける FU の ready なものから一番古いものを出す（同じサイクルの dispatch はレーン番号の小さい方が古い）
 //   - BLOCKING_FU には issue してから ISSUE_TO_FU(=2) サイクル出さない。dest_fu_blocked が立っている FU にも出さない
 //   - SLOW_WAKEUP_FU と rd が NONE の命令は issue 時に wakeup を出さない
-//   - mispredict した分岐に依存するものは、そのサイクルに issue せず消える。dispatch 中のものも入らない
+//   - mispredict した分岐に依存するものは、そのサイクルに消える。dispatch 中のものも入らない
+//     select は kill 前の中身で行うので、そのサイクルに選ばれることはある（issued と wakeup は出て、rr_ff.valid は 0）
 //   - 当たった分岐は brmask のビットを落とす（rr_ff に出るものも含む）
 //   - レーン i の dispatch は、サイクル頭の空きが i+1 個以上のときだけ入る。入らなかったものは捨てられる
-//   - flush のサイクルは issue せず、中身も同じサイクルの dispatch も全部消える
+//   - flush のサイクルは issue せず（中で grant が立っても wakeup と rr_ff は出ない）、中身も同じサイクルの
+//     dispatch も全部消える
 //   - rst は最初にしか使わない（rst 中の issued は見ない）
 //   - ALLOW_SPLIT_ISSUE=1 のとき、エントリは to_issue_part（[0]: rs1 側、[1]: rs2 側）のうちまだ出していない側を持つ。
 //     出していない側のどれかが ready なら issue でき、ready な側をまとめて出す（rr_issue_part）。全部出したら抜ける
@@ -155,16 +158,16 @@ module tb_iq_core
     for (int x = 0; x < EXT_W; x++) coming_wakeup[ISSUE_W+x] = d_ext_wakeup[x];
   end
 
-  // DUT には I / F のバスに分けて渡す（バスでは idx しか比べないので、種類の違うものは valid を落とす）
-  // RS1_I などは既定（全部 1）のまま。ソースはどちらの種類にもなる
-  wakeup_t coming_i_wakeup[WAKEUP_W];
-  wakeup_t coming_f_wakeup[WAKEUP_W];
+  // DUT には int / float のバスに分けて渡す（バスでは idx しか比べないので、種類の違うものは valid を落とす）
+  // RS1_INT などは既定（全部 1）のまま。ソースはどちらの種類にもなる
+  wakeup_t coming_wakeup_int[WAKEUP_W];
+  wakeup_t coming_wakeup_float[WAKEUP_W];
   always_comb begin
     for (int k = 0; k < WAKEUP_W; k++) begin
-      coming_i_wakeup[k] = coming_wakeup[k];
-      coming_i_wakeup[k].valid = coming_wakeup[k].valid && coming_wakeup[k].preg.typ == PREG_TYPE_I;
-      coming_f_wakeup[k] = coming_wakeup[k];
-      coming_f_wakeup[k].valid = coming_wakeup[k].valid && coming_wakeup[k].preg.typ == PREG_TYPE_F;
+      coming_wakeup_int[k] = coming_wakeup[k];
+      coming_wakeup_int[k].valid = coming_wakeup[k].valid && coming_wakeup[k].preg.typ == PREG_TYPE_INT;
+      coming_wakeup_float[k] = coming_wakeup[k];
+      coming_wakeup_float[k].valid = coming_wakeup[k].valid && coming_wakeup[k].preg.typ == PREG_TYPE_FLOAT;
     end
   end
 
@@ -172,13 +175,13 @@ module tb_iq_core
 
   iq_core #(
     .SIZE(SIZE),
-    .DISPATCH_W(DISPATCH_W),
+    .DISP_W(DISPATCH_W),
     .ISSUE_W(ISSUE_W),
     .EU_BASE(dest_eu_t'(EU_BASE)),
     .SLOW_WAKEUP_FU(DUT_SLOW),
     .BLOCKING_FU(DUT_BLOCKING),
-    .I_WAKEUP_W(WAKEUP_W),
-    .F_WAKEUP_W(WAKEUP_W),
+    .WAKEUP_W_INT(WAKEUP_W),
+    .WAKEUP_W_FLOAT(WAKEUP_W),
     .PAYLOAD_W(PAYLOAD_W),
     .ALLOW_SPLIT_ISSUE(ALLOW_SPLIT_ISSUE)
   ) dut (
@@ -190,8 +193,8 @@ module tb_iq_core
     .disp_payload(d_disp_payload),
     .to_issue_part(d_disp_part),
     .disp_full(disp_full),
-    .coming_i_wakeup(coming_i_wakeup),
-    .coming_f_wakeup(coming_f_wakeup),
+    .coming_wakeup_int(coming_wakeup_int),
+    .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(sending_wakeup),
     .br_update_ff(d_br_update),
     .dest_fu_blocked(d_dut_fu_blocked),
@@ -221,32 +224,30 @@ module tb_iq_core
   endfunction
 
   function automatic preg_t pi(int i);
-    return mk_preg(PREG_TYPE_I, i);
+    return mk_preg(PREG_TYPE_INT, i);
   endfunction
 
   function automatic preg_t pf(int i);
-    return mk_preg(PREG_TYPE_F, i);
+    return mk_preg(PREG_TYPE_FLOAT, i);
   endfunction
 
   function automatic preg_t pn();
     return mk_preg(PREG_TYPE_NONE, 0);
   endfunction
 
-  // 読まないソース（wrapper は counting=1, cnt=0 で入れる）
+  // 読まないソース（wrapper は ready=1 で入れる）
   function automatic src_reg_t s_none();
     src_reg_t s;
     s.preg = pn();
-    s.st.counting = 1'b1;
-    s.st.cnt = '0;
+    s.ready = 1'b1;
     return s;
   endfunction
 
-  // もう wakeup 済みで、あと c サイクル
-  function automatic src_reg_t s_rdy(preg_t p, int c);
+  // もう wakeup 済み
+  function automatic src_reg_t s_rdy(preg_t p);
     src_reg_t s;
     s.preg = p;
-    s.st.counting = 1'b1;
-    s.st.cnt = cnt_down_t'(c);
+    s.ready = 1'b1;
     return s;
   endfunction
 
@@ -254,8 +255,7 @@ module tb_iq_core
   function automatic src_reg_t s_wait(preg_t p);
     src_reg_t s;
     s.preg = p;
-    s.st.counting = 1'b0;
-    s.st.cnt = '0;
+    s.ready = 1'b0;
     return s;
   endfunction
 
@@ -266,13 +266,12 @@ module tb_iq_core
     return e;
   endfunction
 
-  function automatic wrapper_ff_t ent(preg_t rd, src_reg_t a, src_reg_t b, int lat, int fu, brmask_t bm);
+  function automatic wrapper_ff_t ent(preg_t rd, src_reg_t a, src_reg_t b, int fu, brmask_t bm);
     wrapper_ff_t e;
     e = '0;
     e.rd = rd;
     e.rs1 = a;
     e.rs2 = b;
-    e.lat = latency_t'(lat);
     e.brmask = bm;
     return with_fu(e, fu);
   endfunction
@@ -296,7 +295,6 @@ module tb_iq_core
     logic w2;
     cyc_t r1;  // このサイクルから使える
     cyc_t r2;
-    latency_t lat;
     dest_fu_t fu;  // 通し番号（DUT の dest_fu とは別物）
     brmask_t brmask;
     logic [1:0] pend;  // まだ出していない側（split でなければ 2'b11 のまま）
@@ -333,6 +331,7 @@ module tb_iq_core
   // カバレッジ用の数
   longint st_issue[ISSUE_W];
   longint st_kill;
+  longint st_kill_sel;  // kill のサイクルに選ばれたもの
   longint st_drop_kill;
   longint st_drop_full;
   longint st_full_cycles;
@@ -390,7 +389,7 @@ module tb_iq_core
       exp_part[p] = 2'b00;
       if (flush || rst) continue;
       for (int e = 0; e < SIZE; e++) begin
-        if (!m[e].valid || killed_by(m[e].brmask)) continue;
+        if (!m[e].valid) continue;
         if (!FU_LISTEN_PORT[m[e].fu][p]) continue;
         if (ready_part(m[e]) == 2'b00) continue;
         if (dest_fu_blocked[m[e].fu]) begin
@@ -419,38 +418,36 @@ module tb_iq_core
       fail($sformatf("disp_full=%0b 期待=%0b（中身 %0d/%0d）", disp_full, exp_full, occupancy(), SIZE));
     for (int p = 0; p < ISSUE_W; p++) begin
       checks++;
+      // flush のサイクルは中で grant が立ってもよい（外には何も出ない）
+      if (flush) begin
+        if (sending_wakeup[p].valid !== 1'b0) fail($sformatf("port%0d が flush のサイクルに wakeup を出した", p));
+        continue;
+      end
       if (exp_idx[p] < 0) begin
-        if (dut.issued[p] !== 1'b0) fail($sformatf("port%0d が issue した（期待は issue なし）", p));
+        if ((|dut.grant[p]) !== 1'b0) fail($sformatf("port%0d が issue した（期待は issue なし）", p));
         else if (sending_wakeup[p].valid !== 1'b0)
           fail($sformatf("port%0d が issue していないのに wakeup を出した", p));
         continue;
       end
       e = m[exp_idx[p]];
-      if (dut.issued[p] !== 1'b1) begin
+      if ((|dut.grant[p]) !== 1'b1) begin
         fail($sformatf("port%0d が issue しない（期待は id %0d）", p, e.id));
         continue;
       end
-      if (dut.issued_dest_fu[p] !== dest_fu_t'(local_fu(int'(e.fu))))
-        fail($sformatf("port%0d issued_dest_fu=%0d 期待=%0d（FU%0d）", p, dut.issued_dest_fu[p], local_fu(int'(e.fu)), e.fu));
+      if (dut.iq_ff[dut.issued_slot[p]].dest_fu !== dest_fu_t'(local_fu(int'(e.fu))))
+        fail($sformatf("port%0d issued_dest_fu=%0d 期待=%0d（FU%0d）", p, dut.iq_ff[dut.issued_slot[p]].dest_fu, local_fu(int'(e.fu)), e.fu));
       exp_wv = !SLOW_WAKEUP_FU[e.fu] && e.rd.typ != PREG_TYPE_NONE;
       if (sending_wakeup[p].valid !== exp_wv)
         fail($sformatf(
              "port%0d sending_wakeup.valid=%0b 期待=%0b（id %0d）", p, sending_wakeup[p].valid, exp_wv, e.id));
-      else if (exp_wv && (sending_wakeup[p].preg !== e.rd || sending_wakeup[p].latency !== e.lat))
-        fail($sformatf(
-             "port%0d sending_wakeup preg=%h lat=%0d 期待 preg=%h lat=%0d",
-             p,
-             sending_wakeup[p].preg,
-             sending_wakeup[p].latency,
-             e.rd,
-             e.lat
-             ));
+      else if (exp_wv && sending_wakeup[p].preg !== e.rd)
+        fail($sformatf("port%0d sending_wakeup preg=%h 期待 preg=%h", p, sending_wakeup[p].preg, e.rd));
     end
   endtask
 
   // ソースに wakeup を当てる。当たったら 1
   function automatic logic wake_src(inout logic w, inout cyc_t r, input preg_t s, input logic wv[WAKEUP_W],
-                                    input preg_t wp[WAKEUP_W], input latency_t wl[WAKEUP_W]);
+                                    input preg_t wp[WAKEUP_W]);
     logic hit = 1'b0;
     for (int k = 0; k < WAKEUP_W; k++) begin
       if (!wv[k] || wp[k] != s) continue;
@@ -458,23 +455,17 @@ module tb_iq_core
         st_rewake++;
       end else begin
         w   = 1'b1;
-        r   = cyc + 1 + cyc_t'(wl[k]);
+        r   = cyc + 1;
         hit = 1'b1;
       end
     end
     return hit;
   endfunction
 
-  // dispatch で cnt=c として入れたソースが使えるようになるサイクル
-  function automatic cyc_t disp_ready_at(cnt_down_t c);
-    return (c == 0) ? cyc + 1 : cyc + cyc_t'(c);
-  endfunction
-
   // クロックの後でモデルを 1 サイクル進める
   task automatic model_advance();
     logic wv[WAKEUP_W];
     preg_t wp[WAKEUP_W];
-    latency_t wl[WAKEUP_W];
     int free_slots;
     int idx;
     int j;
@@ -486,8 +477,7 @@ module tb_iq_core
       idx = exp_idx[p];
       wv[p] = 1'b0;
       wp[p] = '0;
-      wl[p] = '0;
-      exp_rr_valid[p] = idx >= 0;
+      exp_rr_valid[p] = idx >= 0 && !killed_by(m[idx].brmask);
       exp_rr[p] = '0;
       exp_rr_part[p] = exp_part[p];
       if (idx >= 0) begin
@@ -496,14 +486,12 @@ module tb_iq_core
         if (!SLOW_WAKEUP_FU[m[idx].fu] && m[idx].rd.typ != PREG_TYPE_NONE) begin
           wv[p] = 1'b1;
           wp[p] = m[idx].rd;
-          wl[p] = m[idx].lat;
         end
       end
     end
     for (int x = 0; x < EXT_W; x++) begin
       wv[ISSUE_W+x] = ext_wakeup[x].valid;
       wp[ISSUE_W+x] = ext_wakeup[x].preg;
-      wl[ISSUE_W+x] = ext_wakeup[x].latency;
     end
 
     if (rst || flush) begin
@@ -519,16 +507,21 @@ module tb_iq_core
     for (int p = 0; p < ISSUE_W; p++) begin
       idx = exp_idx[p];
       if (idx < 0) continue;
+      if (BLOCKING_FU[m[idx].fu]) begin
+        memo_v[m[idx].fu]  = 1'b1;
+        memo_at[m[idx].fu] = cyc;
+      end
+      // kill されたものは rr_ff に出ない（下で消える）
+      if (killed_by(m[idx].brmask)) begin
+        st_kill_sel++;
+        continue;
+      end
       issued_at[int'(m[idx].id)] = cyc;
       fr.id = int'(m[idx].id);
       fr.at = cyc;
       fr.part = exp_part[p];
       fires.push_back(fr);
       st_issue[p]++;
-      if (BLOCKING_FU[m[idx].fu]) begin
-        memo_v[m[idx].fu]  = 1'b1;
-        memo_at[m[idx].fu] = cyc;
-      end
       if (ALLOW_SPLIT_ISSUE) begin
         if (exp_part[p] == 2'b11) st_both++;
         else st_partial++;
@@ -551,8 +544,8 @@ module tb_iq_core
     for (int e = 0; e < SIZE; e++) begin
       if (!m[e].valid) continue;
       m[e].brmask = resolve_mask(m[e].brmask);
-      hit = wake_src(m[e].w1, m[e].r1, m[e].rs1, wv, wp, wl);
-      hit = wake_src(m[e].w2, m[e].r2, m[e].rs2, wv, wp, wl);
+      hit = wake_src(m[e].w1, m[e].r1, m[e].rs1, wv, wp);
+      hit = wake_src(m[e].w2, m[e].r2, m[e].rs2, wv, wp);
     end
 
     // dispatch
@@ -583,18 +576,17 @@ module tb_iq_core
       m[j].rd = disp_entry[i].rd;
       m[j].rs1 = disp_entry[i].rs1.preg;
       m[j].rs2 = disp_entry[i].rs2.preg;
-      m[j].w1 = disp_entry[i].rs1.st.counting;
-      m[j].w2 = disp_entry[i].rs2.st.counting;
-      m[j].r1 = disp_ready_at(disp_entry[i].rs1.st.cnt);
-      m[j].r2 = disp_ready_at(disp_entry[i].rs2.st.cnt);
-      m[j].lat = disp_entry[i].lat;
+      m[j].w1 = disp_entry[i].rs1.ready;
+      m[j].w2 = disp_entry[i].rs2.ready;
+      m[j].r1 = cyc + 1;
+      m[j].r2 = cyc + 1;
       m[j].fu = dest_fu_t'(glob_fu(disp_entry[i].dest_eu, disp_entry[i].dest_fu));
       m[j].brmask = resolve_mask(disp_entry[i].brmask);
       m[j].pend = ALLOW_SPLIT_ISSUE ? disp_part[i] : 2'b11;
       m[j].payload = disp_payload[i];
-      hit = wake_src(m[j].w1, m[j].r1, m[j].rs1, wv, wp, wl);
+      hit = wake_src(m[j].w1, m[j].r1, m[j].rs1, wv, wp);
       if (hit) st_alloc_wake++;
-      hit = wake_src(m[j].w2, m[j].r2, m[j].rs2, wv, wp, wl);
+      hit = wake_src(m[j].w2, m[j].r2, m[j].rs2, wv, wp);
       if (hit) st_alloc_wake++;
     end
   endtask
@@ -683,10 +675,9 @@ module tb_iq_core
     disp_part[lane] = part;
   endtask
 
-  task automatic ext(int lane, preg_t p, int lat);
+  task automatic ext(int lane, preg_t p);
     ext_wakeup[lane].valid = 1'b1;
     ext_wakeup[lane].preg = p;
-    ext_wakeup[lane].latency = latency_t'(lat);
   endtask
 
   task automatic mispredict(int tag);
@@ -787,7 +778,7 @@ module tb_iq_core
     a  = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pi(40), s_none(), s_none(), 0, fu_any, '0), a);
+    put(0, ent(pi(40), s_none(), s_none(), fu_any, '0), a);
     cycle();
     run_idle(3);
     expect_at(a, t0 + 1);
@@ -799,20 +790,20 @@ module tb_iq_core
     cyc_t t0, t1;
     if (fu_fast < 0) return;
     begin_test(
-      "LAT_FAST の依存命令が毎サイクル連続で issue（dispatch と同じサイクルの wakeup を含む）");
+      "issue 時に wakeup を出す FU の依存命令が毎サイクル連続で issue（dispatch と同じサイクルの wakeup を含む）");
     a  = nid();
     b  = nid();
     c  = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pi(40), s_none(), s_none(), LAT_FAST, fu_fast, '0), a);
+    put(0, ent(pi(40), s_none(), s_none(), fu_fast, '0), a);
     cycle();
     // a の issue と同じサイクルに b が入る
     clear_inputs();
-    put(0, ent(pi(41), s_wait(pi(40)), s_none(), LAT_FAST, fu_fast, '0), b);
+    put(0, ent(pi(41), s_wait(pi(40)), s_none(), fu_fast, '0), b);
     cycle();
     clear_inputs();
-    put(0, ent(pi(42), s_none(), s_wait(pi(41)), LAT_FAST, fu_fast, '0), c);
+    put(0, ent(pi(42), s_none(), s_wait(pi(41)), fu_fast, '0), c);
     cycle();
     run_idle(3);
     expect_at(a, t0 + 1);
@@ -824,10 +815,10 @@ module tb_iq_core
     e  = nid();
     t1 = cyc;
     clear_inputs();
-    put(0, ent(pi(43), s_wait(pi(44)), s_none(), LAT_FAST, fu_fast, '0), d);
+    put(0, ent(pi(43), s_wait(pi(44)), s_none(), fu_fast, '0), d);
     cycle();
     clear_inputs();
-    put(0, ent(pi(44), s_none(), s_none(), LAT_FAST, fu_fast, '0), e);
+    put(0, ent(pi(44), s_none(), s_none(), fu_fast, '0), e);
     cycle();
     run_idle(3);
     expect_at(e, t1 + 2);
@@ -835,85 +826,49 @@ module tb_iq_core
     end_test();
   endtask
 
-  task automatic t_latency();
+  task automatic t_disp_ready();
     int a, b, c, d;
-    cyc_t t0, t1;
-    if (fu_fast < 0) return;
-    begin_test("lat の分だけ依存命令が待つ（lat=3, lat=1）");
+    cyc_t t0, t1, t2;
+    begin_test("dispatch 時に ready なソースは次のサイクルから使える（遅い方のソースに合わせる）");
     a  = nid();
-    b  = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pi(45), s_none(), s_none(), 3, fu_fast, '0), a);
+    put(0, ent(pi(50), s_rdy(pi(51)), s_rdy(pf(51)), fu_any, '0), a);
     cycle();
-    clear_inputs();
-    put(0, ent(pi(46), s_wait(pi(45)), s_none(), 0, fu_fast, '0), b);
-    cycle();
-    run_idle(6);
+    run_idle(2);
     expect_at(a, t0 + 1);
-    expect_at(b, t0 + 5);
 
+    // 片方だけ ready なら、もう片方の wakeup の次のサイクル
+    b  = nid();
+    t1 = cyc;
+    clear_inputs();
+    put(0, ent(pi(52), s_rdy(pi(53)), s_wait(pf(53)), fu_any, '0), b);
+    cycle();
+    run_idle(2);
+    clear_inputs();
+    ext(0, pf(53));
+    cycle();
+    run_idle(2);
+    expect_at(b, t1 + 4);
+
+    // 既に ready なソースに来た wakeup は何もしない（もう片方は待ったまま）
     c  = nid();
     d  = nid();
-    t1 = cyc;
-    clear_inputs();
-    put(0, ent(pi(47), s_none(), s_none(), 1, fu_fast, '0), c);
-    cycle();
-    clear_inputs();
-    put(0, ent(pi(48), s_none(), s_wait(pi(47)), 0, fu_fast, '0), d);
-    cycle();
-    run_idle(4);
-    expect_at(c, t1 + 1);
-    expect_at(d, t1 + 3);
-    end_test();
-  endtask
-
-  task automatic t_init_cnt();
-    int a, b, c, d, e;
-    cyc_t t0, t1, t2, t3, t4;
-    begin_test("dispatch 時の cnt から 1 減らした分だけ待つ（遅い方のソースに合わせる）");
-    a  = nid();
-    t0 = cyc;
-    clear_inputs();
-    put(0, ent(pi(50), s_rdy(pi(51), 2), s_none(), 0, fu_any, '0), a);
-    cycle();
-    run_idle(4);
-    expect_at(a, t0 + 2);
-
-    b  = nid();
-    t1 = cyc;
-    clear_inputs();
-    put(0, ent(pi(52), s_rdy(pi(53), 1), s_rdy(pf(53), 3), 0, fu_any, '0), b);
-    cycle();
-    run_idle(5);
-    expect_at(b, t1 + 3);
-
-    c  = nid();
     t2 = cyc;
     clear_inputs();
-    put(0, ent(pi(54), s_rdy(pi(55), 0), s_rdy(pf(55), 0), 0, fu_any, '0), c);
+    put(0, ent(pi(54), s_rdy(pi(55)), s_wait(pi(56)), fu_any, '0), c);
+    ext(0, pi(55));
+    cycle();
+    clear_inputs();
+    ext(0, pi(55));
     cycle();
     run_idle(2);
-    expect_at(c, t2 + 1);
-
-    // cnt=1 は 0 と同じく次のサイクルに出る
-    d  = nid();
-    t3 = cyc;
+    expect_never(c);
     clear_inputs();
-    put(0, ent(pi(56), s_none(), s_rdy(pf(56), 1), 0, fu_any, '0), d);
+    ext(1, pi(56));
     cycle();
     run_idle(2);
-    expect_at(d, t3 + 1);
-
-    // cnt の減算の後に同じサイクルの wakeup は当たらない（もう counting なので無視）
-    e  = nid();
-    t4 = cyc;
-    clear_inputs();
-    put(0, ent(pi(57), s_rdy(pi(58), 3), s_none(), 0, fu_any, '0), e);
-    ext(0, pi(58), 0);
-    cycle();
-    run_idle(4);
-    expect_at(e, t4 + 3);
+    expect_at(c, t2 + 5);
     end_test();
   endtask
 
@@ -925,20 +880,20 @@ module tb_iq_core
     b = nid();
     c = nid();
     clear_inputs();
-    put(0, ent(pi(40), s_wait(pi(1)), s_none(), 0, fu_any, '0), a);
+    put(0, ent(pi(40), s_wait(pi(1)), s_none(), fu_any, '0), a);
     cycle();
     clear_inputs();
-    put(0, ent(pi(41), s_none(), s_wait(pi(1)), 0, fu_any, '0), b);
+    put(0, ent(pi(41), s_none(), s_wait(pi(1)), fu_any, '0), b);
     cycle();
     // SIZE=2 では 3 個目は入らない
     if (SIZE >= 3) begin
       clear_inputs();
-      put(0, ent(pi(42), s_wait(pi(1)), s_none(), 0, fu_any, '0), c);
+      put(0, ent(pi(42), s_wait(pi(1)), s_none(), fu_any, '0), c);
       cycle();
     end
     tw = cyc;
     clear_inputs();
-    ext(0, pi(1), 0);
+    ext(0, pi(1));
     cycle();
     run_idle(5);
     expect_at(a, tw + 1);
@@ -949,17 +904,17 @@ module tb_iq_core
     d = nid();
     e = nid();
     clear_inputs();
-    put(0, ent(pi(43), s_wait(pi(2)), s_none(), 0, fu_any, '0), d);
+    put(0, ent(pi(43), s_wait(pi(2)), s_none(), fu_any, '0), d);
     cycle();
     clear_inputs();
-    put(0, ent(pi(44), s_wait(pi(3)), s_none(), 0, fu_any, '0), e);
+    put(0, ent(pi(44), s_wait(pi(3)), s_none(), fu_any, '0), e);
     cycle();
     tw2 = cyc;
     clear_inputs();
-    ext(0, pi(3), 0);
+    ext(0, pi(3));
     cycle();
     clear_inputs();
-    ext(0, pi(2), 0);
+    ext(0, pi(2));
     cycle();
     run_idle(3);
     expect_at(e, tw2 + 1);
@@ -969,15 +924,15 @@ module tb_iq_core
     f = nid();
     g = nid();
     clear_inputs();
-    put(0, ent(pi(45), s_wait(pi(4)), s_none(), 0, fu_any, '0), f);
+    put(0, ent(pi(45), s_wait(pi(4)), s_none(), fu_any, '0), f);
     cycle();
     clear_inputs();
-    put(0, ent(pi(46), s_wait(pi(5)), s_none(), 0, fu_any, '0), g);
+    put(0, ent(pi(46), s_wait(pi(5)), s_none(), fu_any, '0), g);
     cycle();
     tw3 = cyc;
     clear_inputs();
-    ext(0, pi(5), 0);
-    ext(1, pi(4), 0);
+    ext(0, pi(5));
+    ext(1, pi(4));
     cycle();
     run_idle(3);
     expect_at(f, tw3 + 1);
@@ -995,37 +950,38 @@ module tb_iq_core
     b = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pi(50), s_none(), s_none(), 0, fu_slow, '0), a);
+    put(0, ent(pi(50), s_none(), s_none(), fu_slow, '0), a);
     cycle();
     clear_inputs();
-    put(0, ent(pi(51), s_wait(pi(50)), s_none(), 0, cons, '0), b);
+    put(0, ent(pi(51), s_wait(pi(50)), s_none(), cons, '0), b);
     cycle();
     run_idle(6);
     expect_at(a, t0 + 1);
     expect_never(b);
     tw = cyc;
     clear_inputs();
-    ext(0, pi(50), 0);
+    ext(0, pi(50));
     cycle();
     run_idle(3);
     expect_at(b, tw + 1);
 
-    // 外からの wakeup に latency が付いていたら従う
+    // F の結果も外からの wakeup で起きる
     c = nid();
     d = nid();
     clear_inputs();
-    put(0, ent(pf(52), s_none(), s_none(), 0, fu_slow, '0), c);
+    put(0, ent(pf(52), s_none(), s_none(), fu_slow, '0), c);
     cycle();
     clear_inputs();
-    put(0, ent(pi(53), s_none(), s_wait(pf(52)), 0, cons, '0), d);
+    put(0, ent(pi(53), s_none(), s_wait(pf(52)), cons, '0), d);
     cycle();
     run_idle(4);
+    expect_never(d);
     tw2 = cyc;
     clear_inputs();
-    ext(2, pf(52), 2);
+    ext(2, pf(52));
     cycle();
-    run_idle(5);
-    expect_at(d, tw2 + 3);
+    run_idle(3);
+    expect_at(d, tw2 + 1);
     end_test();
   endtask
 
@@ -1039,15 +995,15 @@ module tb_iq_core
     c  = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), 0, fu_blk, '0), a);
+    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), a);
     cycle();
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), 0, fu_blk, '0), b);
+    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), b);
     cycle();
     // a は t0+1 に出て、t0+2, t0+3 は IQ 側で止める。t0+4〜t0+6 は FU が blocked を出す
     for (int k = 2; k <= 10; k++) begin
       clear_inputs();
-      if (k == 2 && fu_blk2 >= 0) put(0, ent(pn(), s_none(), s_none(), 0, fu_blk2, '0), c);
+      if (k == 2 && fu_blk2 >= 0) put(0, ent(pn(), s_none(), s_none(), fu_blk2, '0), c);
       if (cyc >= t0 + 4 && cyc <= t0 + 6) dest_fu_blocked[fu_blk] = 1'b1;
       cycle();
     end
@@ -1061,10 +1017,10 @@ module tb_iq_core
     e  = nid();
     t1 = cyc;
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), 0, fu_blk, '0), d);
+    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), d);
     cycle();
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), 0, fu_blk, '0), e);
+    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), e);
     cycle();
     run_idle(5);
     expect_at(d, t1 + 1);
@@ -1079,7 +1035,7 @@ module tb_iq_core
     a  = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pi(40), s_none(), s_none(), 0, fu_any, '0), a);
+    put(0, ent(pi(40), s_none(), s_none(), fu_any, '0), a);
     cycle();
     clear_inputs();
     dest_fu_blocked[fu_any] = 1'b1;
@@ -1100,13 +1056,13 @@ module tb_iq_core
     // IQ で待っているもの
     a = nid();
     clear_inputs();
-    put(0, ent(pi(40), s_wait(pi(1)), s_none(), 0, fu_any, bit_of(3)), a);
+    put(0, ent(pi(40), s_wait(pi(1)), s_none(), fu_any, bit_of(3)), a);
     cycle();
     clear_inputs();
     mispredict(3);
     cycle();
     clear_inputs();
-    ext(0, pi(1), 0);
+    ext(0, pi(1));
     cycle();
     run_idle(3);
     expect_never(a);
@@ -1114,7 +1070,7 @@ module tb_iq_core
     // issue するはずのサイクルに消える
     b = nid();
     clear_inputs();
-    put(0, ent(pi(41), s_none(), s_none(), 0, fu_any, bit_of(2) | bit_of(7)), b);
+    put(0, ent(pi(41), s_none(), s_none(), fu_any, bit_of(2) | bit_of(7)), b);
     cycle();
     clear_inputs();
     mispredict(2);
@@ -1125,7 +1081,7 @@ module tb_iq_core
     // dispatch と同じサイクル
     c = nid();
     clear_inputs();
-    put(0, ent(pi(42), s_none(), s_none(), 0, fu_any, bit_of(4)), c);
+    put(0, ent(pi(42), s_none(), s_none(), fu_any, bit_of(4)), c);
     mispredict(4);
     cycle();
     run_idle(3);
@@ -1135,7 +1091,7 @@ module tb_iq_core
     d  = nid();
     t2 = cyc;
     clear_inputs();
-    put(0, ent(pi(43), s_none(), s_none(), 0, fu_any, bit_of(5)), d);
+    put(0, ent(pi(43), s_none(), s_none(), fu_any, bit_of(5)), d);
     cycle();
     clear_inputs();
     mispredict(6);
@@ -1147,7 +1103,7 @@ module tb_iq_core
     for (int k = 0; k < SIZE; k++) begin
       fill.push_back(nid());
       clear_inputs();
-      put(0, ent(pn(), s_wait(pi(2)), s_none(), 0, fu_any, bit_of(1)), fill[k]);
+      put(0, ent(pn(), s_wait(pi(2)), s_none(), fu_any, bit_of(1)), fill[k]);
       cycle();
     end
     expect_true(disp_full === 1'b1, "SIZE 個入れたのに disp_full が立たない");
@@ -1158,10 +1114,10 @@ module tb_iq_core
     expect_true(disp_full === 1'b0, "mispredict で全部消えたのに disp_full が下がらない");
     f = nid();
     clear_inputs();
-    put(0, ent(pi(44), s_none(), s_none(), 0, fu_any, '0), f);
+    put(0, ent(pi(44), s_none(), s_none(), fu_any, '0), f);
     cycle();
     clear_inputs();
-    ext(0, pi(2), 0);
+    ext(0, pi(2));
     cycle();
     run_idle(3);
     expect_at(f, tk + 2);
@@ -1176,7 +1132,7 @@ module tb_iq_core
     a  = nid();
     t0 = cyc;
     clear_inputs();
-    put(0, ent(pi(40), s_wait(pi(1)), s_none(), 0, fu_any, bit_of(5)), a);
+    put(0, ent(pi(40), s_wait(pi(1)), s_none(), fu_any, bit_of(5)), a);
     cycle();
     clear_inputs();
     resolve(5);
@@ -1186,7 +1142,7 @@ module tb_iq_core
     mispredict(5);
     cycle();
     clear_inputs();
-    ext(0, pi(1), 0);
+    ext(0, pi(1));
     cycle();
     run_idle(2);
     expect_at(a, t0 + 4);
@@ -1195,7 +1151,7 @@ module tb_iq_core
     b = nid();
     port = port_of(fu_any);
     clear_inputs();
-    put(0, ent(pi(41), s_none(), s_none(), 0, fu_any, bit_of(6) | bit_of(7)), b);
+    put(0, ent(pi(41), s_none(), s_none(), fu_any, bit_of(6) | bit_of(7)), b);
     cycle();
     clear_inputs();
     resolve(6);
@@ -1208,14 +1164,14 @@ module tb_iq_core
     c  = nid();
     t2 = cyc;
     clear_inputs();
-    put(0, ent(pi(42), s_wait(pi(2)), s_none(), 0, fu_any, bit_of(3)), c);
+    put(0, ent(pi(42), s_wait(pi(2)), s_none(), fu_any, bit_of(3)), c);
     resolve(3);
     cycle();
     clear_inputs();
     mispredict(3);
     cycle();
     clear_inputs();
-    ext(0, pi(2), 0);
+    ext(0, pi(2));
     cycle();
     run_idle(2);
     expect_at(c, t2 + 3);
@@ -1230,17 +1186,17 @@ module tb_iq_core
     for (int k = 0; k < SIZE; k++) begin
       fill.push_back(nid());
       clear_inputs();
-      put(0, ent(pn(), s_wait(pi(3)), s_none(), 0, fu_any, '0), fill[k]);
+      put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), fill[k]);
       cycle();
     end
     expect_true(disp_full === 1'b1, "SIZE 個入れたのに disp_full が立たない");
     x = nid();
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(3)), s_none(), 0, fu_any, '0), x);
+    put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), x);
     cycle();
     tw = cyc;
     clear_inputs();
-    ext(0, pi(3), 0);
+    ext(0, pi(3));
     cycle();
     run_idle(SIZE + 2);
     // ポートが 1 本なので古い順に 1 個ずつ出る
@@ -1254,19 +1210,19 @@ module tb_iq_core
     for (int k = 0; k < SIZE - 1; k++) begin
       fill.push_back(nid());
       clear_inputs();
-      put(0, ent(pn(), s_wait(pi(3)), s_none(), 0, fu_any, '0), fill[k]);
+      put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), fill[k]);
       cycle();
     end
     expect_true(disp_full === 1'b1, "空きが 1 個（< DISPATCH_W）なのに disp_full が立たない");
     y = nid();
     z = nid();
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(3)), s_none(), 0, fu_any, '0), y);
-    put(1, ent(pn(), s_wait(pi(3)), s_none(), 0, fu_any, '0), z);
+    put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), y);
+    put(1, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), z);
     cycle();
     tw = cyc;
     clear_inputs();
-    ext(0, pi(3), 0);
+    ext(0, pi(3));
     cycle();
     run_idle(SIZE + 2);
     foreach (fill[k]) expect_at(fill[k], tw + 1 + cyc_t'(k));
@@ -1283,21 +1239,21 @@ module tb_iq_core
     b = nid();
     c = nid();
     clear_inputs();
-    put(0, ent(pi(40), s_wait(pi(1)), s_none(), 0, fu_any, '0), a);
+    put(0, ent(pi(40), s_wait(pi(1)), s_none(), fu_any, '0), a);
     cycle();
     clear_inputs();
-    put(0, ent(pi(41), s_none(), s_none(), 0, fu_any, '0), b);
+    put(0, ent(pi(41), s_none(), s_none(), fu_any, '0), b);
     cycle();
     // b が issue するはずのサイクル
     clear_inputs();
     flush = 1'b1;
-    put(0, ent(pi(42), s_none(), s_none(), 0, fu_any, '0), c);
+    put(0, ent(pi(42), s_none(), s_none(), fu_any, '0), c);
     cycle();
     expect_true(disp_full === 1'b0, "flush の後に disp_full が立っている");
     for (int p = 0; p < ISSUE_W; p++)
       expect_true(rr_ff[p].valid === 1'b0, "flush の次のサイクルに rr_ff.valid が立っている");
     clear_inputs();
-    ext(0, pi(1), 0);
+    ext(0, pi(1));
     cycle();
     run_idle(3);
     expect_never(a);
@@ -1308,7 +1264,7 @@ module tb_iq_core
     d  = nid();
     t3 = cyc;
     clear_inputs();
-    put(0, ent(pi(43), s_none(), s_none(), 0, fu_any, '0), d);
+    put(0, ent(pi(43), s_none(), s_none(), fu_any, '0), d);
     cycle();
     run_idle(2);
     expect_at(d, t3 + 1);
@@ -1322,63 +1278,61 @@ module tb_iq_core
     // 種類が違えば起きない
     a = nid();
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(5)), s_none(), 0, fu_any, '0), a);
+    put(0, ent(pn(), s_wait(pi(5)), s_none(), fu_any, '0), a);
     cycle();
     clear_inputs();
-    ext(0, pf(5), 0);
+    ext(0, pf(5));
     cycle();
     run_idle(3);
     expect_never(a);
     t0 = cyc;
     clear_inputs();
-    ext(0, pi(5), 0);
+    ext(0, pi(5));
     cycle();
     run_idle(2);
     expect_at(a, t0 + 1);
 
-    // 起きた後の wakeup は無視（latency を上書きしない）
+    // 同じ preg に 2 本同時の wakeup
     b = nid();
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(6)), s_none(), 0, fu_any, '0), b);
+    put(0, ent(pn(), s_wait(pi(6)), s_none(), fu_any, '0), b);
     cycle();
     t1 = cyc;
     clear_inputs();
-    ext(0, pi(6), 3);
+    ext(0, pi(6));
+    ext(1, pi(6));
     cycle();
-    clear_inputs();
-    ext(1, pi(6), 0);
-    cycle();
-    run_idle(5);
-    expect_at(b, t1 + 4);
+    run_idle(3);
+    expect_at(b, t1 + 1);
 
     // 2 つのソースが同じサイクルに別のレーンで起きる
     c = nid();
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(7)), s_wait(pf(7)), 0, fu_any, '0), c);
+    put(0, ent(pn(), s_wait(pi(7)), s_wait(pf(7)), fu_any, '0), c);
     cycle();
     t2 = cyc;
     clear_inputs();
-    ext(0, pi(7), 0);
-    ext(2, pf(7), 2);
+    ext(0, pi(7));
+    ext(2, pf(7));
     cycle();
-    run_idle(4);
-    expect_at(c, t2 + 3);
+    run_idle(3);
+    expect_at(c, t2 + 1);
 
     // dispatch と同じサイクルの外からの wakeup
     d  = nid();
     e  = nid();
     t3 = cyc;
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(8)), s_none(), 0, fu_any, '0), d);
-    ext(1, pi(8), 0);
+    put(0, ent(pn(), s_wait(pi(8)), s_none(), fu_any, '0), d);
+    ext(1, pi(8));
     cycle();
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_wait(pf(9)), 0, fu_any, '0), e);
-    ext(0, pf(9), 2);
+    put(0, ent(pn(), s_none(), s_wait(pf(9)), fu_any, '0), e);
+    ext(0, pf(9));
     cycle();
     run_idle(5);
     expect_at(d, t3 + 1);
-    expect_at(e, t3 + 4);
+    expect_at(e, t3 + 2);
     end_test();
   endtask
 
@@ -1389,16 +1343,16 @@ module tb_iq_core
     a = nid();
     b = nid();
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), 0, fu_any, '0), a);
+    put(0, ent(pn(), s_none(), s_none(), fu_any, '0), a);
     cycle();
     clear_inputs();
-    put(0, ent(pi(40), s_wait(pi(0)), s_none(), 0, fu_any, '0), b);
+    put(0, ent(pi(40), s_wait(pi(0)), s_none(), fu_any, '0), b);
     cycle();
     run_idle(3);
     expect_never(b);
     t0 = cyc;
     clear_inputs();
-    ext(0, pi(0), 0);
+    ext(0, pi(0));
     cycle();
     run_idle(2);
     expect_at(b, t0 + 1);
@@ -1418,12 +1372,12 @@ module tb_iq_core
     for (int p = 0; p < ISSUE_W; p++) begin
       ids[p] = nid();
       clear_inputs();
-      put(0, ent(pn(), s_wait(pi(10)), s_none(), 0, fu_of_port[p], '0), ids[p]);
+      put(0, ent(pn(), s_wait(pi(10)), s_none(), fu_of_port[p], '0), ids[p]);
       cycle();
     end
     tw = cyc;
     clear_inputs();
-    ext(0, pi(10), 0);
+    ext(0, pi(10));
     cycle();
     run_idle(3);
     for (int p = 0; p < ISSUE_W; p++) expect_at(ids[p], tw + 1);
@@ -1439,12 +1393,12 @@ module tb_iq_core
     a = nid();
     b = nid();
     clear_inputs();
-    put(0, ent(pn(), s_wait(pi(11)), s_none(), 0, fu_any, '0), a);
-    put(1, ent(pn(), s_wait(pi(11)), s_none(), 0, fu_any, '0), b);
+    put(0, ent(pn(), s_wait(pi(11)), s_none(), fu_any, '0), a);
+    put(1, ent(pn(), s_wait(pi(11)), s_none(), fu_any, '0), b);
     cycle();
     tw = cyc;
     clear_inputs();
-    ext(0, pi(11), 0);
+    ext(0, pi(11));
     cycle();
     run_idle(3);
     expect_at(a, tw + 1);
@@ -1455,8 +1409,8 @@ module tb_iq_core
       d  = nid();
       t2 = cyc;
       clear_inputs();
-      put(0, ent(pi(12), s_none(), s_none(), LAT_FAST, fu_fast, '0), c);
-      put(1, ent(pi(13), s_wait(pi(12)), s_none(), LAT_FAST, fu_fast, '0), d);
+      put(0, ent(pi(12), s_none(), s_none(), fu_fast, '0), c);
+      put(1, ent(pi(13), s_wait(pi(12)), s_none(), fu_fast, '0), d);
       cycle();
       run_idle(3);
       expect_at(c, t2 + 1);
@@ -1466,7 +1420,7 @@ module tb_iq_core
     e  = nid();
     t3 = cyc;
     clear_inputs();
-    put(1, ent(pn(), s_none(), s_none(), 0, fu_any, '0), e);
+    put(1, ent(pn(), s_none(), s_none(), fu_any, '0), e);
     cycle();
     run_idle(2);
     expect_at(e, t3 + 1);
@@ -1483,14 +1437,14 @@ module tb_iq_core
     a  = nid();
     t0 = cyc;
     clear_inputs();
-    put_part(0, ent(pn(), s_none(), s_wait(pi(20)), 0, fu_any, '0), a, 2'b11);
+    put_part(0, ent(pn(), s_none(), s_wait(pi(20)), fu_any, '0), a, 2'b11);
     cycle();
     run_idle(3);
     expect_fire(a, 0, t0 + 1, 2'b01);
     expect_n_fires(a, 1);
     tw = cyc;
     clear_inputs();
-    ext(0, pi(20), 0);
+    ext(0, pi(20));
     cycle();
     run_idle(2);
     expect_fire(a, 1, tw + 1, 2'b10);
@@ -1500,7 +1454,7 @@ module tb_iq_core
     b  = nid();
     t1 = cyc;
     clear_inputs();
-    put_part(0, ent(pn(), s_none(), s_none(), 0, fu_any, '0), b, 2'b11);
+    put_part(0, ent(pn(), s_none(), s_none(), fu_any, '0), b, 2'b11);
     cycle();
     run_idle(2);
     expect_fire(b, 0, t1 + 1, 2'b11);
@@ -1510,7 +1464,7 @@ module tb_iq_core
     c  = nid();
     t2 = cyc;
     clear_inputs();
-    put_part(0, ent(pi(41), s_none(), s_wait(pi(21)), 0, fu_any, '0), c, 2'b01);
+    put_part(0, ent(pi(41), s_none(), s_wait(pi(21)), fu_any, '0), c, 2'b01);
     cycle();
     run_idle(2);
     expect_fire(c, 0, t2 + 1, 2'b01);
@@ -1520,13 +1474,13 @@ module tb_iq_core
     d  = nid();
     t3 = cyc;
     clear_inputs();
-    put_part(0, ent(pn(), s_wait(pi(22)), s_none(), 0, fu_any, '0), d, 2'b11);
+    put_part(0, ent(pn(), s_wait(pi(22)), s_none(), fu_any, '0), d, 2'b11);
     cycle();
     run_idle(2);
     expect_fire(d, 0, t3 + 1, 2'b10);
     tw = cyc;
     clear_inputs();
-    ext(0, pi(22), 0);
+    ext(0, pi(22));
     cycle();
     run_idle(2);
     expect_fire(d, 1, tw + 1, 2'b01);
@@ -1536,14 +1490,14 @@ module tb_iq_core
     e  = nid();
     t4 = cyc;
     clear_inputs();
-    put_part(0, ent(pn(), s_none(), s_wait(pi(23)), 0, fu_any, bit_of(2)), e, 2'b11);
+    put_part(0, ent(pn(), s_none(), s_wait(pi(23)), fu_any, bit_of(2)), e, 2'b11);
     cycle();
     run_idle(1);
     clear_inputs();
     mispredict(2);
     cycle();
     clear_inputs();
-    ext(0, pi(23), 0);
+    ext(0, pi(23));
     cycle();
     run_idle(2);
     expect_fire(e, 0, t4 + 1, 2'b01);
@@ -1553,17 +1507,17 @@ module tb_iq_core
     for (int k = 0; k < SIZE; k++) begin
       fill.push_back(nid());
       clear_inputs();
-      put_part(0, ent(pn(), s_none(), s_wait(pi(24)), 0, fu_any, '0), fill[k], 2'b11);
+      put_part(0, ent(pn(), s_none(), s_wait(pi(24)), fu_any, '0), fill[k], 2'b11);
       cycle();
     end
     run_idle(2);
     expect_true(disp_full === 1'b1, "STA だけ出したエントリで埋まっているのに disp_full が立たない");
     x = nid();
     clear_inputs();
-    put_part(0, ent(pn(), s_none(), s_none(), 0, fu_any, '0), x, 2'b11);
+    put_part(0, ent(pn(), s_none(), s_none(), fu_any, '0), x, 2'b11);
     cycle();
     clear_inputs();
-    ext(0, pi(24), 0);
+    ext(0, pi(24));
     cycle();
     run_idle(SIZE + 2);
     foreach (fill[k]) expect_n_fires(fill[k], 2);
@@ -1595,7 +1549,7 @@ module tb_iq_core
   endfunction
 
   // ソースの作り方
-  //   NONE / wakeup 済み（cnt はランダム）/ 外の preg を待つ（プール A: 番号 0〜3）/ IQ にいる命令の結果を待つ
+  //   NONE / wakeup 済み / 外の preg を待つ（プール A: 番号 0〜3）/ IQ にいる命令の結果を待つ
   task automatic gen_src(inout brmask_t bm, output src_reg_t s);
     int r;
     int k;
@@ -1604,7 +1558,7 @@ module tb_iq_core
     if (r < 20) begin
       s = s_none();
     end else if (r < 45) begin
-      s = s_rdy(rand_preg(8, 56), rnd(4));
+      s = s_rdy(rand_preg(8, 56));
     end else if (r < 70) begin
       s = s_wait(rand_preg(0, 4));
     end else begin
@@ -1641,7 +1595,7 @@ module tb_iq_core
     i = 0;
     while (i < pend.size()) begin
       if (pend[i].at <= cyc && used < EXT_W - 1) begin
-        ext(used, pend[i].preg, 0);
+        ext(used, pend[i].preg);
         used++;
         pend.delete(i);
       end else begin
@@ -1649,7 +1603,7 @@ module tb_iq_core
       end
     end
     // 外の preg（プール A）への wakeup
-    if (rnd(100) < 50) ext(EXT_W - 1, rand_preg(0, 4), rnd(4));
+    if (rnd(100) < 50) ext(EXT_W - 1, rand_preg(0, 4));
 
     for (int f = 0; f < DEST_FU_NUM; f++)
       dest_fu_blocked[f] = (blk_v[f] && cyc >= blk_from[f] && cyc <= blk_to[f]) || (rnd(100) < 2);
@@ -1674,7 +1628,6 @@ module tb_iq_core
       gen_src(bm, s2);
       e.rs1 = s1;
       e.rs2 = s2;
-      e.lat = latency_t'(rnd(4));
       e = with_fu(e, rnd(DEST_FU_NUM));
       e.brmask = bm;
       if (ALLOW_SPLIT_ISSUE && rnd(2) == 0) begin
@@ -1723,6 +1676,7 @@ module tb_iq_core
     for (int f = 0; f < DEST_FU_NUM; f++) blk_v[f] = 1'b0;
     pend.delete();
     st_kill = 0;
+    st_kill_sel = 0;
     st_drop_kill = 0;
     st_drop_full = 0;
     st_full_cycles = 0;
@@ -1744,8 +1698,8 @@ module tb_iq_core
     end
 
     $display(
-      "  ランダム %0d サイクル: kill %0d, dispatch で kill %0d, 満杯で捨てた %0d, 満杯サイクル %0d",
-      n, st_kill, st_drop_kill, st_drop_full, st_full_cycles);
+      "  ランダム %0d サイクル: kill %0d（うち選ばれた %0d）, dispatch で kill %0d, 満杯で捨てた %0d, 満杯サイクル %0d",
+      n, st_kill, st_kill_sel, st_drop_kill, st_drop_full, st_full_cycles);
     $display(
       "  dispatch と同時の wakeup %0d, 二重 wakeup %0d, ISSUE_TO_FU で止めた %0d, dest_fu_blocked で止めた %0d",
       st_alloc_wake, st_rewake, st_memo_block, st_input_block);
@@ -1826,8 +1780,7 @@ module tb_iq_core
     end else begin
       t_basic();
       t_back_to_back();
-      t_latency();
-      t_init_cnt();
+      t_disp_ready();
       t_age();
       t_slow();
       t_blocking();

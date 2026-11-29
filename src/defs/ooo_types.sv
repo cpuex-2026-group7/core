@@ -5,9 +5,9 @@
 package ooo_types;
   import types::*;
 
-  localparam int NUM_PREG_I = 64;
-  localparam int NUM_PREG_F = 64;
-  localparam int PREG_W = $clog2((NUM_PREG_I > NUM_PREG_F) ? NUM_PREG_I : NUM_PREG_F);
+  localparam int PREG_NUM_INT = 64;
+  localparam int PREG_NUM_FLOAT = 64;
+  localparam int PREG_W = $clog2((PREG_NUM_INT > PREG_NUM_FLOAT) ? PREG_NUM_INT : PREG_NUM_FLOAT);
   localparam int ROB_SIZE = 32;
   localparam int MAX_BR = 8;
   localparam int BR_TAG_W = (MAX_BR > 1) ? $clog2(MAX_BR) : 1;
@@ -17,9 +17,9 @@ package ooo_types;
   localparam int DISPATCH_W = 2;
 
   typedef enum logic [1:0] {
-    PREG_TYPE_I  = 2'b00,
-    PREG_TYPE_F    = 2'b01,
-    PREG_TYPE_NONE = 2'b10
+    PREG_TYPE_INT   = 2'b00,
+    PREG_TYPE_FLOAT = 2'b01,
+    PREG_TYPE_NONE  = 2'b10
   } preg_type_t;
   typedef logic [PREG_W-1:0] preg_idx_t;
   typedef struct packed {
@@ -54,13 +54,14 @@ package ooo_types;
     pc_t      pc;
     pc_t      target;
     rob_idx_t rob_idx;
+    ftq_idx_t ftq_idx;
   } br_result_t;
 
   // ex_topでFFに入れた後配られる
   typedef struct packed {
-    brmask_t                resolve_mask;  // 予測が当たった分岐
-    brmask_t                kill_mask;     // 予測が外れた分岐
-    logic                   mispredict;
+    brmask_t  resolve_mask;  // 予測が当たった分岐
+    brmask_t  kill_mask;     // 予測が外れた分岐
+    logic     mispredict;
     ftq_idx_t ftq_idx;
     // これ以降は復帰用の情報
     br_tag_t                tag;

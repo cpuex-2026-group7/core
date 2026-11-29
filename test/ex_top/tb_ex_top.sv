@@ -9,22 +9,22 @@
 //
 // 各 EU の中身は EU ごとのテストで見ているので、ここで確かめるのは ex_top で足したものと配線。
 //   - 即値の符号拡張（extend_imm）が imm_type どおりに各 EU に渡っていること
-//   - ALU と F短 の分岐の結果を 1 本の br_update_ff にまとめること（同じサイクルに 2 本来る場合も）
+//   - I と F1 の分岐の結果を 1 本の br_update_ff にまとめること（同じサイクルに 2 本来る場合も）
 //   - その br_update_ff が全部の EU に戻って kill / ビット落としに使われること
-//   - 各ポートが正しい EU に繋がっていること（to_wb / ex_lsu / バイパス / slow_wakeup / blocked）
+//   - 各ポートが正しい EU に繋がっていること（wb_i_int / wb_f_float / wb_f_int / ex_lsu）
 //
-// 演算器（fmul / itof / ftoi / fadd / fsqrt / fdiv）は test/eu_3_top/models/ と test/eu_4_top/models/ の
-// 代わりを使う。値とサイクル数は eu_3_model_pkg / eu_4_model_pkg のもので、float の計算ではない。
+// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/、
+// test/eu_4_top/models/ の代わりを使う。値は eu_*_model_pkg の m_* で、float の計算ではない（段数は本物と同じ）。
 //
-// テストベンチは dispatch と IQ の代わりをする
+// テストベンチは dispatch と IQ と RR の代わりをする
 //   - 命令ごとに年齢（プログラム順の番号）を持つ。分岐（条件分岐・JALR・fb*）は issue するときに
 //     空いている tag を取り、その時点で一番若い年齢を付ける
 //   - brmask は「自分より古い、割り当て中の分岐の tag」。だから同じサイクルに 2 本の分岐が来たら、
 //     若い方の brmask に古い方の tag が入る
 //   - br_update_ff で resolve された tag は空ける。mispredict のときは、その分岐と、それより若い分岐を
 //     全部空け、それより若い年齢の命令はもう出さない。flush のときは全部空けて、それまでの年齢は全部捨てる
-//   - rr_ex は RR で今の br_update を当てた後のものなので、brmask は今の kill_mask / resolve_mask と重ねない
-//   - F超長 の FU i には、前のサイクルの blocked[i] が 0 で、前のサイクルに FU i に出していないときだけ出す
+//   - rr_ex は RR で今の br_update と flush を当てた後のもの。brmask は今の kill_mask / resolve_mask と重ねず、
+//     rst と flush のサイクルには何も出さない
 //   - rst は最初の 3 サイクルだけ（途中の rst は EU ごとのテストで見ている）
 //
 // negedge で次のサイクルの入力を入れ、1ns 待ってから出力を見る。
@@ -32,22 +32,16 @@
 // テストの前提にしている仕様（rr_ex がサイクル t に来たとする）
 //   - imm = imm_type で拡張した imm。A は {imm[19:0], 12'b0}、B は imm[19:0] の符号拡張、
 //     C / D は imm[14:0] の符号拡張
-//   - 書き込みのサイクル：ALU / MEM / F短 は t+1、F長 は t+LAT_FADD+1、F超長 は演算器の done のサイクル
-//     （fsqrt と fdiv が同じサイクルに終わったら fdiv は次のサイクル）
-//   - サイクル t の flush で消える。その後の各サイクル k で、k の flush か「その時点の brmask & k の
-//     kill_mask」で消える。brmask は各サイクルの resolve_mask でビットを落とす
-//   - 値：ALU は eu_0_top のテストと同じ。MEM は addr = rs1+imm、data = rs2。
-//     F短 は FLI が imm、FCSIGN が imm[1:0] で符号を変えたもの、fb* は IEEE の比較で taken を決める。
-//     F長 / F超長 は eu_3_model_pkg / eu_4_model_pkg の m_*
-//   - br_update_ff（サイクル k+1）= k の rst か flush なら 0。そうでなければ、k に出た分岐の結果
-//     （ALU と F短）について、mispredict なら kill_mask、当たりなら resolve_mask にその tag を立てる。
-//     mispredict のうち一番古いもの（年齢で決める）の tag / taken / pc / target / rob_idx を復帰用に入れる
-//   - バイパス（kill は当てない、そのサイクルまでに消えたものは出さない）
-//       bypass_fpu_f[0]：t = k-1-LAT_FMUL の fmul
-//       bypass_fpu_f[1]：t = k-1-LAT_ITOF の fmul と itof
-//       bypass_fpu_i[0]：t = k-1-LAT_ITOF の ftoi
-//   - slow_wakeup_fpu = {wb_fpu[2].valid, wb_fpu[2].rd, LAT_FAST}
-//   - fsqrt_blocked / fdiv_blocked：t < k で、まだ書き込んでいない（待っている fdiv も含む）生きた命令がある
+//   - 書き込みのサイクル：I / MEM / F1 は t+1、F2 は t+2、F3 は t+3
+//   - その後の各サイクル k で、k の flush か「その時点の brmask & k の kill_mask」で消える。
+//     brmask は各サイクルの resolve_mask でビットを落とす
+//   - F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0] に書く。F2 は wb_f_float[1]、F3 は wb_f_float[2]
+//   - 値：I は eu_0_top のテストと同じ。MEM は addr = rs1+imm、data = rs2。
+//     F1 は FLI が imm、FLHI が imm[4:0] で引いた定数、FCSIGN が imm[1:0] で符号を変えたもの、
+//     fb* は IEEE の比較で taken を決める。fmul / ftoi / F2 / F3 は eu_*_model_pkg の m_*
+//   - br_update_ff（サイクル k+1）= k の rst か flush なら mask と mispredict は 0。そうでなければ、k に出た分岐の
+//     結果（I と F1）について、mispredict なら kill_mask、当たりなら resolve_mask にその tag を立てる。
+//     mispredict のうち一番古いもの（年齢で決める）の tag / taken / pc / target / rob_idx / ftq_idx を復帰用に入れる
 
 module tb_ex_top
   import types::*;
@@ -58,6 +52,7 @@ module tb_ex_top
   import iq_types::*;
   import rr_types::*;
   import ex_types::*;
+  import eu_2_model_pkg::*;
   import eu_3_model_pkg::*;
   import eu_4_model_pkg::*;
 ();
@@ -65,61 +60,63 @@ module tb_ex_top
   localparam int MAX_ERRORS = 30;
   localparam int AGE_WINDOW = 16;  // 分岐でない命令の年齢は、一番若い年齢からこの範囲で選ぶ
 
-  // レーン（= ex_top のポート）
-  localparam int L_ALU = 0;
+  // レーン（= EU）
+  localparam int L_I   = 0;
   localparam int L_MEM = 1;
-  localparam int L_FS  = 2;
-  localparam int L_FL  = 3;
-  localparam int L_FVL = 4;
+  localparam int L_F1  = 2;
+  localparam int L_F2  = 3;
+  localparam int L_F3  = 4;
   localparam int NLANE = 5;
+
+  // rr_ex から書き込みまでのサイクル数
+  function automatic int lane_lat(int l);
+    case (l)
+      L_F2: return 2;
+      L_F3: return 3;
+      default: return 1;
+    endcase
+  endfunction
 
   logic clk = 1'b0;
   always #5 clk = ~clk;
 
-  logic         rst;
-  logic         flush;
-  rr_ex_int_t   rr_ex_int[1];
-  rr_ex_mem_t   rr_ex_mem[1];
-  rr_ex_float_t rr_ex_fpu[3];
+  logic       rst;
+  logic       flush;
+  rr_ex_i_t   rr_ex_i[1];
+  rr_ex_mem_t rr_ex_mem[1];
+  rr_ex_f_t   rr_ex_f[3];
 
   // always の中から unpacked 配列の要素に直接書くと、Verilator 5.020 の --timing で DUT の中の
   // それを読む組合せ回路（ex_top の extend_imm）が評価し直されないので、packed の信号から assign で入れる
-  rr_ex_int_t   in_int;
-  rr_ex_mem_t   in_mem;
-  rr_ex_float_t in_fpu0;
-  rr_ex_float_t in_fpu1;
-  rr_ex_float_t in_fpu2;
-  assign rr_ex_int[0] = in_int;
+  rr_ex_i_t   in_i;
+  rr_ex_mem_t in_mem;
+  rr_ex_f_t   in_f0;
+  rr_ex_f_t   in_f1;
+  rr_ex_f_t   in_f2;
+  assign rr_ex_i[0] = in_i;
   assign rr_ex_mem[0] = in_mem;
-  assign rr_ex_fpu[0] = in_fpu0;
-  assign rr_ex_fpu[1] = in_fpu1;
-  assign rr_ex_fpu[2] = in_fpu2;
-  ex_wb_t       wb_alu[1];
-  ex_wb_t       wb_fpu[3];
-  bypass_t      bypass_fpu_f[2];
-  bypass_t      bypass_fpu_i[1];
-  ex_lsu_t      ex_lsu[1];
-  br_update_t   br_update_ff;
-  wakeup_t      slow_wakeup_fpu;
-  logic         fdiv_blocked;
-  logic         fsqrt_blocked;
+  assign rr_ex_f[0] = in_f0;
+  assign rr_ex_f[1] = in_f1;
+  assign rr_ex_f[2] = in_f2;
+
+  ex_wb_t     wb_i_int[1];
+  ex_wb_t     wb_f_float[3];
+  ex_wb_t     wb_f_int;
+  ex_lsu_t    ex_lsu[1];
+  br_update_t br_update_ff;
 
   ex_top dut (
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_ex_int(rr_ex_int),
+    .rr_ex_i(rr_ex_i),
     .rr_ex_mem(rr_ex_mem),
-    .rr_ex_fpu(rr_ex_fpu),
-    .wb_alu(wb_alu),
-    .wb_fpu(wb_fpu),
-    .bypass_fpu_f(bypass_fpu_f),
-    .bypass_fpu_i(bypass_fpu_i),
+    .rr_ex_f(rr_ex_f),
+    .wb_i_int(wb_i_int),
+    .wb_f_float(wb_f_float),
+    .wb_f_int(wb_f_int),
     .ex_lsu(ex_lsu),
-    .br_update_ff(br_update_ff),
-    .slow_wakeup_fpu(slow_wakeup_fpu),
-    .fdiv_blocked(fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked)
+    .br_update_ff(br_update_ff)
   );
 
   // ---------------- 乱数 ----------------
@@ -191,6 +188,67 @@ module tb_ex_top
     return preg_t'{typ: typ, idx: preg_idx_t'(rnd(64))};
   endfunction
 
+  // ---------------- 命令の種類 ----------------
+
+  // テストの中だけで使う番号
+  typedef enum int {
+    OP_BEQ, OP_BNE, OP_BLT, OP_BGE, OP_JAL, OP_JALR, OP_ADD, OP_ADDI, OP_SUB, OP_SRA,
+    OP_FBEQ, OP_FBNE, OP_FBLT, OP_FBGE, OP_FLI, OP_FLHI, OP_FCSIGN, OP_FMUL, OP_FTOI,
+    OP_ITOF, OP_FADD, OP_FSUB, OP_FSQRT,
+    OP_FDIV,
+    OP_LOAD, OP_STORE
+  } op_t;
+
+  // 命令の [28:25]（ISA の命令表から）
+  function automatic fu_op_t op_fu_op(op_t op);
+    case (op)
+      OP_BEQ:    return 4'b1100;
+      OP_BNE:    return 4'b1101;
+      OP_BLT:    return 4'b1110;
+      OP_BGE:    return 4'b1111;
+      OP_JAL:    return 4'b0100;
+      OP_JALR:   return 4'b1000;
+      OP_ADDI:   return 4'b1001;
+      OP_SRA:    return 4'b1011;
+      OP_ADD:    return 4'b1100;
+      OP_SUB:    return 4'b1101;
+      OP_FBEQ:   return 4'b1100;
+      OP_FBNE:   return 4'b1101;
+      OP_FBLT:   return 4'b1110;
+      OP_FBGE:   return 4'b1111;
+      OP_FLI:    return 4'b0000;
+      OP_FLHI:   return 4'b0100;
+      OP_FCSIGN: return 4'b1001;
+      OP_FMUL:   return 4'b1110;
+      OP_FTOI:   return 4'b1000;
+      OP_ITOF:   return 4'b1000;
+      OP_FSQRT:  return 4'b1010;
+      OP_FADD:   return 4'b1100;
+      OP_FSUB:   return 4'b1101;
+      OP_FDIV:   return 4'b1111;
+      OP_LOAD:   return 4'b1010;
+      default:   return 4'b1100;  // STORE
+    endcase
+  endfunction
+
+  function automatic dest_fu_t op_dest_fu(op_t op);
+    case (op)
+      OP_ADD, OP_ADDI, OP_SUB, OP_SRA: return FU_IARITH;
+      OP_FBEQ, OP_FBNE, OP_FBLT, OP_FBGE: return FU_FBR;
+      OP_FLI, OP_FLHI, OP_FCSIGN, OP_FMUL: return FU_FSHORT;
+      OP_FTOI: return FU_FTOI;
+      OP_ITOF: return FU_ITOF;
+      OP_FADD, OP_FSUB, OP_FSQRT: return FU_FADD;
+      OP_FDIV: return FU_FDIV;
+      OP_LOAD, OP_STORE: return FU_MEM;
+      default: return FU_IBR;
+    endcase
+  endfunction
+
+  function automatic logic op_is_br(op_t op);
+    return op inside {OP_BEQ, OP_BNE, OP_BLT, OP_BGE, OP_JALR, OP_FBEQ, OP_FBNE, OP_FBLT, OP_FBGE};
+  endfunction
+
   // ---------------- 参照モデル（DUT とは別の書き方で計算する） ----------------
 
   function automatic word_t ref_ext(imm_t typ, imm_raw_t raw);
@@ -237,34 +295,79 @@ module tb_ex_top
     return a[30:0] > b[30:0];
   endfunction
 
-  function automatic logic alu_is_br(fu_op_t op);
-    return op == FU_OP_BEQ || op == FU_OP_BNE || op == FU_OP_BLT || op == FU_OP_BGE || op == FU_OP_JALR;
-  endfunction
-
-  function automatic logic alu_is_cond(fu_op_t op);
-    return op == FU_OP_BEQ || op == FU_OP_BNE || op == FU_OP_BLT || op == FU_OP_BGE;
-  endfunction
-
-  function automatic logic fs_is_br(fu_op_t op);
-    return op == FU_OP_FBEQ || op == FU_OP_FBNE || op == FU_OP_FBLT || op == FU_OP_FBGE;
-  endfunction
-
-  function automatic logic alu_taken(fu_op_t op, word_t a, word_t b);
+  function automatic logic ref_taken(op_t op, word_t a, word_t b);
     case (op)
-      FU_OP_BEQ: return a == b;
-      FU_OP_BNE: return a != b;
-      FU_OP_BLT: return $signed(a) < $signed(b);
-      FU_OP_BGE: return $signed(a) >= $signed(b);
-      default:   return 1'b1;  // JAL / JALR
+      OP_BEQ:  return a == b;
+      OP_BNE:  return a != b;
+      OP_BLT:  return $signed(a) < $signed(b);
+      OP_BGE:  return $signed(a) >= $signed(b);
+      OP_FBEQ: return ref_feq(a, b);
+      OP_FBNE: return !ref_feq(a, b);
+      OP_FBLT: return ref_flt(a, b);
+      OP_FBGE: return !ref_flt(a, b);
+      default: return 1'b1;  // JAL / JALR
     endcase
   endfunction
 
-  function automatic logic fs_taken(fu_op_t op, word_t a, word_t b);
+  // real（倍精度）を binary32 に最近接偶数丸めで直す。正規化数の範囲だけ考える
+  function automatic word_t to_f32(real v);
+    logic [63:0] d;
+    logic [7:0]  e;
+    logic [28:0] rest;
+    logic        up;
+    d = $realtobits(v);
+    e = 8'(int'(d[62:52]) - 1023 + 127);
+    rest = d[28:0];
+    up = rest > 29'h1000_0000 || (rest == 29'h1000_0000 && d[29]);
+    return {d[63], e, d[51:29]} + 32'(up);
+  endfunction
+
+  function automatic word_t ref_flhi(logic [4:0] ind);
+    case (ind)
+      5'd0: return to_f32(-0.2);
+      5'd1: return to_f32(-0.1);
+      5'd2: return to_f32(1.0e-4);
+      5'd3: return to_f32(0.01);
+      5'd4: return to_f32(0.017453293);
+      5'd5: return to_f32(0.05);
+      5'd6: return to_f32(0.1);
+      5'd7: return to_f32(0.15);
+      5'd8: return to_f32(0.2);
+      5'd9: return to_f32(0.3);
+      5'd10: return to_f32(0.9);
+      5'd11: return to_f32(3.1415927);
+      5'd12: return to_f32(1.0e8);
+      5'd13: return to_f32(1.0e9);
+      default: return 32'h0;
+    endcase
+  endfunction
+
+  function automatic word_t ref_value(op_t op, word_t a, word_t b, word_t im, pc_t pc);
     case (op)
-      FU_OP_FBEQ: return ref_feq(a, b);
-      FU_OP_FBNE: return !ref_feq(a, b);
-      FU_OP_FBLT: return ref_flt(a, b);
-      default:    return !ref_flt(a, b);  // FBGE
+      OP_ADD:    return a + b;
+      OP_ADDI:   return a + im;
+      OP_SUB:    return a - b;
+      OP_SRA:    return ref_sra(a, im[5:0]);
+      OP_JAL,
+      OP_JALR:   return 32'(pc_t'(pc + 16'd1));
+      OP_FLI:    return im;
+      OP_FLHI:   return ref_flhi(im[4:0]);
+      OP_FCSIGN: begin
+        case (im[1:0])
+          2'b00:   return a;
+          2'b01:   return {~a[31], a[30:0]};
+          2'b10:   return {1'b0, a[30:0]};
+          default: return {1'b1, a[30:0]};
+        endcase
+      end
+      OP_FMUL:   return m_fmul(a, b);
+      OP_FTOI:   return m_ftoi(a);
+      OP_ITOF:   return m_itof(a);
+      OP_FADD:   return m_fadd(a, b, 1'b0);
+      OP_FSUB:   return m_fadd(a, b, 1'b1);
+      OP_FSQRT:  return m_fsqrt(a);
+      OP_FDIV:   return m_fdiv(a, b);
+      default:   return '0;
     endcase
   endfunction
 
@@ -273,12 +376,10 @@ module tb_ex_top
   typedef struct packed {
     int         lane;
     int         t_in;      // rr_ex に出したサイクル
-    int         t_wb;      // 書き込むサイクル（F超長 は done のサイクル）
+    int         t_wb;      // 書き込むサイクル
     int         age;
-    logic       held;      // F超長：fsqrt と同時に終わって待っている fdiv
+    op_t        op;
     brmask_t    brmask;
-    dest_fu_t   fu;
-    fu_op_t     op;
     preg_t      rd;
     rob_idx_t   rob_idx;
     word_t      value;
@@ -289,6 +390,7 @@ module tb_ex_top
     pc_t        pc;
     pc_t        target;
     logic       mispredict;
+    ftq_idx_t   ftq_idx;
     // MEM
     logic [1:0] part;
     logic       is_store;
@@ -348,20 +450,18 @@ module tb_ex_top
   int          errors;
 
   br_update_t  exp_upd;        // 今のサイクルの br_update_ff の期待値
-  logic        prev_blocked[2];
-  logic        prev_issued[2];
 
   // 何を確かめたかの数
   int n_wb[NLANE];
+  int n_f1_int;              // F1 の I 側の書き込み
   int n_killed[NLANE];
+  int n_op[OP_STORE+1];
   int n_imm[4];
-  int n_br[2];               // ALU / F短 の分岐の結果
+  int n_br[2];               // I / F1 の分岐の結果
   int n_mis[2];
   int n_two_br;              // 同じサイクルに 2 本
   int n_two_mis;             // 同じサイクルに 2 本とも mispredict
-  int n_oldest_fs;           // 2 本の mispredict で F短 の方が古かった
-  int n_hold;
-  int n_bypass[3];
+  int n_oldest_f1;           // 2 本の mispredict で F1 の方が古かった
   int n_flush;
 
   task automatic fail(string msg);
@@ -370,7 +470,7 @@ module tb_ex_top
   endtask
 
   function automatic string ent_str(ent_t e);
-    return $sformatf("lane %0d t_in=%0d age=%0d op=%b fu=%0d rd=%h rob=%0d", e.lane, e.t_in, e.age, e.op, e.fu, e.rd,
+    return $sformatf("lane %0d t_in=%0d age=%0d %s rd=%h rob=%h", e.lane, e.t_in, e.age, e.op.name(), e.rd,
                      e.rob_idx);
   endfunction
 
@@ -400,13 +500,15 @@ module tb_ex_top
     end
     if (!exp_upd.mispredict) return;
     if (br_update_ff.tag !== exp_upd.tag || br_update_ff.taken !== exp_upd.taken || br_update_ff.pc !== exp_upd.pc
-        || br_update_ff.target !== exp_upd.target || br_update_ff.rob_idx !== exp_upd.rob_idx)
-      fail($sformatf("br_update_ff 復帰用 tag=%0d taken=%b pc=%h target=%h rob=%0d 期待 %0d %b %h %h %0d",
+        || br_update_ff.target !== exp_upd.target || br_update_ff.rob_idx !== exp_upd.rob_idx
+        || br_update_ff.ftq_idx !== exp_upd.ftq_idx)
+      fail($sformatf("br_update_ff 復帰用 tag=%0d taken=%b pc=%h target=%h rob=%h ftq=%0d 期待 %0d %b %h %h %h %0d",
                      br_update_ff.tag, br_update_ff.taken, br_update_ff.pc, br_update_ff.target, br_update_ff.rob_idx,
-                     exp_upd.tag, exp_upd.taken, exp_upd.pc, exp_upd.target, exp_upd.rob_idx));
+                     br_update_ff.ftq_idx, exp_upd.tag, exp_upd.taken, exp_upd.pc, exp_upd.target, exp_upd.rob_idx,
+                     exp_upd.ftq_idx));
   endtask
 
-  // 年齢を付けて、brmask を割り当ての表から作る
+  // 年齢を付けて、brmask を割り当ての表から作る。分岐の tag が取れなければ 0
   function automatic logic set_age(ref ent_t e, input logic want_br);
     int tg;
     if (want_br) begin
@@ -428,64 +530,70 @@ module tb_ex_top
     return 1'b1;
   endfunction
 
-  localparam int NALU = 10;
-  fu_op_t alu_ops[NALU] = '{FU_OP_BEQ, FU_OP_BNE, FU_OP_BLT, FU_OP_BGE, FU_OP_JAL, FU_OP_JALR,
-                            FU_OP_ADD, FU_OP_ADDI, FU_OP_SUB, FU_OP_SRA};
-  localparam int NFS = 6;
-  fu_op_t fs_ops[NFS] = '{FU_OP_FBEQ, FU_OP_FBNE, FU_OP_FBLT, FU_OP_FBGE, FU_OP_FLI, FU_OP_FCSIGN};
+  localparam int NI = 10;
+  op_t i_ops[NI] = '{OP_BEQ, OP_BNE, OP_BLT, OP_BGE, OP_JAL, OP_JALR, OP_ADD, OP_ADDI, OP_SUB, OP_SRA};
+  localparam int NF1 = 9;
+  op_t f1_ops[NF1] = '{OP_FBEQ, OP_FBNE, OP_FBLT, OP_FBGE, OP_FLI, OP_FLHI, OP_FCSIGN, OP_FMUL, OP_FTOI};
+  localparam int NF2 = 4;
+  op_t f2_ops[NF2] = '{OP_ITOF, OP_FADD, OP_FSUB, OP_FSQRT};
 
-  // ALU の命令を作る。valid でなければ 0
-  task automatic gen_alu(output rr_ex_int_t r, output ent_t e, output logic v);
-    fu_op_t op;
-    word_t  im;
+  // 分岐の結果の部分を埋める
+  task automatic fill_br(ref ent_t e, input word_t a, input word_t b, input word_t im, input pc_t pc,
+                         output pc_t predict_pc);
+    e.taken = ref_taken(e.op, a, b);
+    if (!e.taken) e.target = pc + 16'd1;
+    else if (e.op == OP_JALR) e.target = pc_t'(a + im);
+    else e.target = pc_t'(32'(pc) + im);
+    predict_pc = (rnd(2) == 0) ? e.target : rnd_pc();
+    e.mispredict = e.target != predict_pc;
+  endtask
+
+  // I の命令を作る。valid でなければ 0
+  task automatic gen_i(output rr_ex_i_t r, output ent_t e, output logic v);
+    op_t   op;
+    word_t im;
     r = '0;
     e = '0;
     v = rnd(4) != 0;
     if (!v) return;
-    op = alu_ops[rnd(NALU)];
-    if (!set_age(e, alu_is_br(op))) begin
-      op = FU_OP_ADD;
+    op = i_ops[rnd(NI)];
+    if (!set_age(e, op_is_br(op))) begin
+      op = OP_ADD;
       void'(set_age(e, 1'b0));
     end
     r.common.valid = 1'b1;
     r.common.rs1_val = rnd_word();
     r.common.rs2_val = (rnd(4) == 0) ? r.common.rs1_val : rnd_word();
-    r.common.dest_fu = FU_INT;
+    r.common.rs1 = rnd_preg(PREG_TYPE_INT);
+    r.common.rs2 = rnd_preg(PREG_TYPE_INT);
+    r.common.dest_fu = op_dest_fu(op);
     r.common.brmask = e.brmask;
-    r.common.rd = alu_is_cond(op) ? preg_t'{typ: PREG_TYPE_NONE, idx: '0} : rnd_preg(PREG_TYPE_I);
-    r.payload.fu_op = op;
+    if (op inside {OP_BEQ, OP_BNE, OP_BLT, OP_BGE} || (op inside {OP_JAL, OP_JALR} && rnd(4) == 0))
+      r.common.rd = preg_t'{typ: PREG_TYPE_NONE, idx: '0};
+    else r.common.rd = rnd_preg(PREG_TYPE_INT);
+    r.payload.fu_op = op_fu_op(op);
     case (op)
-      FU_OP_JAL: r.payload.imm_type = IMM_B;
-      FU_OP_JALR: r.payload.imm_type = IMM_C;
-      FU_OP_ADDI: r.payload.imm_type = imm_t'(rnd(4));  // 拡張を全部の形式で見る
+      OP_JAL: r.payload.imm_type = IMM_B;
+      OP_JALR, OP_SRA: r.payload.imm_type = IMM_C;
+      OP_ADDI: r.payload.imm_type = imm_t'(rnd(4));  // 拡張を全部の形式で見る
       default: r.payload.imm_type = IMM_D;
     endcase
     r.payload.imm = rnd_imm_raw();
     r.payload.pc = rnd_pc();
-    r.payload.ftq_idx = ftq_idx_t'(rnd(32));
-    r.payload.rob_idx = rob_idx_t'(rnd(ROB_SIZE));
+    r.payload.ftq_idx = ftq_idx_t'($urandom());
+    r.payload.rob_idx = rob_idx_t'($urandom());
     r.payload.br_tag = e.tag;
     im = ref_ext(r.payload.imm_type, r.payload.imm);
 
-    e.lane = L_ALU;
+    e.lane = L_I;
     e.op = op;
     e.rd = r.common.rd;
     e.rob_idx = r.payload.rob_idx;
     e.pc = r.payload.pc;
-    case (op)
-      FU_OP_ADD:  e.value = r.common.rs1_val + r.common.rs2_val;
-      FU_OP_ADDI: e.value = r.common.rs1_val + im;
-      FU_OP_SUB:  e.value = r.common.rs1_val - r.common.rs2_val;
-      FU_OP_SRA:  e.value = ref_sra(r.common.rs1_val, im[5:0]);
-      default:    e.value = 32'(pc_t'(r.payload.pc + 16'd1));
-    endcase
-    e.taken = alu_taken(op, r.common.rs1_val, r.common.rs2_val);
-    if (!e.taken) e.target = r.payload.pc + 16'd1;
-    else if (op == FU_OP_JALR) e.target = pc_t'(r.common.rs1_val + im);
-    else e.target = pc_t'(32'(r.payload.pc) + im);
-    r.payload.predict_pc = (rnd(2) == 0) ? e.target : rnd_pc();
-    e.mispredict = e.target != r.payload.predict_pc;
-    if (op == FU_OP_ADDI) n_imm[r.payload.imm_type]++;
+    e.ftq_idx = r.payload.ftq_idx;
+    e.value = ref_value(op, r.common.rs1_val, r.common.rs2_val, im, r.payload.pc);
+    fill_br(e, r.common.rs1_val, r.common.rs2_val, im, r.payload.pc, r.payload.predict_pc);
+    if (op == OP_ADDI) n_imm[r.payload.imm_type]++;
   endtask
 
   task automatic gen_mem(output rr_ex_mem_t r, output ent_t e, output logic v);
@@ -504,13 +612,14 @@ module tb_ex_top
     r.common.rd = r.payload.is_store ? preg_t'{typ: PREG_TYPE_NONE, idx: '0} : rnd_preg(preg_type_t'(rnd(2)));
     r.payload.imm_type = imm_t'(rnd(4));
     r.payload.imm = rnd_imm_raw();
-    r.payload.rob_idx = rob_idx_t'(rnd(ROB_SIZE));
+    r.payload.rob_idx = rob_idx_t'($urandom());
     r.payload.ldq_idx = ldq_idx_t'(rnd(LDQ_SIZE));
     r.payload.stq_idx = stq_idx_t'(rnd(STQ_SIZE));
     r.issue_part = r.payload.is_store ? 2'(rnd(3) + 1) : 2'b01;
     im = ref_ext(r.payload.imm_type, r.payload.imm);
 
     e.lane = L_MEM;
+    e.op = r.payload.is_store ? OP_STORE : OP_LOAD;
     e.part = r.issue_part;
     e.is_store = r.payload.is_store;
     e.addr = r.common.rs1_val + im;
@@ -520,192 +629,108 @@ module tb_ex_top
     n_imm[r.payload.imm_type]++;
   endtask
 
-  task automatic gen_fs(output rr_ex_float_t r, output ent_t e, output logic v);
-    fu_op_t op;
-    word_t  im;
-    word_t  a;
+  task automatic gen_f1(output rr_ex_f_t r, output ent_t e, output logic v);
+    op_t   op;
+    word_t im;
     r = '0;
     e = '0;
     v = rnd(4) != 0;
     if (!v) return;
-    op = fs_ops[rnd(NFS)];
-    if (!set_age(e, fs_is_br(op))) begin
-      op = FU_OP_FLI;
+    op = f1_ops[rnd(NF1)];
+    if (!set_age(e, op_is_br(op))) begin
+      op = OP_FLI;
       void'(set_age(e, 1'b0));
     end
     r.common.valid = 1'b1;
     r.common.rs1_val = rnd_float();
     r.common.rs2_val = rnd_float_near(r.common.rs1_val);
-    r.common.dest_fu = FU_F_SHORT;
+    r.common.rs1 = rnd_preg(PREG_TYPE_FLOAT);
+    r.common.rs2 = rnd_preg(PREG_TYPE_FLOAT);
+    r.common.dest_fu = op_dest_fu(op);
     r.common.brmask = e.brmask;
-    r.common.rd = fs_is_br(op) ? preg_t'{typ: PREG_TYPE_NONE, idx: '0} : rnd_preg(PREG_TYPE_F);
-    r.payload.fu_op = op;
+    if (op_is_br(op) || rnd(8) == 0) r.common.rd = preg_t'{typ: PREG_TYPE_NONE, idx: '0};
+    else r.common.rd = rnd_preg((op == OP_FTOI) ? PREG_TYPE_INT : PREG_TYPE_FLOAT);
+    r.payload.fu_op = op_fu_op(op);
     case (op)
-      FU_OP_FLI: r.payload.imm_type = IMM_A;
-      FU_OP_FCSIGN: r.payload.imm_type = IMM_C;
+      OP_FLI: r.payload.imm_type = IMM_A;
+      OP_FLHI: r.payload.imm_type = IMM_B;
+      OP_FCSIGN, OP_FTOI: r.payload.imm_type = IMM_C;
       default: r.payload.imm_type = IMM_D;
     endcase
     r.payload.imm = rnd_imm_raw();
+    if (op == OP_FLHI && rnd(4) != 0) r.payload.imm[4:0] = 5'(rnd(14));  // 表の中を多めに
     r.payload.pc = rnd_pc();
-    r.payload.ftq_idx = ftq_idx_t'(rnd(32));
-    r.payload.rob_idx = rob_idx_t'(rnd(ROB_SIZE));
+    r.payload.ftq_idx = ftq_idx_t'($urandom());
+    r.payload.rob_idx = rob_idx_t'($urandom());
     r.payload.br_tag = e.tag;
     im = ref_ext(r.payload.imm_type, r.payload.imm);
-    a = r.common.rs1_val;
 
-    e.lane = L_FS;
+    e.lane = L_F1;
     e.op = op;
     e.rd = r.common.rd;
     e.rob_idx = r.payload.rob_idx;
     e.pc = r.payload.pc;
-    if (op == FU_OP_FLI) begin
-      e.value = im;
-    end else begin
-      case (im[1:0])
-        2'b00:   e.value = a;
-        2'b01:   e.value = {~a[31], a[30:0]};
-        2'b10:   e.value = {1'b0, a[30:0]};
-        default: e.value = {1'b1, a[30:0]};
-      endcase
-    end
-    if (fs_is_br(op)) begin
-      e.taken = fs_taken(op, r.common.rs1_val, r.common.rs2_val);
-      e.target = e.taken ? pc_t'(32'(r.payload.pc) + im) : r.payload.pc + 16'd1;
-      r.payload.predict_pc = (rnd(2) == 0) ? e.target : rnd_pc();
-      e.mispredict = e.target != r.payload.predict_pc;
-    end else begin
-      r.payload.predict_pc = rnd_pc();
-    end
+    e.ftq_idx = r.payload.ftq_idx;
+    e.value = ref_value(op, r.common.rs1_val, r.common.rs2_val, im, r.payload.pc);
+    fill_br(e, r.common.rs1_val, r.common.rs2_val, im, r.payload.pc, r.payload.predict_pc);
   endtask
 
-  task automatic gen_fl(output rr_ex_float_t r, output ent_t e, output logic v);
+  // F2 と F3
+  task automatic gen_flong(input int lane, output rr_ex_f_t r, output ent_t e, output logic v);
+    op_t op;
     r = '0;
     e = '0;
     v = rnd(3) != 0;
     if (!v) return;
+    op = (lane == L_F2) ? f2_ops[rnd(NF2)] : OP_FDIV;
     void'(set_age(e, 1'b0));
     r.common.valid = 1'b1;
     r.common.rs1_val = rnd_word();
     r.common.rs2_val = rnd_word();
+    r.common.rs1 = rnd_preg((op == OP_ITOF) ? PREG_TYPE_INT : PREG_TYPE_FLOAT);
+    r.common.rs2 = rnd_preg(PREG_TYPE_FLOAT);
     r.common.brmask = e.brmask;
-    case (rnd(3))
-      0: begin
-        r.common.dest_fu = FU_FMUL;
-        r.payload.fu_op = FU_OP_FMUL;
-        r.common.rd = rnd_preg(PREG_TYPE_F);
-        e.value = m_fmul(r.common.rs1_val, r.common.rs2_val);
-      end
-      1: begin
-        r.common.dest_fu = FU_FCVT;
-        if (rnd(2) == 0) begin
-          r.payload.fu_op = FU_OP_ITOF;
-          r.common.rd = rnd_preg(PREG_TYPE_F);
-          e.value = m_itof(r.common.rs1_val);
-        end else begin
-          r.payload.fu_op = FU_OP_FTOI;
-          r.common.rd = rnd_preg(PREG_TYPE_I);
-          e.value = m_ftoi(r.common.rs1_val);
-        end
-      end
-      default: begin
-        r.common.dest_fu = FU_FADD;
-        r.payload.fu_op = (rnd(2) == 0) ? FU_OP_FADD : FU_OP_FSUB;
-        r.common.rd = rnd_preg(PREG_TYPE_F);
-        e.value = m_fadd(r.common.rs1_val, r.common.rs2_val, r.payload.fu_op[0]);
-      end
-    endcase
+    r.common.dest_fu = op_dest_fu(op);
+    r.common.rd = (rnd(8) == 0) ? preg_t'{typ: PREG_TYPE_NONE, idx: '0} : rnd_preg(PREG_TYPE_FLOAT);
+    r.payload.fu_op = op_fu_op(op);
     r.payload.imm_type = IMM_C;
     r.payload.imm = rnd_imm_raw();
-    r.payload.rob_idx = rob_idx_t'(rnd(ROB_SIZE));
+    r.payload.pc = rnd_pc();
+    r.payload.predict_pc = rnd_pc();
+    r.payload.ftq_idx = ftq_idx_t'($urandom());
+    r.payload.br_tag = e.tag;
+    r.payload.rob_idx = rob_idx_t'($urandom());
 
-    e.lane = L_FL;
-    e.fu = r.common.dest_fu;
-    e.op = r.payload.fu_op;
+    e.lane = lane;
+    e.op = op;
     e.rd = r.common.rd;
     e.rob_idx = r.payload.rob_idx;
+    e.value = ref_value(op, r.common.rs1_val, r.common.rs2_val, '0, '0);
   endtask
 
-  task automatic gen_fvl(output rr_ex_float_t r, output ent_t e, output logic v);
-    logic can[2];
-    int   fu;
-    r = '0;
-    e = '0;
-    can[0] = !prev_blocked[0] && !prev_issued[0];
-    can[1] = !prev_blocked[1] && !prev_issued[1];
-    v = (can[0] || can[1]) && rnd(2) == 0;
-    if (!v) return;
-    if (can[0] && can[1]) fu = int'(rnd(2));
-    else fu = can[0] ? 0 : 1;
-    void'(set_age(e, 1'b0));
-    r.common.valid = 1'b1;
-    r.common.rs1_val = rnd_word();
-    r.common.rs2_val = rnd_word();
-    r.common.brmask = e.brmask;
-    r.common.dest_fu = dest_fu_t'(fu);
-    r.common.rd = rnd_preg(PREG_TYPE_F);
-    r.payload.fu_op = (fu == 0) ? FU_OP_FSQRT : FU_OP_FDIV;
-    r.payload.imm_type = IMM_C;
-    r.payload.imm = rnd_imm_raw();
-    r.payload.rob_idx = rob_idx_t'(rnd(ROB_SIZE));
-
-    e.lane = L_FVL;
-    e.fu = r.common.dest_fu;
-    e.op = r.payload.fu_op;
-    e.rd = r.common.rd;
-    e.rob_idx = r.payload.rob_idx;
-    if (fu == FU_FSQRT) e.value = m_fsqrt(r.common.rs1_val);
-    else e.value = m_fdiv(r.common.rs1_val, r.common.rs2_val);
-  endtask
-
-  // バイパスの期待値
-  task automatic check_bypass(string name, bypass_t got, int t_in, logic want_fmul, logic want_itof,
-                              logic want_ftoi, int idx);
-    ent_t e;
-    logic hit;
-    hit = 1'b0;
-    foreach (q[i]) begin
-      if (q[i].lane != L_FL || q[i].t_in != t_in) continue;
-      if ((want_fmul && q[i].fu == FU_FMUL) || (want_itof && q[i].fu == FU_FCVT && q[i].op == FU_OP_ITOF)
-          || (want_ftoi && q[i].fu == FU_FCVT && q[i].op == FU_OP_FTOI)) begin
-        hit = 1'b1;
-        e = q[i];
-      end
-    end
-    if (got.valid !== hit) begin
-      fail($sformatf("%s.valid=%b 期待 %b", name, got.valid, hit));
-      return;
-    end
-    if (!hit) return;
-    n_bypass[idx]++;
-    if (got.rd !== e.rd || got.value !== e.value)
-      fail($sformatf("%s rd=%h value=%h 期待 rd=%h value=%h（%s）", name, got.rd, got.value, e.rd, e.value, ent_str(e)));
-  endtask
-
-  task automatic check_wb(string name, ex_wb_t got, logic hit, ent_t e, logic see_value);
+  task automatic check_wb(string name, ex_wb_t got, logic hit, ent_t e);
     if (got.valid !== hit) begin
       if (hit) fail($sformatf("%s.valid=0 期待 1（%s）", name, ent_str(e)));
-      else fail($sformatf("%s.valid=1 期待 0（rd=%h rob=%0d）", name, got.rd, got.rob_idx));
+      else fail($sformatf("%s.valid=1 期待 0（rd=%h rob=%h）", name, got.rd, got.rob_idx));
       return;
     end
     if (!hit) return;
     if (got.rd !== e.rd) fail($sformatf("%s.rd=%h 期待 %h（%s）", name, got.rd, e.rd, ent_str(e)));
     if (got.rob_idx !== e.rob_idx)
-      fail($sformatf("%s.rob_idx=%0d 期待 %0d（%s）", name, got.rob_idx, e.rob_idx, ent_str(e)));
-    if (see_value && got.value !== e.value)
+      fail($sformatf("%s.rob_idx=%h 期待 %h（%s）", name, got.rob_idx, e.rob_idx, ent_str(e)));
+    if (e.rd.typ != PREG_TYPE_NONE && got.value !== e.value)
       fail($sformatf("%s.value=%h 期待 %h（%s）", name, got.value, e.value, ent_str(e)));
   endtask
 
   // サイクル k の出力を見て、次のサイクルの br_update_ff の期待値を作る
   task automatic check_cycle(int k, logic rst_k, logic flush_k);
-    logic   exp_blk[2];
-    ent_t   e;
-    logic   hit[NLANE];
-    ent_t   w[NLANE];
-    int     hold_i;
-    int     fresh_i[2];
-    ent_t   brs[$];
+    ent_t       e;
+    logic       hit[NLANE];
+    ent_t       w[NLANE];
+    logic       f1_int;
+    ent_t       brs[$];
     br_update_t nu;
-    int     oldest;
+    int         oldest;
 
     // タスクのローカル変数が呼ぶたびに初期化されないことがある（Verilator 5.020）ので、全部ここで入れる
     brs.delete();
@@ -714,17 +739,6 @@ module tb_ex_top
       hit[l] = 1'b0;
       w[l] = '0;
     end
-
-    // バイパスと blocked（このサイクルの kill の前）
-    check_bypass("bypass_fpu_f[0]", bypass_fpu_f[0], k - 1 - int'(LAT_FMUL), 1'b1, 1'b0, 1'b0, 0);
-    check_bypass("bypass_fpu_f[1]", bypass_fpu_f[1], k - 1 - int'(LAT_ITOF), 1'b1, 1'b1, 1'b0, 1);
-    check_bypass("bypass_fpu_i[0]", bypass_fpu_i[0], k - 1 - int'(LAT_ITOF), 1'b0, 1'b0, 1'b1, 2);
-    exp_blk[0] = 1'b0;
-    exp_blk[1] = 1'b0;
-    foreach (q[i]) if (q[i].lane == L_FVL && q[i].t_in < k) exp_blk[q[i].fu] = 1'b1;
-    if (fsqrt_blocked !== exp_blk[FU_FSQRT])
-      fail($sformatf("fsqrt_blocked=%b 期待 %b", fsqrt_blocked, exp_blk[FU_FSQRT]));
-    if (fdiv_blocked !== exp_blk[FU_FDIV]) fail($sformatf("fdiv_blocked=%b 期待 %b", fdiv_blocked, exp_blk[FU_FDIV]));
 
     // このサイクルの kill / flush とビット落とし
     for (int i = q.size() - 1; i >= 0; i--) begin
@@ -736,59 +750,32 @@ module tb_ex_top
       end
     end
 
-    // 固定レイテンシのレーン
-    for (int l = 0; l < NLANE; l++) hit[l] = 1'b0;
+    // 書き込み
     for (int i = q.size() - 1; i >= 0; i--) begin
-      if (q[i].lane == L_FVL || q[i].t_wb != k) continue;
+      if (q[i].t_wb != k) begin
+        if (q[i].t_wb < k) fail($sformatf("書き込まれないまま残っている（テストの誤り）：%s", ent_str(q[i])));
+        continue;
+      end
       if (hit[q[i].lane]) fail($sformatf("同じサイクルに 2 つ書き込む（テストの誤り）：%s", ent_str(q[i])));
       hit[q[i].lane] = 1'b1;
       w[q[i].lane] = q[i];
       q.delete(i);
     end
 
-    // F超長：待っている fdiv が先、次に fsqrt、最後に fdiv
-    hold_i = -1;
-    fresh_i[0] = -1;
-    fresh_i[1] = -1;
-    foreach (q[i]) begin
-      if (q[i].lane != L_FVL) continue;
-      if (q[i].held) hold_i = i;
-      else if (q[i].t_wb == k) fresh_i[q[i].fu] = i;
-      else if (q[i].t_wb < k) fail($sformatf("F超長 が書き込まれないまま残っている：%s", ent_str(q[i])));
-    end
-    if (hold_i >= 0) begin
-      if (fresh_i[0] >= 0 || fresh_i[1] >= 0) fail("待っている fdiv があるサイクルに別の演算が終わった（テストの前提が崩れた）");
-      hit[L_FVL] = 1'b1;
-      w[L_FVL] = q[hold_i];
-      q.delete(hold_i);
-    end else if (fresh_i[FU_FSQRT] >= 0) begin
-      hit[L_FVL] = 1'b1;
-      w[L_FVL] = q[fresh_i[FU_FSQRT]];
-      if (fresh_i[FU_FDIV] >= 0) begin
-        q[fresh_i[FU_FDIV]].held = 1'b1;
-        n_hold++;
+    for (int l = 0; l < NLANE; l++) begin
+      if (hit[l]) begin
+        n_wb[l]++;
+        n_op[w[l].op]++;
       end
-      q.delete(fresh_i[FU_FSQRT]);
-    end else if (fresh_i[FU_FDIV] >= 0) begin
-      hit[L_FVL] = 1'b1;
-      w[L_FVL] = q[fresh_i[FU_FDIV]];
-      q.delete(fresh_i[FU_FDIV]);
-    end
-    for (int i = q.size() - 1; i >= 0; i--) begin
-      if (q[i].lane == L_FVL && !q[i].held && q[i].t_wb < k) q.delete(i);
     end
 
-    for (int l = 0; l < NLANE; l++) if (hit[l]) n_wb[l]++;
-
-    check_wb("wb_alu[0]", wb_alu[0], hit[L_ALU], w[L_ALU], !alu_is_cond(w[L_ALU].op));
-    check_wb("wb_fpu[0]", wb_fpu[0], hit[L_FS], w[L_FS], !fs_is_br(w[L_FS].op));
-    check_wb("wb_fpu[1]", wb_fpu[1], hit[L_FL], w[L_FL], 1'b1);
-    check_wb("wb_fpu[2]", wb_fpu[2], hit[L_FVL], w[L_FVL], 1'b1);
-
-    if (slow_wakeup_fpu.valid !== wb_fpu[2].valid || (wb_fpu[2].valid && (slow_wakeup_fpu.preg !== wb_fpu[2].rd
-        || slow_wakeup_fpu.latency !== LAT_FAST)))
-      fail($sformatf("slow_wakeup_fpu=%b/%h/%0d 期待 %b/%h/%0d", slow_wakeup_fpu.valid, slow_wakeup_fpu.preg,
-                     slow_wakeup_fpu.latency, wb_fpu[2].valid, wb_fpu[2].rd, LAT_FAST));
+    f1_int = w[L_F1].rd.typ == PREG_TYPE_INT;
+    if (hit[L_F1] && f1_int) n_f1_int++;
+    check_wb("wb_i_int[0]", wb_i_int[0], hit[L_I], w[L_I]);
+    check_wb("wb_f_float[0]", wb_f_float[0], hit[L_F1] && !f1_int, w[L_F1]);
+    check_wb("wb_f_int", wb_f_int, hit[L_F1] && f1_int, w[L_F1]);
+    check_wb("wb_f_float[1]", wb_f_float[1], hit[L_F2], w[L_F2]);
+    check_wb("wb_f_float[2]", wb_f_float[2], hit[L_F3], w[L_F3]);
 
     // MEM
     e = w[L_MEM];
@@ -804,12 +791,12 @@ module tb_ex_top
     end
 
     // 次のサイクルの br_update_ff
-    if (hit[L_ALU] && w[L_ALU].is_br) begin
-      brs.push_back(w[L_ALU]);
+    if (hit[L_I] && w[L_I].is_br) begin
+      brs.push_back(w[L_I]);
       n_br[0]++;
     end
-    if (hit[L_FS] && w[L_FS].is_br) begin
-      brs.push_back(w[L_FS]);
+    if (hit[L_F1] && w[L_F1].is_br) begin
+      brs.push_back(w[L_F1]);
       n_br[1]++;
     end
     if (brs.size() == 2) n_two_br++;
@@ -818,7 +805,7 @@ module tb_ex_top
     foreach (brs[i]) begin
       if (brs[i].mispredict) begin
         nu.kill_mask[brs[i].tag] = 1'b1;
-        n_mis[brs[i].lane == L_FS]++;
+        n_mis[brs[i].lane == L_F1]++;
         if (oldest < 0 || brs[i].age < brs[oldest].age) oldest = i;
       end else begin
         nu.resolve_mask[brs[i].tag] = 1'b1;
@@ -826,7 +813,7 @@ module tb_ex_top
     end
     if (brs.size() == 2 && brs[0].mispredict && brs[1].mispredict) begin
       n_two_mis++;
-      if (brs[oldest].lane == L_FS) n_oldest_fs++;
+      if (brs[oldest].lane == L_F1) n_oldest_f1++;
     end
     if (oldest >= 0) begin
       nu.mispredict = 1'b1;
@@ -835,6 +822,7 @@ module tb_ex_top
       nu.pc = brs[oldest].pc;
       nu.target = brs[oldest].target;
       nu.rob_idx = brs[oldest].rob_idx;
+      nu.ftq_idx = brs[oldest].ftq_idx;
     end
     exp_upd = (rst_k || flush_k) ? br_update_t'('0) : nu;
   endtask
@@ -846,64 +834,62 @@ module tb_ex_top
     $display("ex_top: seed=%0d cycles=%0d", seed, cycles);
     rst = 1'b1;
     flush = 1'b0;
-    in_int = '0;
+    in_i = '0;
     in_mem = '0;
-    in_fpu0 = '0;
-    in_fpu1 = '0;
-    in_fpu2 = '0;
+    in_f0 = '0;
+    in_f1 = '0;
+    in_f2 = '0;
     cyc = 0;
     errors = 0;
     exp_upd = '0;
     newest_age = 0;
     for (int i = 0; i < MAX_BR; i++) alloc[i] = 1'b0;
-    prev_blocked = '{1'b0, 1'b0};
-    prev_issued = '{1'b0, 1'b0};
   end
 
   // initial から直接 DUT の入力を書くと Verilator 5.020 の --timing で組み合わせ回路が
   // 評価し直されないことがあるので、always の中で入れる
   always @(negedge clk) begin
-    logic         r_k;
-    logic         f_k;
-    rr_ex_int_t   ri;
-    rr_ex_mem_t   rm;
-    rr_ex_float_t rf[3];
-    ent_t         e[NLANE];
-    logic         v[NLANE];
-    logic         alu_first;
+    logic       r_k;
+    logic       f_k;
+    rr_ex_i_t   ri;
+    rr_ex_mem_t rm;
+    rr_ex_f_t   rf[3];
+    ent_t       e[NLANE];
+    logic       v[NLANE];
+    logic       i_first;
 
     // 今のサイクルの br_update_ff
     if (cyc > 0) check_upd();
     apply_upd_to_table(exp_upd);
 
-    // 入力を作る
+    // 入力を作る（rst / flush のサイクルは RR で消えるので何も出さない）
     r_k = cyc < 3;
     f_k = !r_k && rnd(60) == 0;
     for (int l = 0; l < NLANE; l++) v[l] = 1'b0;
     ri = '0;
     rm = '0;
     for (int i = 0; i < 3; i++) rf[i] = '0;
-    if (!r_k) begin
+    if (!r_k && !f_k) begin
       // 同じサイクルの 2 本の分岐のどちらが古いかを入れ替える
-      alu_first = rnd(2) == 0;
-      if (alu_first) begin
-        gen_alu(ri, e[L_ALU], v[L_ALU]);
-        gen_fs(rf[0], e[L_FS], v[L_FS]);
+      i_first = rnd(2) == 0;
+      if (i_first) begin
+        gen_i(ri, e[L_I], v[L_I]);
+        gen_f1(rf[0], e[L_F1], v[L_F1]);
       end else begin
-        gen_fs(rf[0], e[L_FS], v[L_FS]);
-        gen_alu(ri, e[L_ALU], v[L_ALU]);
+        gen_f1(rf[0], e[L_F1], v[L_F1]);
+        gen_i(ri, e[L_I], v[L_I]);
       end
       gen_mem(rm, e[L_MEM], v[L_MEM]);
-      gen_fl(rf[1], e[L_FL], v[L_FL]);
-      gen_fvl(rf[2], e[L_FVL], v[L_FVL]);
+      gen_flong(L_F2, rf[1], e[L_F2], v[L_F2]);
+      gen_flong(L_F3, rf[2], e[L_F3], v[L_F3]);
     end
     rst = r_k;
     flush = f_k;
-    in_int = ri;
+    in_i = ri;
     in_mem = rm;
-    in_fpu0 = rf[0];
-    in_fpu1 = rf[1];
-    in_fpu2 = rf[2];
+    in_f0 = rf[0];
+    in_f1 = rf[1];
+    in_f2 = rf[2];
     #1;
 
     check_cycle(cyc, r_k, f_k);
@@ -923,40 +909,31 @@ module tb_ex_top
       end
     end
 
-    // 今のサイクルに入れた命令を覚える（flush で入口で消えるものは入れない）
-    prev_issued[0] = v[L_FVL] && e[L_FVL].fu == FU_FSQRT;
-    prev_issued[1] = v[L_FVL] && e[L_FVL].fu == FU_FDIV;
-    prev_blocked[0] = fsqrt_blocked;
-    prev_blocked[1] = fdiv_blocked;
-    if (!r_k && !f_k) begin
-      for (int l = 0; l < NLANE; l++) begin
-        if (!v[l]) continue;
-        e[l].t_in = cyc;
-        case (l)
-          L_FL: e[l].t_wb = cyc + 1 + int'(LAT_FADD);
-          L_FVL: e[l].t_wb = cyc + ((e[l].fu == FU_FSQRT) ? lat_fsqrt(rf[2].common.rs1_val)
-                                                          : lat_fdiv(rf[2].common.rs1_val, rf[2].common.rs2_val));
-          default: e[l].t_wb = cyc + 1;
-        endcase
-        q.push_back(e[l]);
-      end
+    // 今のサイクルに入れた命令を覚える
+    for (int l = 0; l < NLANE; l++) begin
+      if (!v[l]) continue;
+      e[l].t_in = cyc;
+      e[l].t_wb = cyc + lane_lat(l);
+      q.push_back(e[l]);
     end
 
     cyc++;
     if (cyc >= cycles) begin
-      if (dut.u_eu_4_top.u_fu_0.u_fsqrt.n_protocol_error != 0 || dut.u_eu_4_top.u_fu_1.u_fdiv.n_protocol_error != 0)
-        fail("F超長 の演算器に演算中の issued が来た");
-      $display("書き込み ALU %0d / MEM %0d / F短 %0d / F長 %0d / F超長 %0d", n_wb[L_ALU], n_wb[L_MEM], n_wb[L_FS],
-               n_wb[L_FL], n_wb[L_FVL]);
-      $display("途中で kill / flush ALU %0d / MEM %0d / F短 %0d / F長 %0d / F超長 %0d（flush %0d 回）", n_killed[L_ALU],
-               n_killed[L_MEM], n_killed[L_FS], n_killed[L_FL], n_killed[L_FVL], n_flush);
+      $display("書き込み I %0d / MEM %0d / F1 %0d（I 側 %0d）/ F2 %0d / F3 %0d", n_wb[L_I], n_wb[L_MEM], n_wb[L_F1],
+               n_f1_int, n_wb[L_F2], n_wb[L_F3]);
+      $display("途中で kill / flush I %0d / MEM %0d / F1 %0d / F2 %0d / F3 %0d（flush %0d 回）", n_killed[L_I],
+               n_killed[L_MEM], n_killed[L_F1], n_killed[L_F2], n_killed[L_F3], n_flush);
+      for (int i = 0; i <= OP_STORE; i++) begin
+        op_t o;
+        o = op_t'(i);
+        $write("%s %0d%s", o.name(), n_op[i], (i % 8 == 7) ? "\n" : " / ");
+      end
+      $display("");
       $display("即値の形式（ADDI と MEM） A %0d / B %0d / C %0d / D %0d", n_imm[IMM_A], n_imm[IMM_B], n_imm[IMM_C],
                n_imm[IMM_D]);
-      $display("分岐の結果 ALU %0d（mispredict %0d）/ F短 %0d（mispredict %0d）", n_br[0], n_mis[0], n_br[1], n_mis[1]);
-      $display("  同じサイクルに 2 本 %0d、2 本とも mispredict %0d（F短 の方が古い %0d）", n_two_br, n_two_mis,
-               n_oldest_fs);
-      $display("バイパス f[0] %0d / f[1] %0d / i[0] %0d、fdiv を待たせた %0d", n_bypass[0], n_bypass[1], n_bypass[2],
-               n_hold);
+      $display("分岐の結果 I %0d（mispredict %0d）/ F1 %0d（mispredict %0d）", n_br[0], n_mis[0], n_br[1], n_mis[1]);
+      $display("  同じサイクルに 2 本 %0d、2 本とも mispredict %0d（F1 の方が古い %0d）", n_two_br, n_two_mis,
+               n_oldest_f1);
       if (errors == 0) $display("PASS");
       else $display("FAIL（%0d 件）", errors);
       $finish;

@@ -4,7 +4,7 @@
 #   make run_base                構成を 1 つだけ（run_<名前>）
 #   make CYCLES=1000000 SEED=7   ランダムテストのサイクル数と乱数の種
 #   make IQ_TOP=/path/to/x.sv    iq_top.sv の代わりに別のファイルを使う（わざと壊したもので、テストが落ちるかを見る用）
-#                                IQ_CORE / IQ_INT / IQ_MEM / IQ_FLOAT も同じように差し替えられる
+#                                IQ_CORE / IQ_I / IQ_MEM / IQ_F も同じように差し替えられる
 #   make CXXOPT=-O0              g++ の最適化を変える（変えたら作り直す）
 #   make lint                    テストベンチと RTL を Verilator の -Wall で lint だけする
 #   make status                  各構成の進捗ログ（log/<名前>.log）の最後の数行を出す
@@ -38,7 +38,7 @@ endif
 # package は使う側より先に読む
 PKGS := $(RTL_DIR)/defs/types.sv $(RTL_DIR)/defs/ooo_types.sv $(RTL_DIR)/defs/isa.sv $(RTL_DIR)/defs/uop_types.sv \
         $(RTL_DIR)/backend/defs/back_types.sv $(RTL_DIR)/backend/defs/iq_types.sv
-MODS := find_empty_slot multi_port_ram age_matrix selector iq_core iq_int iq_mem iq_float iq_top
+MODS := find_empty_slot multi_port_ram age_matrix selector iq_core iq_i iq_mem iq_f iq_top
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))
 ifneq ($(words $(RTL)),$(words $(MODS)))
@@ -47,9 +47,9 @@ endif
 swap = $(if $(2),$(filter-out $(call find_mod,$(1)),$(3)) $(2),$(3))
 RTL := $(call swap,iq_top,$(IQ_TOP),$(RTL))
 RTL := $(call swap,iq_core,$(IQ_CORE),$(RTL))
-RTL := $(call swap,iq_int,$(IQ_INT),$(RTL))
+RTL := $(call swap,iq_i,$(IQ_I),$(RTL))
 RTL := $(call swap,iq_mem,$(IQ_MEM),$(RTL))
-RTL := $(call swap,iq_float,$(IQ_FLOAT),$(RTL))
+RTL := $(call swap,iq_f,$(IQ_F),$(RTL))
 
 TB := $(TEST_DIR)/tb_iq_top.sv
 LOG_DIR := $(TEST_DIR)/log

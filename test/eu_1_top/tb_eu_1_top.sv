@@ -18,6 +18,7 @@
 //   - addr = rs1 + imm（addr_valid のときだけ見る）、data = rs2（data_valid のときだけ見る）
 //   - is_store / ldq_idx / stq_idx は前の rr_ex のもの（valid のときだけ見る）
 //   - rr_ex は RR で今の br_update を当てた後のものなので、brmask は今の kill_mask / resolve_mask と重ねない
+//     同じく今の flush も当てた後のものなので、flush のサイクルの rr_ex.valid は 0
 //   - load の issue_part は 01、store は 01（STA だけ）/ 10（STD だけ）/ 11（両方）
 
 module tb_eu_1_top
@@ -102,7 +103,7 @@ module tb_eu_1_top
     x.flush = rnd(50) == 0;
     x.upd = gen_br_update();
     x.rr = '0;
-    x.rr.common.valid = rnd(8) != 0;
+    x.rr.common.valid = rnd(8) != 0 && !x.flush;  // rf_top で同じサイクルの flush を当てた後のもの
     x.rr.common.rs1_val = rnd_word();
     x.rr.common.rs2_val = rnd_word();
     x.rr.common.dest_fu = FU_MEM;
@@ -117,7 +118,7 @@ module tb_eu_1_top
       endcase
       x.rr.payload.imm_type = IMM_D;
     end else begin
-      x.rr.common.rd = preg_t'{typ: (rnd(2) == 0) ? PREG_TYPE_I : PREG_TYPE_F, idx: preg_idx_t'(rnd(64))};
+      x.rr.common.rd = preg_t'{typ: (rnd(2) == 0) ? PREG_TYPE_INT : PREG_TYPE_FLOAT, idx: preg_idx_t'(rnd(64))};
       x.rr.issue_part = 2'b01;
       x.rr.payload.imm_type = IMM_C;
     end

@@ -139,7 +139,6 @@ package lsu_types;
     addr_t    addr;
     logic     data_valid;
     word_t    data;
-    logic     committed;
     logic     st_requested;  // D$に出した(返事はまだ)
     logic     stale;         // nackでなかったことになった
     logic     stored;        // D$がACKした
@@ -156,6 +155,7 @@ package lsu_types;
     logic     gone_to_wb;
     logic     fwd_hit;
     stq_idx_t fwd_stq_idx;
+    logic     fwd_ready;
     preg_t    rd;
     rob_idx_t rob_idx;
     brmask_t  brmask;
@@ -166,7 +166,6 @@ package lsu_types;
     logic      valid;
     logic      addr_valid;
     addr_t     addr;
-    logic      ld_requested;
     logic      gone_to_wb;
     stq_mask_t older_st_mask;
     stq_idx_t  tail_stq_idx;
@@ -187,7 +186,6 @@ package lsu_types;
     logic  addr_valid;
     addr_t addr;
     logic  data_valid;
-    word_t data;
   } stq_searcher_t;
 
   // STQからcontrollerへ
@@ -212,7 +210,8 @@ package lsu_types;
   typedef struct packed {
     logic     hit;
     stq_idx_t stq_idx;
-  } ld_fwd_t;
+    logic     data_valid;  // forward元のデータが来てるか？
+  } nload_fwd_src_t;
 
   // forwardするloadの候補
   typedef struct packed {

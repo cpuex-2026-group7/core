@@ -20,7 +20,7 @@ endif
 # package は使う側より先に読む
 PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) \
         $(addprefix $(RTL_DIR)/backend/defs/,back_types.sv iq_types.sv rr_types.sv ex_types.sv)
-MODS := eu_0_top eu_0_fu_0_top add sub sra beq blt pc_plus_1_eu_0 br_target
+MODS := eu_0_top eu_0_fu_0_top eu_0_fu_1_top add sub sra beq blt pc_plus_1_eu_0 br_target
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))
 ifneq ($(words $(RTL)),$(words $(MODS)))

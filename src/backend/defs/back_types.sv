@@ -6,10 +6,10 @@ package back_types;
   import ooo_types::*;
   import uop_types::*;
 
+  // 来た次のサイクルからissueしてよい
   typedef struct packed {
-    logic     valid;
-    preg_t    preg;
-    latency_t latency;  // ◯cycle後から来てもいいよ
+    logic  valid;
+    preg_t preg;
   } wakeup_t;
 
   // mispredictした分岐に依存していたら消す

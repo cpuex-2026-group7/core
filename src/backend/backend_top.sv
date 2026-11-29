@@ -12,31 +12,31 @@ module backend_top
   import rob_types::*;
   import lsu_types::*;
 #(
-  parameter int SIZE_INT = 16,
+  parameter int SIZE_I = 16,
   parameter int SIZE_MEM = 16,
-  parameter int SIZE_FPU = 16,
-  parameter int DISPATCH_W_INT = 1,
-  parameter int DISPATCH_W_MEM = 1,
-  parameter int DISPATCH_W_FPU = 1,
-  parameter int LSU_DISP_W = 1,
-  parameter int COMMIT_W = 1
+  parameter int SIZE_F = 16,
+  parameter int DISPATCH_W_I = DISPATCH_W,
+  parameter int DISPATCH_W_MEM = DISPATCH_W,
+  parameter int DISPATCH_W_F = DISPATCH_W,
+  parameter int LSU_DISP_W = DISPATCH_W,
+  parameter int COMMIT_W = DISPATCH_W
 ) (
   input wire logic clk,
   input wire logic rst,
   input wire logic flush, // loadの順序違反でflush(ROBのFF)
 
   // dispatchからIQへ
-  input wire logic disp_valid_int[DISPATCH_W_INT],
-  input wire disp_uop_t disp_uop_int[DISPATCH_W_INT],
-  output logic disp_full_int,
+  input wire logic disp_valid_i[DISPATCH_W_I],
+  input wire disp_uop_t disp_uop_i[DISPATCH_W_I],
+  output logic disp_full_i,
 
   input wire logic disp_valid_mem[DISPATCH_W_MEM],
   input wire disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
   output logic disp_full_mem,
 
-  input wire logic disp_valid_fpu[DISPATCH_W_FPU],
-  input wire disp_uop_t disp_uop_fpu[DISPATCH_W_FPU],
-  output logic disp_full_fpu,
+  input wire logic disp_valid_f[DISPATCH_W_F],
+  input wire disp_uop_t disp_uop_f[DISPATCH_W_F],
+  output logic disp_full_f,
 
   // dispatchからLSUへ(スロットが小さい方が古い)
   input wire disp_ldq_t disp_ld[LSU_DISP_W],
@@ -80,93 +80,80 @@ module backend_top
 );
 
   // IQ -> RR
-  iq_rr_t rr_int_ff[1];
-  int_payload_t rr_payload_int_ff[1];
+  iq_rr_t rr_i_ff[1];
+  i_payload_t rr_payload_i_ff[1];
   iq_rr_t rr_mem_ff[1];
   mem_payload_t rr_payload_mem_ff[1];
   logic [1:0] rr_issue_part_mem_ff[1];
-  iq_rr_t rr_fpu_ff[3];
-  float_payload_t rr_payload_fpu_ff[3];
+  iq_rr_t rr_f_ff[3];
+  f_payload_t rr_payload_f_ff[3];
 
   // RR -> EX
-  rr_ex_int_t rr_ex_int[1];
+  rr_ex_i_t rr_ex_i[1];
   rr_ex_mem_t rr_ex_mem[1];
-  rr_ex_float_t rr_ex_fpu[3];
+  rr_ex_f_t rr_ex_f[3];
 
   // EX, LSU -> WB
-  ex_wb_t wb_alu[1];
+  ex_wb_t wb_i_int[1];
   ex_wb_t wb_mem[1];
-  ex_wb_t wb_fpu[3];
-  bypass_t bypass_fpu_f[2];
-  bypass_t bypass_fpu_i[1];
+  ex_wb_t wb_f_float[3];
+  ex_wb_t wb_f_int;
 
   // EX -> LSU
   ex_lsu_t ex_lsu[1];
 
   // EX, LSU -> IQ
-  wakeup_t slow_wakeup_fpu;
   wakeup_t slow_wakeup_mem;
-  logic fdiv_blocked;
-  logic fsqrt_blocked;
 
   iq_top #(
-    .I_PREG_NUM(NUM_PREG_I),
-    .F_PREG_NUM(NUM_PREG_F),
-    .SIZE_INT(SIZE_INT),
+    .SIZE_I(SIZE_I),
     .SIZE_MEM(SIZE_MEM),
-    .SIZE_FPU(SIZE_FPU),
-    .DISPATCH_W_INT(DISPATCH_W_INT),
+    .SIZE_F(SIZE_F),
+    .DISPATCH_W_I(DISPATCH_W_I),
     .DISPATCH_W_MEM(DISPATCH_W_MEM),
-    .DISPATCH_W_FPU(DISPATCH_W_FPU)
+    .DISPATCH_W_F(DISPATCH_W_F)
   ) u_iq_top (
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .disp_valid_int(disp_valid_int),
-    .disp_uop_int(disp_uop_int),
-    .disp_full_int(disp_full_int),
+    .disp_valid_i(disp_valid_i),
+    .disp_uop_i(disp_uop_i),
+    .disp_full_i(disp_full_i),
     .disp_valid_mem(disp_valid_mem),
     .disp_uop_mem(disp_uop_mem),
     .disp_full_mem(disp_full_mem),
-    .disp_valid_fpu(disp_valid_fpu),
-    .disp_uop_fpu(disp_uop_fpu),
-    .disp_full_fpu(disp_full_fpu),
-    .slow_wakeup_fpu(slow_wakeup_fpu),
+    .disp_valid_f(disp_valid_f),
+    .disp_uop_f(disp_uop_f),
+    .disp_full_f(disp_full_f),
     .slow_wakeup_mem(slow_wakeup_mem),
     .br_update_ff(br_update_ff),
-    .fdiv_blocked(fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked),
-    .rr_int_ff(rr_int_ff),
-    .rr_payload_int_ff(rr_payload_int_ff),
+    .rr_i_ff(rr_i_ff),
+    .rr_payload_i_ff(rr_payload_i_ff),
     .rr_mem_ff(rr_mem_ff),
     .rr_payload_mem_ff(rr_payload_mem_ff),
     .rr_issue_part_mem_ff(rr_issue_part_mem_ff),
-    .rr_fpu_ff(rr_fpu_ff),
-    .rr_payload_fpu_ff(rr_payload_fpu_ff)
+    .rr_f_ff(rr_f_ff),
+    .rr_payload_f_ff(rr_payload_f_ff)
   );
 
-  rf_top #(
-    .I_PREG_NUM(NUM_PREG_I),
-    .F_PREG_NUM(NUM_PREG_F)
-  ) u_rf_top (
+  rf_top u_rf_top (
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_int_ff(rr_int_ff),
-    .rr_payload_int_ff(rr_payload_int_ff),
+    .rr_i_ff(rr_i_ff),
+    .rr_payload_i_ff(rr_payload_i_ff),
     .rr_mem_ff(rr_mem_ff),
     .rr_payload_mem_ff(rr_payload_mem_ff),
     .rr_issue_part_mem_ff(rr_issue_part_mem_ff),
-    .rr_fpu_ff(rr_fpu_ff),
-    .rr_payload_fpu_ff(rr_payload_fpu_ff),
-    .rr_ex_int(rr_ex_int),
+    .rr_f_ff(rr_f_ff),
+    .rr_payload_f_ff(rr_payload_f_ff),
+    .rr_ex_i(rr_ex_i),
     .rr_ex_mem(rr_ex_mem),
-    .rr_ex_fpu(rr_ex_fpu),
-    .wb_alu(wb_alu),
+    .rr_ex_f(rr_ex_f),
+    .wb_i_int(wb_i_int),
     .wb_mem(wb_mem),
-    .wb_fpu(wb_fpu),
-    .bypass_fpu_f(bypass_fpu_f),
-    .bypass_fpu_i(bypass_fpu_i),
+    .wb_f_float(wb_f_float),
+    .wb_f_int(wb_f_int),
     .complete_idx(complete_idx),
     .br_update_ff(br_update_ff)
   );
@@ -175,18 +162,14 @@ module backend_top
     .clk(clk),
     .rst(rst),
     .flush(flush),
-    .rr_ex_int(rr_ex_int),
+    .rr_ex_i(rr_ex_i),
     .rr_ex_mem(rr_ex_mem),
-    .rr_ex_fpu(rr_ex_fpu),
-    .wb_alu(wb_alu),
-    .wb_fpu(wb_fpu),
-    .bypass_fpu_f(bypass_fpu_f),
-    .bypass_fpu_i(bypass_fpu_i),
+    .rr_ex_f(rr_ex_f),
+    .wb_i_int(wb_i_int),
+    .wb_f_float(wb_f_float),
+    .wb_f_int(wb_f_int),
     .ex_lsu(ex_lsu),
-    .br_update_ff(br_update_ff),
-    .slow_wakeup_fpu(slow_wakeup_fpu),
-    .fdiv_blocked(fdiv_blocked),
-    .fsqrt_blocked(fsqrt_blocked)
+    .br_update_ff(br_update_ff)
   );
 
   lsu_top #(

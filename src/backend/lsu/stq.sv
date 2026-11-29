@@ -27,6 +27,7 @@ module stq
   // LDQへ
   output older_st_t older_st[DISP_W],
   output stq_mask_t stq_release_mask,  // このサイクルに解放したエントリ
+  output stq_mask_t stq_data_valid_ff,
 
   // AGUから
   input wire ex_lsu_t ex_lsu,
@@ -61,9 +62,9 @@ module stq
       stq_searcher_ff[i].addr_valid = stq_ff[i].addr_valid;
       stq_searcher_ff[i].addr = stq_ff[i].addr;
       stq_searcher_ff[i].data_valid = stq_ff[i].data_valid;
-      stq_searcher_ff[i].data = stq_ff[i].data;
       stq_fwd_ff[i].data_valid = stq_ff[i].data_valid;
       stq_fwd_ff[i].data = stq_ff[i].data;
+      stq_data_valid_ff[i] = stq_ff[i].data_valid;
     end
   end
 
@@ -98,7 +99,7 @@ module stq
       // olderを詰める
       older_st[i].tail_stq_idx = disp_tail[i].stq_idx;
       for (int j = 0; j < STQ_SIZE; j++) begin
-        older_st[i].older_st_mask[j] = stq_in_range(j, stq_head, disp_tail[i]) && !stq_release_mask[j];
+        older_st[i].older_st_mask[j] = stq_in_range(stq_idx_t'(j), stq_head, disp_tail[i]) && !stq_release_mask[j];
       end
 
       // snapshotを詰める
@@ -165,7 +166,6 @@ module stq
           n_stq_ff[disp_stq_idx[i]].valid = 1'b1;
           n_stq_ff[disp_stq_idx[i]].addr_valid = 1'b0;
           n_stq_ff[disp_stq_idx[i]].data_valid = 1'b0;
-          n_stq_ff[disp_stq_idx[i]].committed = 1'b0;
           n_stq_ff[disp_stq_idx[i]].st_requested = 1'b0;
           n_stq_ff[disp_stq_idx[i]].stale = 1'b0;
           n_stq_ff[disp_stq_idx[i]].stored = 1'b0;
@@ -187,7 +187,6 @@ module stq
     // commitでcommit_headを進める
     for (int i = 0; i < COMMIT_W; i++) begin
       if (commit_st[i]) begin
-        n_stq_ff[n_stq_commit_head.stq_idx].committed = 1'b1;
         n_stq_commit_head = stq_ptr_inc(n_stq_commit_head);
       end
     end
@@ -210,7 +209,7 @@ module stq
     end else if (st_nack.valid) begin
       // nackされたstoreからやりなおし
       for (int i = 0; i < STQ_SIZE; i++) begin
-        if (stq_in_range(i, st_nack_ptr, n_stq_exec_head)) begin
+        if (stq_in_range(stq_idx_t'(i), st_nack_ptr, n_stq_exec_head)) begin
           n_stq_ff[i].stored = 1'b0;
           n_stq_ff[i].stale  = n_stq_ff[i].st_requested;
         end
@@ -236,18 +235,23 @@ module stq
   end
 
   always_ff @(posedge clk) begin
+    for (int i = 0; i < STQ_SIZE; i++) begin
+      stq_ff[i] <= n_stq_ff[i];
+    end
     if (rst) begin
       for (int i = 0; i < STQ_SIZE; i++) begin
-        stq_ff[i] <= '0;
+        stq_ff[i].valid <= 1'b0;
+        stq_ff[i].addr_valid <= 1'b0;
+        stq_ff[i].data_valid <= 1'b0;
+        stq_ff[i].st_requested <= 1'b0;
+        stq_ff[i].stale <= 1'b0;
+        stq_ff[i].stored <= 1'b0;
       end
       stq_head <= '0;
       stq_commit_head <= '0;
       stq_exec_head <= '0;
       stq_tail <= '0;
     end else begin
-      for (int i = 0; i < STQ_SIZE; i++) begin
-        stq_ff[i] <= n_stq_ff[i];
-      end
       stq_head <= n_stq_head;
       stq_commit_head <= n_stq_commit_head;
       stq_exec_head <= n_stq_exec_head;

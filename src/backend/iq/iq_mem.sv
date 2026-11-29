@@ -10,24 +10,24 @@ module iq_mem
   import iq_types::*;
 #(
   parameter int SIZE = 16,
-  parameter int DISPATCH_W = 1,
-  parameter int I_WAKEUP_W = 3,
-  parameter int F_WAKEUP_W = 4
+  parameter int DISP_W = 1,
+  parameter int WAKEUP_W_INT = 3,
+  parameter int WAKEUP_W_FLOAT = 4
 ) (
   input wire logic clk,
   input wire logic rst,
   input wire logic flush, // loadの順序違反でflush
 
   // dispatch
-  input wire logic disp_valid[DISPATCH_W],
-  input wire disp_uop_t disp_uop[DISPATCH_W],
-  input wire src_state_t disp_rs1_st[DISPATCH_W],
-  input wire src_state_t disp_rs2_st[DISPATCH_W],
+  input wire logic disp_valid[DISP_W],
+  input wire disp_uop_t disp_uop[DISP_W],
+  input wire logic disp_rs1_ready[DISP_W],
+  input wire logic disp_rs2_ready[DISP_W],
   output logic disp_full,
 
   // wakeup bus
-  input wire wakeup_t coming_i_wakeup[I_WAKEUP_W],
-  input wire wakeup_t coming_f_wakeup[F_WAKEUP_W],
+  input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
+  input wire wakeup_t coming_wakeup_float[WAKEUP_W_FLOAT],
   output wakeup_t sending_wakeup[1],
 
   // ex_topのFFから
@@ -41,18 +41,17 @@ module iq_mem
 
   localparam int PAYLOAD_W = $bits(mem_payload_t);
 
-  wrapper_ff_t disp_entry[DISPATCH_W];
-  logic [PAYLOAD_W-1:0] disp_payload[DISPATCH_W];
-  logic [1:0] to_issue_part[DISPATCH_W];
+  wrapper_ff_t disp_entry[DISP_W];
+  logic [PAYLOAD_W-1:0] disp_payload[DISP_W];
+  logic [1:0] to_issue_part[DISP_W];
   always_comb begin
-    for (int i = 0; i < DISPATCH_W; i++) begin
+    for (int i = 0; i < DISP_W; i++) begin
       to_issue_part[i] = disp_uop[i].is_store ? 2'b11 : 2'b01;
       disp_entry[i].rd = disp_uop[i].rd;
       disp_entry[i].rs1.preg = disp_uop[i].rs1;
-      disp_entry[i].rs1.st = disp_rs1_st[i];
+      disp_entry[i].rs1.ready = disp_rs1_ready[i];
       disp_entry[i].rs2.preg = disp_uop[i].rs2;
-      disp_entry[i].rs2.st = disp_rs2_st[i];
-      disp_entry[i].lat = disp_uop[i].lat;
+      disp_entry[i].rs2.ready = disp_rs2_ready[i];
       disp_entry[i].dest_eu = disp_uop[i].dest_eu;
       disp_entry[i].dest_fu = disp_uop[i].dest_fu;
       disp_entry[i].brmask = disp_uop[i].brmask;
@@ -73,17 +72,17 @@ module iq_mem
 
   iq_core #(
     .SIZE(SIZE),
-    .DISPATCH_W(DISPATCH_W),
+    .DISP_W(DISP_W),
     .ISSUE_W(1),
     .EU_BASE(EU_MEM),
     .SLOW_WAKEUP_FU(4'b0001),
     .BLOCKING_FU(4'b0000),
-    .I_WAKEUP_W(I_WAKEUP_W),
-    .F_WAKEUP_W(F_WAKEUP_W),
-    .RS1_I(1'b1),
-    .RS1_F(1'b0),
-    .RS2_I(1'b1),
-    .RS2_F(1'b1),
+    .WAKEUP_W_INT(WAKEUP_W_INT),
+    .WAKEUP_W_FLOAT(WAKEUP_W_FLOAT),
+    .RS1_INT(1'b1),
+    .RS1_FLOAT(1'b0),
+    .RS2_INT(1'b1),
+    .RS2_FLOAT(1'b1),
     .PAYLOAD_W(PAYLOAD_W),
     .ALLOW_SPLIT_ISSUE(1'b1)
   ) u_iq_core_mem (
@@ -96,8 +95,8 @@ module iq_mem
     .disp_payload(disp_payload),
     .to_issue_part(to_issue_part),
     .disp_full(disp_full),
-    .coming_i_wakeup(coming_i_wakeup),
-    .coming_f_wakeup(coming_f_wakeup),
+    .coming_wakeup_int(coming_wakeup_int),
+    .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(sending_wakeup),
     .br_update_ff(br_update_ff),
     .dest_fu_blocked(4'b0000),

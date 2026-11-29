@@ -31,9 +31,6 @@ module lsu_controller
   output stq_idx_with_valid_t st_ack,
   output stq_idx_with_valid_t st_nack,
 
-  // searcher
-  input wire ldq_mask_t stale_mask,  // WBに出すloadが当たっていたら出さない
-
   // RFへ
   output lsu_wb_t wb_mem,
 
@@ -47,19 +44,25 @@ module lsu_controller
   input wire dc_resp_t dc_resp
 );
 
+  // 今のところはコア側がrespのkillを担当する。
+  // acceptと同じサイクルにkillしたloadのrespは捨てる
+  logic resp_killed_ff;
+  logic resp_valid;
+  assign resp_valid = dc_resp.valid && !(resp_killed_ff && !dc_resp.tag.is_store);
+
   // ack,nackをつなぐ
   always_comb begin
     st_ack  = '0;
     st_nack = '0;
     ld_nack = '0;
-    if (dc_resp.valid) begin
+    if (resp_valid) begin
       if (dc_resp.tag.is_store) begin
         st_ack.valid = dc_resp.ack;
         st_ack.stq_idx = dc_resp.tag.stq_idx;
         st_nack.valid = !dc_resp.ack;
         st_nack.stq_idx = dc_resp.tag.stq_idx;
       end else begin
-        ld_nack.valid   = !dc_resp.ack || ldq[dc_resp.tag.ldq_idx].stale || stale_mask[dc_resp.tag.ldq_idx];
+        ld_nack.valid   = !dc_resp.ack || ldq[dc_resp.tag.ldq_idx].stale;
         ld_nack.ldq_idx = dc_resp.tag.ldq_idx;
       end
     end
@@ -80,35 +83,59 @@ module lsu_controller
   end
 
   // loadからのreq
-  dc_req_t   load_req;
-  fwd_cand_t fwd_cand;
+  dc_req_t ld_req;
   always_comb begin
-    ldq_ptr_t p;
-    logic     ld_ready;
-    load_req = '0;
-    fwd_cand = '0;
-    p.wrap = 1'b0;
-    p.ldq_idx = ldq_head_idx;
-    // 条件満たす一番古いものを探す
+    ldq_mask_t ld_cand, ld_cand_half, ld_grant;
+    ld_req = '0;
     for (int i = 0; i < LDQ_SIZE; i++) begin
-      p = ldq_ptr_dec(p);
-      ld_ready = ldq[p.ldq_idx].valid && ldq[p.ldq_idx].addr_valid && !ldq[p.ldq_idx].ld_requested
-          && !ldq[p.ldq_idx].gone_to_wb && !br_kill_check(ldq[p.ldq_idx].brmask, br_update_ff);
-
+      // forward待ちはD$にreqしない
       // flushのときはloadは消す
-      if (ld_ready && !flush) begin
-        // forward待ちはD$にreqしない
-        if (!ldq[p.ldq_idx].fwd_hit) begin
-          load_req.valid = 1'b1;
-          load_req.addr = ldq[p.ldq_idx].addr;
-          load_req.tag.ldq_idx = p.ldq_idx;
-          load_req.brmask = apply_br_resolve(ldq[p.ldq_idx].brmask, br_update_ff);
-        end
-        if (ldq[p.ldq_idx].fwd_hit && stq_fwd[ldq[p.ldq_idx].fwd_stq_idx].data_valid) begin
-          fwd_cand.valid   = 1'b1;
-          fwd_cand.ldq_idx = p.ldq_idx;
-          fwd_cand.stq_idx = ldq[p.ldq_idx].fwd_stq_idx;
-        end
+      ld_cand[i] = ldq[i].valid && ldq[i].addr_valid && !ldq[i].ld_requested && !ldq[i].gone_to_wb &&
+        !ldq[i].fwd_hit && !br_kill_check(ldq[i].brmask, br_update_ff) && !flush;
+      ld_cand_half[i] = ld_cand[i] && ldq_idx_t'(i) >= ldq_head_idx;
+    end
+
+    // 条件満たす一番古いものをgrant
+    if (|ld_cand_half) begin
+      ld_grant = ld_cand_half & -ld_cand_half;
+    end else begin
+      ld_grant = ld_cand & -ld_cand;
+    end
+
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      if (ld_grant[i]) begin
+        ld_req.valid |= 1'b1;
+        ld_req.addr |= ldq[i].addr;
+        ld_req.tag.ldq_idx |= ldq_idx_t'(i);
+        ld_req.brmask |= ldq[i].brmask;
+      end
+    end
+    ld_req.brmask = apply_br_resolve(ld_req.brmask, br_update_ff);
+  end
+
+  // fwdのreq
+  fwd_cand_t fwd_req;
+  always_comb begin
+    ldq_mask_t fwd_cand, fwd_cand_half, fwd_grant;
+    fwd_req = '0;
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      // 今のサイクルのkillとflush当てる
+      fwd_cand[i] = ldq[i].fwd_ready && !br_kill_check(ldq[i].brmask, br_update_ff) && !flush;
+      fwd_cand_half[i] = fwd_cand[i] && ldq_idx_t'(i) >= ldq_head_idx;
+    end
+
+    // 条件満たす一番古いものをgrant
+    if (|fwd_cand_half) begin
+      fwd_grant = fwd_cand_half & -fwd_cand_half;
+    end else begin
+      fwd_grant = fwd_cand & -fwd_cand;
+    end
+
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      if (fwd_grant[i]) begin
+        fwd_req.valid |= 1'b1;
+        fwd_req.ldq_idx |= ldq_idx_t'(i);
+        fwd_req.stq_idx |= ldq[i].fwd_stq_idx;
       end
     end
   end
@@ -132,11 +159,11 @@ module lsu_controller
 
     if (!n_dc_req_ff.valid || dc_accepted) begin
       n_dc_req_ff.valid = 1'b0;
-      if (load_req.valid && (load_turn_ff || !store_req.valid)) begin
+      if (ld_req.valid && (load_turn_ff || !store_req.valid)) begin
         // loadをreq
-        n_dc_req_ff = load_req;
+        n_dc_req_ff = ld_req;
         ld_requested.valid = 1'b1;
-        ld_requested.ldq_idx = load_req.tag.ldq_idx;
+        ld_requested.ldq_idx = ld_req.tag.ldq_idx;
         // storeが詰まりそうでなければ次もload
         n_load_turn_ff = stq_cnt < stq_cnt_t'(STQ_SIZE >> 1);
       end else if (store_req.valid) begin
@@ -150,12 +177,15 @@ module lsu_controller
   end
 
   always_ff @(posedge clk) begin
+    dc_req_ff <= n_dc_req_ff;
     if (rst) begin
-      dc_req_ff <= '0;
+      dc_req_ff.valid <= 1'b0;
       load_turn_ff <= 1'b1;
+      resp_killed_ff <= 1'b0;
     end else begin
-      dc_req_ff <= n_dc_req_ff;
-      load_turn_ff <= n_load_turn_ff;
+      load_turn_ff   <= n_load_turn_ff;
+      // 一旦コアがkillを担当
+      resp_killed_ff <= dc_accepted && !dc_req_ff.we && (br_kill_check(dc_req_ff.brmask, br_update_ff) || flush);
     end
   end
 
@@ -167,29 +197,29 @@ module lsu_controller
   always_comb begin
     forwarded = 1'b0;
     wb_mem = '0;
-    if (dc_resp.valid && !dc_resp.tag.is_store && dc_resp.ack && !ldq[resp_ldq_idx].stale && !stale_mask[resp_ldq_idx]) begin
+    if (resp_valid && !dc_resp.tag.is_store && dc_resp.ack && !ldq[resp_ldq_idx].stale) begin
       // loadをWBへ送る
       wb_mem.valid = 1'b1;
       wb_mem.rd = ldq[resp_ldq_idx].rd;
       wb_mem.value = dc_resp.rdata;
       wb_mem.rob_idx = ldq[resp_ldq_idx].rob_idx;
-    end else if (fwd_cand.valid && !stale_mask[fwd_cand.ldq_idx]) begin
+    end else if (fwd_req.valid) begin
       // 空いていればforward
       wb_mem.valid = 1'b1;
-      wb_mem.rd = ldq[fwd_cand.ldq_idx].rd;
-      wb_mem.value = stq_fwd[fwd_cand.stq_idx].data;
-      wb_mem.rob_idx = ldq[fwd_cand.ldq_idx].rob_idx;
+      wb_mem.rd = ldq[fwd_req.ldq_idx].rd;
+      wb_mem.value = stq_fwd[fwd_req.stq_idx].data;
+      wb_mem.rob_idx = ldq[fwd_req.ldq_idx].rob_idx;
       forwarded = 1'b1;
     end
   end
 
-  assign slow_wakeup_mem = wakeup_t'{valid: wb_mem.valid, preg: wb_mem.rd, latency: LAT_FAST};
+  assign slow_wakeup_mem = wakeup_t'{valid: wb_mem.valid, preg: wb_mem.rd};
 
   // LDQへ報告
   always_comb begin
     ld_gone_to_wb = '0;
     ld_gone_to_wb.valid = wb_mem.valid;
-    ld_gone_to_wb.ldq_idx = forwarded ? fwd_cand.ldq_idx : resp_ldq_idx;
+    ld_gone_to_wb.ldq_idx = forwarded ? fwd_req.ldq_idx : resp_ldq_idx;
   end
 
 endmodule

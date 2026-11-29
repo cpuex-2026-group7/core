@@ -21,8 +21,8 @@
 //     エントリの addr / addr_valid はでたらめ（前にそのエントリを使った load の値）
 //
 // 期待値
-//   ld_fwd：load のアドレスが来たときだけ。その load より古い store（seq が [H, T)）で addr_valid かつ
-//     アドレスが ex_lsu.addr と同じもののうち seq が最大のもの
+//   nload_fwd_src：load のアドレスが来たときだけ。その load より古い store（seq が [H, T)）で addr_valid かつ
+//     アドレスが ex_lsu.addr と同じもののうち seq が最大のもの。data_valid はその store の data_valid
 //   違反：AGU の store より新しい（S < T）、valid かつ addr_valid でアドレスが同じ load について
 //     forward 元の seq が S より大きければ何も立てない。そうでなければ
 //     gone_to_wb なら violation、そうでなければ stale（ld_requested では絞らない。絞るのは LDQ）
@@ -46,7 +46,7 @@ module tb_lsu_searcher
   ldq_mask_t     stale_mask;
   stq_searcher_t stq            [SN];
   ex_lsu_t       ex_lsu;
-  ld_fwd_t       ld_fwd;
+  nload_fwd_src_t nload_fwd_src;
 
   lsu_searcher dut (.*);
 
@@ -117,7 +117,6 @@ module tb_lsu_searcher
       s[i].addr_valid = rnd(2) == 1;
       s[i].addr = rnd_addr();
       s[i].data_valid = rnd(2) == 1;
-      s[i].data = $urandom();
     end
     for (int q = H; q < H + n; q++) begin
       s[q%SN].addr_valid = rnd(4) != 0;
@@ -134,8 +133,7 @@ module tb_lsu_searcher
       l[i].tail_stq_idx = stq_idx_t'(T[i] % SN);
       for (int q = H; q < T[i]; q++) l[i].older_st_mask[q%SN] = 1'b1;
       case (rnd(3))
-        0: ;
-        1: l[i].ld_requested = 1'b1;
+        0, 1: ;
         default: l[i].gone_to_wb = 1'b1;
       endcase
       F[i] = -1;
@@ -176,7 +174,6 @@ module tb_lsu_searcher
         // アドレスはこのサイクルに来る。エントリにはまだ入っていない
         l[k].addr_valid = 1'b0;
         l[k].gone_to_wb = 1'b0;
-        l[k].ld_requested = 1'b0;
         l[k].fwd_hit = 1'b0;
       end
       8: begin
@@ -204,21 +201,24 @@ module tb_lsu_searcher
       if (T[k] - H == SN) n_fw_full++;
       if (best < 0) begin
         n_fw_miss++;
-        if (ld_fwd.hit)
-          err($sformatf("ld_fwd：load %0d（addr %h）は当たらないはずなのに hit（stq_idx %0d、エントリの古い addr %h）", k,
-                        ex.addr, ld_fwd.stq_idx, l[k].addr));
+        if (nload_fwd_src.hit)
+          err($sformatf("nload_fwd_src：load %0d（addr %h）は当たらないはずなのに hit（stq_idx %0d、エントリの古い addr %h）", k,
+                        ex.addr, nload_fwd_src.stq_idx, l[k].addr));
       end else begin
         n_fw_hit++;
         if (l[k].addr != ex.addr) n_fw_old_addr++;
-        if (!ld_fwd.hit)
-          err($sformatf("ld_fwd：load %0d（addr %h）は STQ %0d に当たるはずなのに hit=0（エントリの古い addr %h）", k,
+        if (!nload_fwd_src.hit)
+          err($sformatf("nload_fwd_src：load %0d（addr %h）は STQ %0d に当たるはずなのに hit=0（エントリの古い addr %h）", k,
                         ex.addr, best % SN, l[k].addr));
-        else if (int'(ld_fwd.stq_idx) != best % SN)
-          err($sformatf("ld_fwd：load %0d（tail %0d）の stq_idx = %0d、期待値 %0d（H %0d n %0d）", k, T[k] % SN,
-                        ld_fwd.stq_idx, best % SN, H % SN, n));
+        else if (int'(nload_fwd_src.stq_idx) != best % SN)
+          err($sformatf("nload_fwd_src：load %0d（tail %0d）の stq_idx = %0d、期待値 %0d（H %0d n %0d）", k, T[k] % SN,
+                        nload_fwd_src.stq_idx, best % SN, H % SN, n));
+        else if (nload_fwd_src.data_valid != s[best%SN].data_valid)
+          err($sformatf("nload_fwd_src：load %0d の data_valid = %0b、期待値 %0b（STQ %0d）", k, nload_fwd_src.data_valid,
+                        s[best%SN].data_valid, best % SN));
       end
     end else begin
-      if (ld_fwd.hit) err("ld_fwd：load のアドレスが来ていないのに hit");
+      if (nload_fwd_src.hit) err("nload_fwd_src：load のアドレスが来ていないのに hit");
     end
 
     // ---- 違反 ----
