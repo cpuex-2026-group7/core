@@ -41,7 +41,7 @@ module frontend_top #(
     // from commit
     input wire frontend_pkg::gshare_idx_t gshare_upd_idx,
     input wire logic [FETCH_W-1:0] gshare_upd_taken,
-    input wire logic gshare_upd_valid
+    input wire logic [FETCH_W-1:0] gshare_upd_valid
 );
 
   types::pc_t pc_seq;

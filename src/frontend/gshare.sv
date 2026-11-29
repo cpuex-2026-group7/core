@@ -16,7 +16,7 @@ module gshare #(
 
     input wire frontend_pkg::gshare_idx_t upd_req_idx,
     input wire logic [FETCH_W-1:0] upd_req_taken,
-    input wire logic upd_req_valid
+    input wire logic [FETCH_W-1:0] upd_req_valid
 );
 
   logic [FETCH_W-1:0] gshare_table_p[GSHARE_ENTRY_SIZE];
@@ -60,9 +60,11 @@ module gshare #(
         gshare_table_h[i] <= '1;
       end
     end else begin
-      if (upd_req_valid) begin
-        for (int i = 0; i < FETCH_W; i++) begin
-          if (~upd_req_taken[i]) gshare_table_p[upd_req_idx][i] <= gshare_table_h[upd_req_idx][i];
+      for (int i = 0; i < FETCH_W; i++) begin
+        if (upd_req_valid[i]) begin
+          if (gshare_table_p[upd_req_idx][i] != upd_req_taken[i]) begin
+            gshare_table_p[upd_req_idx][i] <= gshare_table_h[upd_req_idx][i];
+          end
           gshare_table_h[upd_req_idx][i] <= upd_req_taken[i];
         end
       end
