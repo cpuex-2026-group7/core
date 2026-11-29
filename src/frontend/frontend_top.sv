@@ -91,9 +91,6 @@ module frontend_top #(
 
   logic [FETCH_W-1:0] instr_valid;
 
-  // output of brtag_mng
-  logic brtag_empty;
-
   // 1 = fetchq is not full; output of fetchq
   logic fetchq_ready;
 
@@ -103,13 +100,14 @@ module frontend_top #(
   logic ftq_ready;
   assign ftq_ready = !(|alive_branch_mask && ftq_full);
 
+  logic brtag_ready;
+  assign brtag_ready = !(|(alive_branch_mask & ~brtag_resp_valid));
+
   logic frontend_stall;
-  assign frontend_stall = 
-    !ber && 
-    (req_stall || 
-      (|instr_valid && 
-          (!(fetchq_ready && ftq_ready) || (brtag_empty && |alive_branch_mask)))
-      );
+  assign frontend_stall =
+    !ber &&
+    (req_stall ||
+      (|instr_valid && !(fetchq_ready && ftq_ready && brtag_ready)));
   assign fetch_en = !frontend_stall;
 
   logic fire_instr;
@@ -247,7 +245,7 @@ module frontend_top #(
       .resolve_mask(br_update.resolve_mask),
       .kill_mask(br_update.kill_mask),
       .brmask(brmask_resp),
-      .empty(brtag_empty)
+      .empty()
   );
 
   // output of ftq
@@ -274,6 +272,7 @@ module frontend_top #(
       .rst  (rst || ber || excp),
       .din  (fetchq_din),
       .push (fire_instr),
+      .resolve_mask(br_update.resolve_mask),
       .dout (fetchq_dout),
       .pop  (fetchq_pop),
       .ready(fetchq_ready),

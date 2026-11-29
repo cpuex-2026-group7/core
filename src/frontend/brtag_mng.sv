@@ -37,7 +37,7 @@ module brtag_mng #(
 
   always_comb begin : calc_sqbrtag_mask
     for (int i = 0; i < MAX_BR; i++) begin
-      squashed_brtag_mask[i] = |(brmask_storage[i] & kill_mask);
+      squashed_brtag_mask[i] = !brtag_freelist[i] && (|(brmask_storage[i] & kill_mask));
     end
   end
 
@@ -45,7 +45,7 @@ module brtag_mng #(
     remaining  = brtag_freelist;
     resp_valid = '0;
     for (int i = 0; i < FETCH_W; i++) begin
-      brmask[i] = ~remaining;
+      brmask[i] = (~remaining) & ~resolve_mask;
       selected_onehot[i] = '0;
       if (req[i]) begin
         selected_onehot[i] = remaining & (~remaining + 1);
@@ -87,12 +87,16 @@ module brtag_mng #(
       end
     end else begin
       for (int i = 0; i < MAX_BR; i++) begin
-        brmask_storage[i] <= brmask_storage[i] & ~resolve_mask;
+        if (return_mask[i]) begin
+          brmask_storage[i] <= '0;
+        end else begin
+          brmask_storage[i] <= brmask_storage[i] & ~resolve_mask;
+        end
       end
       if (alloc_en) begin
         for (int i = 0; i < FETCH_W; i++) begin
           if (resp_valid[i]) begin
-            brmask_storage[resp[i]] <= brmask[i] & ~resolve_mask;
+            brmask_storage[resp[i]] <= brmask[i];
           end
         end
       end

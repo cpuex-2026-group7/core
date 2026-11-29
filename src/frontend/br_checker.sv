@@ -52,7 +52,7 @@ module br_checker #(
           do_branch[i] = bpd_resp.taken[i];
         end
         frontend_pkg::BR_JAL: begin
-          is_branch[i] = 1'b1;
+          is_branch[i] = 1'b0;
           do_branch[i] = 1'b1;
         end
         frontend_pkg::BR_JALR: begin
