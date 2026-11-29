@@ -1,25 +1,18 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// todo: package内のlocalparamまわり、よくなさそうなのでどうにかする
-
 module frontend_top #(
-    parameter int FETCH_W = 2,
-    parameter int BTB_ENTRY_SIZE = 128,
-    parameter int BTB_TAG_WIDTH = 9,
     parameter int RAS_SIZE = 8,
-    parameter int MAX_BR = 8,
     parameter int GHR_ENTRY = 16,
     parameter int FETCHQ_IDX_WIDTH = 5,
-    parameter int FTQ_IDX_WIDTH = 5,
     parameter types::pc_t RESET_PC = '0
 ) (
     input wire logic clk,
     input wire logic rst,
 
-    output types::pc_t fetch_pcs[FETCH_W],
+    output types::pc_t fetch_pcs[frontend_pkg::FETCH_W],
     output logic fetch_en,
-    input wire isa::instr_t instrs[FETCH_W],
+    input wire isa::instr_t instrs[frontend_pkg::FETCH_W],
 
     input wire ooo_types::br_update_t br_update,
 
@@ -39,9 +32,12 @@ module frontend_top #(
     input wire types::pc_t excp_pc,
 
     // from commit
-    input wire logic [FETCH_W-1:0] gshare_upd_taken,
-    input wire logic [FETCH_W-1:0] gshare_upd_valid
+    input wire logic [frontend_pkg::FETCH_W-1:0] gshare_upd_taken,
+    input wire logic [frontend_pkg::FETCH_W-1:0] gshare_upd_valid
 );
+
+  localparam int FETCH_W = frontend_pkg::FETCH_W;
+  localparam int MAX_BR = ooo_types::MAX_BR;
 
   types::pc_t pc_seq;
   assign pc_seq = fetch_pcs[0] + types::pc_t'(FETCH_W);
@@ -94,7 +90,6 @@ module frontend_top #(
   logic fetchq_ready;
 
   logic ftq_full;
-  logic ftq_empty;  // may be unnecessary
 
   logic ftq_ready;
   assign ftq_ready = !(|alive_branch_mask && ftq_full);
@@ -134,11 +129,7 @@ module frontend_top #(
   logic btb_update_en;
   assign btb_update_en = !excp && ber && brtag_is_jalr_nonret[br_update.tag];
 
-  btb #(
-      .FETCH_W(FETCH_W),
-      .BTB_ENTRY_SIZE(BTB_ENTRY_SIZE),
-      .BTB_TAG_WIDTH(BTB_TAG_WIDTH)
-  ) u_btb (
+  btb u_btb (
       .clk(clk),
       .rst(rst),
       .en(!frontend_stall),
@@ -156,9 +147,7 @@ module frontend_top #(
   types::pc_t ras_target;
 
   ras #(
-      .RAS_SIZE(RAS_SIZE),
-      .MAX_BR(MAX_BR),
-      .FETCH_W(FETCH_W)
+      .RAS_SIZE(RAS_SIZE)
   ) u_ras (
       .clk(clk),
       .rst(rst),
@@ -180,9 +169,7 @@ module frontend_top #(
   logic [FETCH_W-1:0] takens;
 
   ghr #(
-      .GHR_ENTRY(GHR_ENTRY),
-      .MAX_BR(MAX_BR),
-      .FETCH_W(FETCH_W)
+      .GHR_ENTRY(GHR_ENTRY)
   ) u_ghr (
       .clk(clk),
       .rst(rst),
@@ -200,8 +187,7 @@ module frontend_top #(
 
   frontend_pkg::bpd_resp_t bpd_resp;
   gshare #(
-      .GHR_SIZE(GHR_ENTRY),
-      .FETCH_W(FETCH_W)
+      .GHR_SIZE(GHR_ENTRY)
   ) u_gshare (
       .clk(clk),
       .rst(rst),
@@ -217,7 +203,6 @@ module frontend_top #(
   frontend_pkg::brdec_resp_t brdec_resp;
 
   br_decoder #(
-      .FETCH_W(FETCH_W),
       .RA(1)
   ) u_br_decoder (
       .instr(instrs),
@@ -229,11 +214,7 @@ module frontend_top #(
   logic [FETCH_W-1:0] alive_branch_mask;
   types::pc_t predict_pcs[FETCH_W];
 
-  frontend_pkg::branch_type_t br_type;
-
-  br_checker #(
-      .FETCH_W(FETCH_W)
-  ) u_br_checker (
+  br_checker u_br_checker (
       .valid(valid_F1),
       .btb_resp(btb_resp),
       .bpd_resp(bpd_resp),
@@ -245,7 +226,6 @@ module frontend_top #(
       .branch_taken(branch_taken),
       .target_pc(target_pc),
       .predict_pcs(predict_pcs),
-      .br_type(br_type),
       .alive_branch_mask(alive_branch_mask),
       .cond_branch_mask(cond_branch_mask),
       .takens(takens),
@@ -259,7 +239,6 @@ module frontend_top #(
   ooo_types::brmask_t brmask_resp[FETCH_W];
 
   brtag_mng #(
-      .MAX_BR (MAX_BR),
       .FETCH_W(FETCH_W)
   ) u_brtag_mng (
       .clk(clk),
@@ -270,8 +249,7 @@ module frontend_top #(
       .resp_valid(brtag_resp_valid),
       .resolve_mask(br_update.resolve_mask),
       .kill_mask(br_update.kill_mask),
-      .brmask(brmask_resp),
-      .empty()
+      .brmask(brmask_resp)
   );
 
   // output of ftq
@@ -311,9 +289,7 @@ module frontend_top #(
     ftq_din.bp_data.gshare_idx = bpd_resp.gshare_idx;
   end
 
-  ftq #(
-      .IDX_WIDTH(FTQ_IDX_WIDTH)
-  ) u_ftq (
+  ftq u_ftq (
       .clk(clk),
       .rst(rst || excp),
       .din(ftq_din),
@@ -324,7 +300,6 @@ module frontend_top #(
       .ftq_head_dout(ftq_head_dout),
       .pop(ftq_pop),
       .full(ftq_full),
-      .empty(ftq_empty),
       .restore_en(!excp && ber),
       .restore_idx(br_update.ftq_idx)
   );

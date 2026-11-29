@@ -2,9 +2,7 @@
 `default_nettype none
 
 module gshare #(
-    parameter int GSHARE_ENTRY_SIZE = 128,
-    parameter int GHR_SIZE = 16,
-    parameter int FETCH_W = 2
+    parameter int GHR_SIZE = 16
 ) (
     input wire logic clk,
     input wire logic rst,
@@ -15,9 +13,12 @@ module gshare #(
     output frontend_pkg::bpd_resp_t resp,
 
     input wire frontend_pkg::gshare_idx_t upd_req_idx,
-    input wire logic [FETCH_W-1:0] upd_req_taken,
-    input wire logic [FETCH_W-1:0] upd_req_valid
+    input wire logic [frontend_pkg::FETCH_W-1:0] upd_req_taken,
+    input wire logic [frontend_pkg::FETCH_W-1:0] upd_req_valid
 );
+
+  localparam int GSHARE_ENTRY_SIZE = frontend_pkg::GSHARE_ENTRY_SIZE;
+  localparam int FETCH_W = frontend_pkg::FETCH_W;
 
   logic [FETCH_W-1:0] gshare_table_p[GSHARE_ENTRY_SIZE];
   logic [FETCH_W-1:0] gshare_table_h[GSHARE_ENTRY_SIZE];

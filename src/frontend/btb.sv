@@ -3,11 +3,7 @@
 
 module btb
   import types::*;
-#(
-    parameter int FETCH_W = 2,
-    parameter int BTB_ENTRY_SIZE = 128,
-    parameter int BTB_TAG_WIDTH = 9
-) (
+(
     input wire logic clk,
     input wire logic rst,
     input wire logic en,
@@ -19,6 +15,9 @@ module btb
     input wire logic update_en,
     input wire frontend_pkg::btb_update_t btb_update
 );
+
+  localparam int BTB_ENTRY_SIZE = frontend_pkg::BTB_ENTRY_SIZE;
+  localparam int BTB_TAG_WIDTH  = frontend_pkg::BTB_TAG_WIDTH;
 
   frontend_pkg::btb_entry_t btb_entry[BTB_ENTRY_SIZE];
 

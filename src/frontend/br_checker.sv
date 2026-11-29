@@ -1,39 +1,28 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// bidxが違くても奇跡的にtargetが同じ場合、もしかしたらpassさせてもいいかもしれない
-// ひとまずfailさせておく。
-module br_checker #(
-    parameter int FETCH_W = 2
-) (
-    // input wire frontend_pkg::nlp_resp_t nlp_resp,
-    // input wire frontend_pkg::bpd_resp_t bpd_resp,
-    // input wire frontend_pkg::brdec_resp_t brdec_resp,
-
-    // output logic [FETCH_W-1:0] instr_valid,  // apply bidx
-    // output types::pc_t redirect_F_target,
-    // output frontend_pkg::branch_type_t br_type_F3_actual  // bidxのbrtype
-
+module br_checker (
     input wire logic valid,
     input wire frontend_pkg::btb_resp_t btb_resp,
     input wire frontend_pkg::bpd_resp_t bpd_resp,
     input wire types::pc_t ras_target,
     input wire frontend_pkg::brdec_resp_t brdec_resp,
-    input wire types::pc_t pcs[FETCH_W],  // F1 pcs
+    input wire types::pc_t pcs[frontend_pkg::FETCH_W],  // F1 pcs
     input wire types::pc_t pc_seq,  // F0 pc_head + FETCH_W
 
-    output logic [FETCH_W-1:0] instr_valid,
+    output logic [frontend_pkg::FETCH_W-1:0] instr_valid,
     output logic branch_taken,  // 1 if valid F1 redirects F0 to target_pc
     output types::pc_t target_pc,  // next fetch pc unless backend redirect
-    output types::pc_t predict_pcs[FETCH_W],
-    output frontend_pkg::branch_type_t br_type,  // bidxのbrtype
-    output logic [FETCH_W-1:0] alive_branch_mask,
-    output logic [FETCH_W-1:0] cond_branch_mask,
-    output logic [FETCH_W-1:0] takens,  // cond_branch_maskの各レーンがtakenかどうか
-    output logic [FETCH_W-1:0] call_mask,
-    output logic [FETCH_W-1:0] ret_mask,
-    output types::pc_t call_ret_pcs[FETCH_W]
+    output types::pc_t predict_pcs[frontend_pkg::FETCH_W],
+    output logic [frontend_pkg::FETCH_W-1:0] alive_branch_mask,
+    output logic [frontend_pkg::FETCH_W-1:0] cond_branch_mask,
+    output logic [frontend_pkg::FETCH_W-1:0] takens,  // cond_branch_maskの各レーンがtakenかどうか
+    output logic [frontend_pkg::FETCH_W-1:0] call_mask,
+    output logic [frontend_pkg::FETCH_W-1:0] ret_mask,
+    output types::pc_t call_ret_pcs[frontend_pkg::FETCH_W]
 );
+
+  localparam int FETCH_W = frontend_pkg::FETCH_W;
 
   logic [FETCH_W-1:0] do_branch;
   logic [FETCH_W-1:0] is_branch;
@@ -98,7 +87,6 @@ module br_checker #(
     end
   end
 
-  assign br_type = brdec_resp.branch_types[bidx];
   assign alive_branch_mask = instr_valid & is_branch;
   assign cond_branch_mask = instr_valid & is_cond_branch;
   assign call_mask = instr_valid & brdec_resp.call;

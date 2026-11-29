@@ -4,21 +4,19 @@
 // priority is
 // comm_recov > snap_recov > spec push
 module ghr #(
-    parameter int GHR_ENTRY = 16,
-    parameter int MAX_BR = 8,
-    parameter int FETCH_W = 2
+    parameter int GHR_ENTRY = 16
 ) (
     input wire logic clk,
     input wire logic rst,
 
     output logic [GHR_ENTRY-1:0] ghr,
 
-    input wire logic [FETCH_W-1:0] spec_valid,
-    input wire logic [FETCH_W-1:0] spec_taken,
+    input wire logic [frontend_pkg::FETCH_W-1:0] spec_valid,
+    input wire logic [frontend_pkg::FETCH_W-1:0] spec_taken,
     input wire frontend_pkg::ghr_push_t ghr_push_comm,
 
-    input wire logic [FETCH_W-1:0] snap_push,
-    input wire ooo_types::br_tag_t snap_push_tag[FETCH_W],
+    input wire logic [frontend_pkg::FETCH_W-1:0] snap_push,
+    input wire ooo_types::br_tag_t snap_push_tag[frontend_pkg::FETCH_W],
 
     input wire logic snap_recov,
     input wire ooo_types::br_tag_t snap_recov_tag,
@@ -26,6 +24,9 @@ module ghr #(
 
     input wire logic comm_recov
 );
+
+  localparam int MAX_BR = ooo_types::MAX_BR;
+  localparam int FETCH_W = frontend_pkg::FETCH_W;
 
   logic [GHR_ENTRY-1:0] ghr_snapshot[MAX_BR];
   logic [MAX_BR-1:0] snap_is_cond;

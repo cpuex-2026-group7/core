@@ -2,13 +2,14 @@
 `default_nettype none
 
 module br_decoder #(
-    parameter int FETCH_W = 2,
     parameter int RA = 1
 ) (
-    input wire isa::instr_t instr[FETCH_W],
-    input wire types::pc_t pcs[FETCH_W],
+    input wire isa::instr_t instr[frontend_pkg::FETCH_W],
+    input wire types::pc_t pcs[frontend_pkg::FETCH_W],
     output frontend_pkg::brdec_resp_t brdec_resp
 );
+
+  localparam int FETCH_W = frontend_pkg::FETCH_W;
 
   // 32 bit PCを想定したものを上位ビットを切って16 bitにしている。効率化の余地があるかもしれない。
   always_comb begin

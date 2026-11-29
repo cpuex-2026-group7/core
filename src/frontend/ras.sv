@@ -2,19 +2,17 @@
 `default_nettype none
 
 module ras #(
-    parameter int RAS_SIZE = 8,
-    parameter int MAX_BR   = 8,
-    parameter int FETCH_W  = 2
+    parameter int RAS_SIZE = 8
 ) (
     input wire logic clk,
     input wire logic rst,
 
-    input wire logic [FETCH_W-1:0] ras_push,
-    input wire types::pc_t ras_push_pc[FETCH_W],
-    input wire logic [FETCH_W-1:0] ras_pop,
+    input wire logic [frontend_pkg::FETCH_W-1:0] ras_push,
+    input wire types::pc_t ras_push_pc[frontend_pkg::FETCH_W],
+    input wire logic [frontend_pkg::FETCH_W-1:0] ras_pop,
 
-    input wire logic [FETCH_W-1:0] snap_push,
-    input wire ooo_types::br_tag_t snap_push_tag[FETCH_W],
+    input wire logic [frontend_pkg::FETCH_W-1:0] snap_push,
+    input wire ooo_types::br_tag_t snap_push_tag[frontend_pkg::FETCH_W],
 
     input wire logic snap_recov,
     input wire ooo_types::br_tag_t snap_recov_tag,
@@ -24,6 +22,9 @@ module ras #(
 
     output types::pc_t ras_target
 );
+
+  localparam int MAX_BR = ooo_types::MAX_BR;
+  localparam int FETCH_W = frontend_pkg::FETCH_W;
 
   localparam int RAS_IDX_W = (RAS_SIZE > 1) ? $clog2(RAS_SIZE) : 1;
   typedef logic [RAS_IDX_W-1:0] ras_idx_t;

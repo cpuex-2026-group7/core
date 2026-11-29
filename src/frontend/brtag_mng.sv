@@ -2,8 +2,7 @@
 `default_nettype none
 
 module brtag_mng #(
-    parameter int MAX_BR  = 8,
-    parameter int FETCH_W = 2
+    parameter int FETCH_W = frontend_pkg::FETCH_W
 ) (
     input wire logic rst,
     input wire logic clk,
@@ -18,9 +17,10 @@ module brtag_mng #(
     input wire ooo_types::brmask_t resolve_mask,
     input wire ooo_types::brmask_t kill_mask,
 
-    output ooo_types::brmask_t brmask[FETCH_W],
-    output logic empty
+    output ooo_types::brmask_t brmask[FETCH_W]
 );
+
+  localparam int MAX_BR = ooo_types::MAX_BR;
 
   // 分岐命令のbrtag
   ooo_types::brmask_t brmask_storage[MAX_BR];
@@ -32,7 +32,6 @@ module brtag_mng #(
   ooo_types::brmask_t return_mask;
   ooo_types::brmask_t squashed_brtag_mask;
 
-  assign empty = ~(|brtag_freelist);
   assign return_mask = resolve_mask | kill_mask | squashed_brtag_mask;
 
   always_comb begin : calc_sqbrtag_mask
