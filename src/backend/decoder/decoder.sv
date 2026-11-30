@@ -15,8 +15,8 @@ module decoder #(
   // - pc
   // - predict_pc
   // - ftq_idx
-  // - brmask? (frontend does not support brtag management for now 11/12.)
-  // - br_tag? (frontend does not support brtag management for now 11/12.)
+  // - brmask
+  // - br_tag
 
   // decoderが構成する情報
   // - imm_type
@@ -34,6 +34,16 @@ module decoder #(
   // - rob_idx (on dispatch)
   // - ldq_idx (assigned in LSU and applied in dispatch)
   // - stq_idx (assigned in LSU and applied in dispatch)
+
+  always_comb begin : fetch_packet_info
+    for (int i = 0; i < FETCH_W; i++) begin
+      dec_uop[i].pc = fetch_packet.pc_head + pc_t'(i);
+      dec_uop[i].predict_pc = fetch_packet.predict_pc[i];
+      dec_uop[i].ftq_idx = fetch_packet.ftq_idx;
+      dec_uop[i].brmask = fetch_packet.brmask[i];
+      dec_uop[i].br_tag = fetch_packet.brtag[i];
+    end
+  end
 
   always_comb begin : imm
     for (int i = 0; i < FETCH_W; i++) begin
