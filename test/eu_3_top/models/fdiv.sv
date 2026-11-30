@@ -2,10 +2,10 @@
 `default_nettype none
 
 // テスト用の fdiv の代わり
-// 入口の FF から結果が出るまで FDIV_STAGES 段。中身は eu_4_model_pkg の m_fdiv
+// 入口の FF から結果が出るまで FDIV_STAGES 段。中身は eu_3_model_pkg の m_fdiv
 module fdiv
   import types::*;
-  import eu_4_model_pkg::*;
+  import eu_3_model_pkg::*;
 (
   input wire logic  clk,
   input wire word_t rs1_val,

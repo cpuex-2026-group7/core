@@ -7,19 +7,22 @@
 //   +cycles=N  ランダムテストのサイクル数（既定 200000）
 //   +seed=N    乱数の種（既定 1）
 //
-// 演算器（itof / fadd / fsqrt）は models/ の代わりを使う。値は eu_3_model_pkg の m_* で、
+// 演算器（itof / fadd / fsqrt / fdiv）は models/ の代わりを使う。値は eu_3_model_pkg の m_* で、
 // float の計算ではない。ここで確かめるのは EU の段数・mux・kill だけ。
 //
 // negedge で次のサイクルの入力（rr_ex / br_update_ff / flush / rst）を入れ、1ns 待ってから出力を見る。
 //
 // テストの前提にしている仕様（rr_ex がサイクル t に来たとする）
-//   - どの命令も入口の FF から結果が出るまで STAGES（= 2）段で、サイクル t+STAGES に to_wb_float に出る
+//   - 入口の FF から結果が出るまで fdiv は STAGES_FDIV（= 3）段、ほかは STAGES（= 2）段で、
+//     サイクル t+段数 に to_wb_float に出る
+//   - valid な fdiv がサイクル t に来たら、t+1 には fdiv 以外の valid な命令は来ない（IQ が止める）。
+//     t に rst が立っていれば止めなくてよい
 //   - サイクル t+1 で生きている条件：rr_ex.valid && !t の rst
 //     その後の各サイクル k で、k の flush か「その時点の brmask & k の kill_mask」で消える。
 //     k の rst で次のサイクルから全部消える。brmask は各サイクルの resolve_mask でビットを落とす
 //   - to_wb_float は書き込みのサイクルの kill / flush まで当てたもの。rd / rob_idx は t の rr_ex のもの
-//   - fu_op は命令の [28:25]（ITOF 1000、FSQRT 1010、FADD 1100、FSUB 1101）。
-//     dest_fu は ITOF が FU_ITOF、FADD / FSUB / FSQRT が FU_FADD
+//   - fu_op は命令の [28:25]（ITOF 1000、FSQRT 1010、FADD 1100、FSUB 1101、FDIV 1111）。
+//     dest_fu は ITOF が FU_ITOF、FADD / FSUB / FSQRT が FU_FADD、FDIV が FU_FDIV
 //   - rr_ex は RR で今の br_update と flush を当てた後のものなので、brmask は今の kill_mask / resolve_mask と
 //     重ねず、flush のサイクルの rr_ex.valid は 0
 
@@ -37,7 +40,8 @@ module tb_eu_3_top
 
   localparam int MAX_ERRORS = 30;
   localparam int STAGES = 2;  // 入口の FF から結果が出るまで
-  localparam int WB_STAGE = STAGES - 1;  // 書き込みの段（入口の FF の次のサイクルを 0 段目とする）
+  localparam int STAGES_FDIV = 3;
+  localparam int MAX_AGE = STAGES_FDIV - 1;  // pipe の添字は入ってからのサイクル数 - 1
 
   logic clk = 1'b0;
   always #5 clk = ~clk;
@@ -72,15 +76,29 @@ module tb_eu_3_top
     endcase
   endfunction
 
-  localparam int NOPS = 4;
-  typedef enum int {OP_ITOF, OP_FADD, OP_FSUB, OP_FSQRT} op_t;
+  localparam int NOPS = 5;
+  typedef enum int {OP_ITOF, OP_FADD, OP_FSUB, OP_FSQRT, OP_FDIV} op_t;
 
   function automatic string op_name(op_t op);
     case (op)
       OP_ITOF: return "ITOF";
       OP_FADD: return "FADD";
       OP_FSUB: return "FSUB";
-      default: return "FSQRT";
+      OP_FSQRT: return "FSQRT";
+      default: return "FDIV";
+    endcase
+  endfunction
+
+  function automatic int op_stages(op_t op);
+    return (op == OP_FDIV) ? STAGES_FDIV : STAGES;
+  endfunction
+
+  // 書き込みが続いたかを数えるときの種類
+  function automatic int op_class(op_t op);
+    case (op)
+      OP_ITOF: return 0;
+      OP_FDIV: return 2;
+      default: return 1;
     endcase
   endfunction
 
@@ -90,7 +108,8 @@ module tb_eu_3_top
       OP_ITOF: return 4'b1000;
       OP_FADD: return 4'b1100;
       OP_FSUB: return 4'b1101;
-      default: return 4'b1010;  // FSQRT
+      OP_FSQRT: return 4'b1010;
+      default: return 4'b1111;  // FDIV
     endcase
   endfunction
 
@@ -111,7 +130,8 @@ module tb_eu_3_top
       OP_ITOF: return m_itof(e.rs1);
       OP_FADD: return m_fadd(e.rs1, e.rs2, 1'b0);
       OP_FSUB: return m_fadd(e.rs1, e.rs2, 1'b1);
-      default: return m_fsqrt(e.rs1);
+      OP_FSQRT: return m_fsqrt(e.rs1);
+      default: return m_fdiv(e.rs1, e.rs2);
     endcase
   endfunction
 
@@ -140,25 +160,34 @@ module tb_eu_3_top
     return u;
   endfunction
 
+  // 前のサイクルに valid な fdiv が来たか（rst のサイクルは除く）
+  logic prev_fdiv;
+
   function automatic in_t gen_input(int cyc);
     in_t x;
     x.rst = cyc < 3 || rnd(2000) == 0;
     x.flush = rnd(50) == 0;
     x.upd = gen_br_update();
     x.rr = '0;
-    x.op = op_t'(rnd(NOPS));
+    // fdiv が続くものと、fdiv の次のサイクルに空くものを多めに出す
+    x.op = (rnd(3) == 0) ? OP_FDIV : op_t'(rnd(NOPS));
     x.rr.common.valid = rnd(8) != 0 && !x.flush;
+    if (prev_fdiv && x.op != OP_FDIV) x.rr.common.valid = 1'b0;
     x.rr.common.rs1_val = rnd_word();
     x.rr.common.rs2_val = rnd_word();
     x.rr.common.rs1 = preg_t'{typ: (x.op == OP_ITOF) ? PREG_TYPE_INT : PREG_TYPE_FLOAT, idx: preg_idx_t'(rnd(64))};
-    x.rr.common.rs2 = preg_t'{typ: (x.op inside {OP_FADD, OP_FSUB}) ? PREG_TYPE_FLOAT : PREG_TYPE_NONE,
+    x.rr.common.rs2 = preg_t'{typ: (x.op inside {OP_FADD, OP_FSUB, OP_FDIV}) ? PREG_TYPE_FLOAT : PREG_TYPE_NONE,
                               idx: preg_idx_t'(rnd(64))};
     x.rr.common.brmask = brmask_t'($urandom() & $urandom()) & ~x.upd.kill_mask & ~x.upd.resolve_mask;
     // f0 に書くもの（rd が NONE）も少し混ぜる
     x.rr.common.rd = preg_t'{typ: (rnd(8) == 0) ? PREG_TYPE_NONE : PREG_TYPE_FLOAT, idx: preg_idx_t'(rnd(64))};
-    x.rr.common.dest_fu = (x.op == OP_ITOF) ? FU_ITOF : FU_FADD;
+    case (x.op)
+      OP_ITOF: x.rr.common.dest_fu = FU_ITOF;
+      OP_FDIV: x.rr.common.dest_fu = FU_FDIV;
+      default: x.rr.common.dest_fu = FU_FADD;
+    endcase
     x.rr.payload.fu_op = op_fu_op(x.op);
-    x.rr.payload.imm_type = (x.op inside {OP_FADD, OP_FSUB}) ? IMM_D : IMM_C;
+    x.rr.payload.imm_type = (x.op inside {OP_FADD, OP_FSUB, OP_FDIV}) ? IMM_D : IMM_C;
     x.rr.payload.imm = imm_raw_t'($urandom());
     x.rr.payload.pc = pc_t'($urandom());
     x.rr.payload.predict_pc = pc_t'($urandom());
@@ -176,13 +205,15 @@ module tb_eu_3_top
   int          errors;
   in_t         cur;
 
-  // pipe[s] はこのサイクルに s 段目にいる命令（そのサイクルの kill はまだ当てていない）
-  ent_t pipe[WB_STAGE+1];
+  // pipe[a] は a+1 サイクル前に rr_ex に来た命令（そのサイクルの kill はまだ当てていない）
+  // 書き込むのは a = 段数 - 1 のとき
+  ent_t pipe[MAX_AGE+1];
 
   // 何を確かめたかの数
   int n_wb;
   int n_op[NOPS];
-  int n_back_to_back;  // 違う FU が続けて書いたもの
+  int n_back_to_back;  // 違う種類（ITOF / FADD 系 / FDIV）が続けて書いたもの
+  int n_fdiv_then_bubble;  // fdiv の次のサイクルに止めたもの
   int n_inflight_kill;
   int n_inflight_flush;
   op_t last_wb_op;
@@ -209,14 +240,26 @@ module tb_eu_3_top
   task automatic check();
     ent_t  w;
     word_t v;
+    int    nw;
 
-    w = apply_now(pipe[WB_STAGE]);
+    // このサイクルに書き込むはずの命令（同時に 2 つあればテストの入力の誤り）
+    w = pipe[0];
+    w.valid = 1'b0;
+    nw = 0;
+    for (int a = 0; a <= MAX_AGE; a++) begin
+      if (pipe[a].valid && a == op_stages(pipe[a].op) - 1) begin
+        w = pipe[a];
+        nw++;
+      end
+    end
+    if (nw > 1) fail("テストの入力で書き込みが 2 つ重なった");
+    w = apply_now(w);
     if (to_wb_float.valid !== w.valid)
       fail($sformatf("to_wb_float.valid=%b 期待 %b（%s）", to_wb_float.valid, w.valid, ent_str(w)));
     if (w.valid) begin
       n_wb++;
       n_op[w.op]++;
-      if (last_wb_cyc == cyc - 1 && (last_wb_op == OP_ITOF) != (w.op == OP_ITOF)) n_back_to_back++;
+      if (last_wb_cyc == cyc - 1 && op_class(last_wb_op) != op_class(w.op)) n_back_to_back++;
       last_wb_cyc = cyc;
       last_wb_op = w.op;
       v = ref_value(w);
@@ -228,21 +271,23 @@ module tb_eu_3_top
     end
 
     // 途中で消えた数
-    for (int s = 0; s <= WB_STAGE; s++) begin
-      if (pipe[s].valid) begin
+    for (int a = 0; a <= MAX_AGE; a++) begin
+      if (pipe[a].valid && a < op_stages(pipe[a].op)) begin
         if (cur.flush) n_inflight_flush++;
-        else if (|(pipe[s].brmask & cur.upd.kill_mask)) n_inflight_kill++;
+        else if (|(pipe[a].brmask & cur.upd.kill_mask)) n_inflight_kill++;
       end
     end
   endtask
 
   // 次のサイクルに進める
   task automatic advance();
+    if (prev_fdiv && !cur.rr.common.valid) n_fdiv_then_bubble++;
+    prev_fdiv = !cur.rst && cur.rr.common.valid && cur.op == OP_FDIV;
     if (cur.rst) begin
-      for (int s = 0; s <= WB_STAGE; s++) pipe[s].valid = 1'b0;
+      for (int a = 0; a <= MAX_AGE; a++) pipe[a].valid = 1'b0;
       return;
     end
-    for (int s = WB_STAGE; s >= 1; s--) pipe[s] = apply_now(pipe[s-1]);
+    for (int a = MAX_AGE; a >= 1; a--) pipe[a] = apply_now(pipe[a-1]);
     pipe[0].valid = cur.rr.common.valid;
     pipe[0].op = cur.op;
     pipe[0].rd = cur.rr.common.rd;
@@ -264,7 +309,8 @@ module tb_eu_3_top
     cyc = 0;
     errors = 0;
     last_wb_cyc = -10;
-    for (int s = 0; s <= WB_STAGE; s++) pipe[s].valid = 1'b0;
+    prev_fdiv = 1'b0;
+    for (int a = 0; a <= MAX_AGE; a++) pipe[a].valid = 1'b0;
   end
 
   // initial から直接 DUT の入力を書くと Verilator 5.020 の --timing で組み合わせ回路が
@@ -283,7 +329,8 @@ module tb_eu_3_top
     if (cyc >= cycles) begin
       $display("書き込みを確かめた命令 %0d", n_wb);
       for (int i = 0; i < NOPS; i++) $display("  %-5s %0d", op_name(op_t'(i)), n_op[i]);
-      $display("  ITOF と FADD 系が続けて書いたもの %0d", n_back_to_back);
+      $display("  違う種類（ITOF / FADD 系 / FDIV）が続けて書いたもの %0d", n_back_to_back);
+      $display("  fdiv の次のサイクルに空けたもの %0d", n_fdiv_then_bubble);
       $display("  途中で kill %0d / flush %0d（段ごとに数えたもの）", n_inflight_kill, n_inflight_flush);
       if (errors == 0) $display("PASS");
       else $display("FAIL（%0d 件）", errors);

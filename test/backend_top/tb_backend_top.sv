@@ -43,8 +43,8 @@
 // LSU が WB に出す load は、kill のサイクル（br_update_ff / flush）に D$ の返事が来るとそのまま WB に出る。
 // EU の WB と違うが、ここではそのサイクルに消えた load のものだけ許して数える。
 //
-// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/、
-// test/eu_4_top/models/ の代わり（段数は本物と同じ）を使う。
+// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/
+// の代わり（段数は本物と同じ）を使う。
 //
 // テストベンチは rename / dispatch / ROB の代わりをする
 //   - 物理レジスタは I / F それぞれ 64 本を自分で割り当てる（rename はしない）。rd には空いているものを取り、
@@ -55,27 +55,31 @@
 //   - LSU にはそのサイクルに出した順のスロットで load / store / 分岐（tail の snapshot 用）を出す
 //   - rob_idx / br_tag は生きている命令の中で重ならないように割り当てる。ldq_idx / stq_idx は LSU が返すもの
 //   - brmask は「自分より古い、まだ解決していない分岐の tag」
-//   - 空けたもの（tag / rob_idx / 物理レジスタなど）は次のサイクルから使う
+//   - 空けたもの（tag / rob_idx / 物理レジスタなど）は次のサイクルから使う。ただし mispredict で消した命令の
+//     物理レジスタは、br_update_ff が見えたサイクルを k として k+3 から使う（実機では正しい道の命令が
+//     fetch〜dispatch を通るので k+3 より前には来ない。遅らせた wakeup に kill を当てないのはこれが前提）
 //   - 分岐（条件分岐 / jalr / fb*）は、正しい飛び先を predict_pc に入れるか、わざと外す
 //   - flush はランダムに入れる。そのサイクルには dispatch しない
 //
 // negedge で次のサイクルの入力を入れ、1ns 待ってから出力を見る。
 //
 // テストの前提にしている仕様
-//   - 書き込み（WB）：I は wb_i_int[0]、F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0]、F2 / F3 は
-//     wb_f_float[1] / [2]。complete_idx[0, 2, 3, 4] は同じ valid と rob_idx（[2] は F1 の 2 本のどちらか）
+//   - 書き込み（WB）：I は wb_i_int[0]、F1 は wb_f_float[0] と wb_f_int の両方に同じ valid / rd / rob_idx を出し
+//     （どちらの PRF に書くかは rf_top が rd の種類で決める）、値は rd が I なら wb_f_int、そうでなければ wb_f_float[0]。
+//     F2（fdiv も）は wb_f_float[1]。complete_idx[0, 2, 3] は同じ valid と rob_idx
 //     MEM（load）は wb_mem[0] と complete_idx[1]、store の complete は complete_st
 //   - EU と FU：I は FU_IBR（分岐 / jal / jalr）と FU_IARITH（add / addi / sub / sra）、F1 は FU_FBR（fb*）/
-//     FU_FSHORT（fli / flhi / fcsign / fmul）/ FU_FTOI、F2 は FU_ITOF / FU_FADD（fadd / fsub / fsqrt）、F3 は FU_FDIV。
+//     FU_FSHORT（fli / flhi / fcsign / fmul）/ FU_FTOI、F2 は FU_ITOF / FU_FADD（fadd / fsub / fsqrt）/ FU_FDIV。
 //     fu_op は命令の [28:25]
 //   - 分岐の結果は WB の次のサイクルの br_update_ff に出る。mispredict なら kill_mask、当たりなら resolve_mask
 //   - br_update_ff の kill_mask が見えたサイクルから、それより若い命令は WB にも ex_lsu にも出ない（LSU の WB は上の例外あり）
 //   - flush のサイクルから、それまでに出した命令は WB にも ex_lsu にも出ない
-//   - 値：I / F1 の fli / flhi / fcsign / fb* は ex_top のテストと同じ。fmul / ftoi / F2 / F3 は eu_*_model_pkg の m_*
+//   - 値：I / F1 の fli / flhi / fcsign / fb* は ex_top のテストと同じ。fmul / ftoi / F2 は eu_*_model_pkg の m_*
 //     jal / jalr の rd は 16bit で計算した pc+1 をゼロ拡張したもの
-//   - 定型テストの間隔（issue を i とすると、I / MEM / F1 は i+2、F2 は i+3、F3 は i+4 に書く。
-//     wakeup は I / F1 が issue のサイクル、F2 / F3 は 1 / 2 サイクル後にバスに出て、消費側はその次のサイクルに issue できる。
-//     なので生産側によらず、消費側が I / F1 / MEM なら 1、F2 なら 2、F3 なら 3）
+//   - 定型テストの間隔（issue を i とすると、I / MEM / F1 は i+2、F2 は i+3、fdiv は i+4 に書く。
+//     wakeup は I / F1 が issue のサイクル、F2 / fdiv は 1 / 2 サイクル後にバスに出て、消費側はその次のサイクルに issue できる。
+//     なので生産側によらず、消費側が I / F1 / MEM なら 1、F2 なら 2、fdiv なら 3。
+//     F2 は fdiv を出した次のサイクルに fdiv 以外を出さない）
 
 module tb_backend_top
   import types::*;
@@ -90,7 +94,6 @@ module tb_backend_top
   import lsu_types::*;
   import eu_2_model_pkg::*;
   import eu_3_model_pkg::*;
-  import eu_4_model_pkg::*;
 ();
 
   localparam int MAX_ERRORS = 30;
@@ -111,8 +114,7 @@ module tb_backend_top
   localparam int L_ALU = 0;
   localparam int L_MEM = 1;
   localparam int L_FS  = 2;  // F1
-  localparam int L_FL  = 3;  // F2
-  localparam int L_FVL = 4;  // F3
+  localparam int L_FL  = 3;  // F2（fdiv も）
 
   // fu_op（命令の [28:25]）
   localparam fu_op_t OP_ADD    = 4'b1100;
@@ -230,7 +232,7 @@ module tb_backend_top
   end
 
   br_update_t      br_update_ff;
-  complete_t       complete_idx[5];
+  complete_t       complete_idx[4];
   complete_t       complete_st;
   logic            stq_empty;
   load_violation_t load_violation[COMMIT_W];
@@ -438,8 +440,7 @@ module tb_backend_top
       K_ADD, K_ADDI, K_SUB, K_SRA, K_JAL, K_JALR, K_BR: return L_ALU;
       K_LW, K_SW: return L_MEM;
       K_FLI, K_FLHI, K_FCSIGN, K_FBR, K_FMUL, K_FTOI: return L_FS;
-      K_ITOF, K_FADD, K_FSUB, K_FSQRT: return L_FL;
-      default: return L_FVL;  // K_FDIV
+      default: return L_FL;  // K_ITOF, K_FADD, K_FSUB, K_FSQRT, K_FDIV
     endcase
   endfunction
 
@@ -645,8 +646,30 @@ module tb_backend_top
     return cyc <= trace_to;
   endfunction
 
+  // 値が違ったときの調査用：dispatch のときにソースを書く予定だった命令の id（無ければ -1）
+  int prod1[int];
+  int prod2[int];
+  ins_t gone[int];  // commit したもの
+
+  function automatic string prod_str(int pid);
+    if (pid < 0) return "（書き込み済み）";
+    if (!tbl.exists(pid)) begin
+      if (gone.exists(pid))
+        return $sformatf("commit 済み %s t_wb=%0d t_cpl=%0d 値 %h 期待 %h", ins_str(gone[pid]), gone[pid].t_wb,
+                         gone[pid].t_cpl, gone[pid].wb_val, gone[pid].value);
+      return $sformatf("id=%0d（kill）", pid);
+    end
+    return $sformatf("%s done=%b t_wb=%0d 値 %h 期待 %h", ins_str(tbl[pid]), tbl[pid].done, tbl[pid].t_wb,
+                     tbl[pid].wb_val, tbl[pid].value);
+  endfunction
+
   task automatic note_bad(int id, string msg);
-    if (!bad_msg.exists(id)) bad_msg[id] = msg;
+    if (!bad_msg.exists(id)) begin
+      bad_msg[id] = msg;
+      if (prod1.exists(id) && prod2.exists(id))
+        $display("  [%0d] 値が違った id=%0d。rs1 の生産者 %s / rs2 の生産者 %s", cyc, id, prod_str(prod1[id]),
+                 prod_str(prod2[id]));
+    end
   endtask
 
   // 小さい値にして、load の結果をそのまま次の load / store のアドレスに使えるようにする
@@ -839,13 +862,15 @@ module tb_backend_top
   endtask
 
   // 消える命令の後始末
+  int kill_preg_delay = 1;  // 消した命令の物理レジスタを何サイクル後から使うか
+
   task automatic kill_ins(int id);
     ins_t e;
     e = tbl[id];
     // 書き込み済みでも空ける。順序違反の load に依存した命令は間違った値を書いているので、残すと後の命令が読む
     if (e.rd.typ != PREG_TYPE_NONE && pst[typ_i(e.rd)][e.rd.idx] != P_FREE && pwriter[typ_i(e.rd)][e.rd.idx] == id) begin
       pst[typ_i(e.rd)][e.rd.idx] = P_FREE;
-      pfree_at[typ_i(e.rd)][e.rd.idx] = cyc + 1;
+      pfree_at[typ_i(e.rd)][e.rd.idx] = cyc + kill_preg_delay;
     end
     release_srcs(e);
     rob_owner[e.rob] = -1;
@@ -872,7 +897,9 @@ module tb_backend_top
   task automatic kill_younger(int a);
     kill_q.delete();
     foreach (tbl[k]) if (k > a) kill_q.push_back(k);
+    kill_preg_delay = 3;
     foreach (kill_q[i]) kill_ins(kill_q[i]);
+    kill_preg_delay = 1;
   endtask
 
   // commit する。値はここで確かめる
@@ -885,6 +912,7 @@ module tb_backend_top
     end
     if (e.rd.typ != PREG_TYPE_NONE && e.wb_val !== e.value)
       fail($sformatf("commit した命令の WB の値 %h、期待 %h: %s", e.wb_val, e.value, ins_str(e)));
+    gone[id] = e;
     release_srcs(e);
     rob_owner[e.rob] = -1;
     rob_free_at[e.rob] = cyc + 1;
@@ -1179,8 +1207,7 @@ module tb_backend_top
       L_ALU: u.dest_eu = EU_I;
       L_MEM: u.dest_eu = EU_MEM;
       L_FS:  u.dest_eu = EU_F_1;
-      L_FL:  u.dest_eu = EU_F_2;
-      default: u.dest_eu = EU_F_3;
+      default: u.dest_eu = EU_F_2;  // L_FL
     endcase
 
     // 分岐の予測
@@ -1210,6 +1237,10 @@ module tb_backend_top
     u.stq_idx = e.stq;
 
     // 割り当てる
+    prod1[e.id] = -1;
+    prod2[e.id] = -1;
+    if (e.rs1.typ != PREG_TYPE_NONE && pst[typ_i(e.rs1)][e.rs1.idx] == P_PEND) prod1[e.id] = pwriter[typ_i(e.rs1)][e.rs1.idx];
+    if (e.rs2.typ != PREG_TYPE_NONE && pst[typ_i(e.rs2)][e.rs2.idx] == P_PEND) prod2[e.id] = pwriter[typ_i(e.rs2)][e.rs2.idx];
     if (e.rs1.typ != PREG_TYPE_NONE) begin
       preaders[typ_i(e.rs1)][e.rs1.idx]++;
       // && の右でも連想配列を読むとエントリを作るので if を分ける
@@ -1705,15 +1736,14 @@ module tb_backend_top
     #1;
     check_wb_lane(L_ALU, complete_idx[0], dut.wb_i_int[0]);
     check_wb_lane(L_MEM, complete_idx[1], dut.wb_mem[0]);
-    // F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0]。両方が同じサイクルに出ることは無い
-    if (dut.wb_f_float[0].valid && dut.wb_f_int.valid) fail("wb_f_float[0] と wb_f_int が同じサイクルに出た");
-    if (dut.wb_f_int.valid && dut.wb_f_int.rd.typ != PREG_TYPE_INT)
-      fail($sformatf("wb_f_int の rd=%h が I でない", dut.wb_f_int.rd));
-    if (dut.wb_f_float[0].valid && dut.wb_f_float[0].rd.typ == PREG_TYPE_INT)
-      fail($sformatf("wb_f_float[0] の rd=%h が I", dut.wb_f_float[0].rd));
-    check_wb_lane(L_FS, complete_idx[2], dut.wb_f_int.valid ? dut.wb_f_int : dut.wb_f_float[0]);
+    // F1 は 2 本に同じ valid / rd / rob_idx を出す。値は rd が I なら wb_f_int、そうでなければ wb_f_float[0] を見る
+    if (dut.wb_f_float[0].valid !== dut.wb_f_int.valid ||
+        (dut.wb_f_int.valid && (dut.wb_f_float[0].rd !== dut.wb_f_int.rd || dut.wb_f_float[0].rob_idx !== dut.wb_f_int.rob_idx)))
+      fail($sformatf("F1 の 2 本が違う wb_f_float[0]={%b,%h,%0d} wb_f_int={%b,%h,%0d}", dut.wb_f_float[0].valid,
+                     dut.wb_f_float[0].rd, dut.wb_f_float[0].rob_idx, dut.wb_f_int.valid, dut.wb_f_int.rd,
+                     dut.wb_f_int.rob_idx));
+    check_wb_lane(L_FS, complete_idx[2], (dut.wb_f_int.rd.typ == PREG_TYPE_INT) ? dut.wb_f_int : dut.wb_f_float[0]);
     check_wb_lane(L_FL, complete_idx[3], dut.wb_f_float[1]);
-    check_wb_lane(L_FVL, complete_idx[4], dut.wb_f_float[2]);
     check_lsu();
     dc_post();
     if (cyc % 64 == 0) check_stuck();

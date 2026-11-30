@@ -6,7 +6,7 @@
 #   make clean                   ビルド結果を消す
 #
 # RTL はこの Makefile の 2 つ上（リポジトリ直下）の src/ から読む。
-# FPU 担当の演算器（itof / fadd / fsqrt）は models/ のテスト用の代わり（段数は本物と同じ）を使う。
+# FPU 担当の演算器（itof / fadd / fsqrt / fdiv）は models/ のテスト用の代わり（段数は本物と同じ）を使う。
 
 CYCLES ?= 200000
 SEED   ?= 1
@@ -21,7 +21,7 @@ endif
 # package は使う側より先に読む
 PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) \
         $(addprefix $(RTL_DIR)/backend/defs/,back_types.sv iq_types.sv rr_types.sv ex_types.sv)
-MODS := eu_3_top eu_3_fu_0_top eu_3_fu_1_top
+MODS := eu_3_top eu_3_fu_0_top eu_3_fu_1_top eu_3_fu_2_top
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))
 ifneq ($(words $(RTL)),$(words $(MODS)))
@@ -29,7 +29,7 @@ ifneq ($(words $(RTL)),$(words $(MODS)))
 endif
 
 # 演算器の代わり（src/ の同名モジュールは読まない）
-MODELS := $(addprefix $(TEST_DIR)/models/,eu_3_model_pkg.sv itof.sv fadd.sv fsqrt.sv)
+MODELS := $(addprefix $(TEST_DIR)/models/,eu_3_model_pkg.sv itof.sv fadd.sv fsqrt.sv fdiv.sv)
 
 TB := $(TEST_DIR)/tb_eu_3_top.sv
 

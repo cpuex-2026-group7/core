@@ -13,8 +13,8 @@
 //   - その br_update_ff が全部の EU に戻って kill / ビット落としに使われること
 //   - 各ポートが正しい EU に繋がっていること（wb_i_int / wb_f_float / wb_f_int / ex_lsu）
 //
-// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/、
-// test/eu_4_top/models/ の代わりを使う。値は eu_*_model_pkg の m_* で、float の計算ではない（段数は本物と同じ）。
+// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/
+// の代わりを使う。値は eu_*_model_pkg の m_* で、float の計算ではない（段数は本物と同じ）。
 //
 // テストベンチは dispatch と IQ と RR の代わりをする
 //   - 命令ごとに年齢（プログラム順の番号）を持つ。分岐（条件分岐・JALR・fb*）は issue するときに
@@ -26,19 +26,21 @@
 //   - rr_ex は RR で今の br_update と flush を当てた後のもの。brmask は今の kill_mask / resolve_mask と重ねず、
 //     rst と flush のサイクルには何も出さない
 //   - rst は最初の 3 サイクルだけ（途中の rst は EU ごとのテストで見ている）
+//   - F2 に valid な fdiv を出した次のサイクルは、F2 に fdiv 以外を出さない（IQ が止める）
 //
 // negedge で次のサイクルの入力を入れ、1ns 待ってから出力を見る。
 //
 // テストの前提にしている仕様（rr_ex がサイクル t に来たとする）
 //   - imm = imm_type で拡張した imm。A は {imm[19:0], 12'b0}、B は imm[19:0] の符号拡張、
 //     C / D は imm[14:0] の符号拡張
-//   - 書き込みのサイクル：I / MEM / F1 は t+1、F2 は t+2、F3 は t+3
+//   - 書き込みのサイクル：I / MEM / F1 は t+1、F2 は t+2（fdiv は t+3）
 //   - その後の各サイクル k で、k の flush か「その時点の brmask & k の kill_mask」で消える。
 //     brmask は各サイクルの resolve_mask でビットを落とす
-//   - F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0] に書く。F2 は wb_f_float[1]、F3 は wb_f_float[2]
+//   - F1 は wb_f_float[0] と wb_f_int の両方に同じ valid / rd / rob_idx を出す（どちらの PRF に書くかは rf_top が
+//     rd の種類で決める）。値は rd が I なら wb_f_int、そうでなければ wb_f_float[0] を見る。F2 は wb_f_float[1]
 //   - 値：I は eu_0_top のテストと同じ。MEM は addr = rs1+imm、data = rs2。
 //     F1 は FLI が imm、FLHI が imm[4:0] で引いた定数、FCSIGN が imm[1:0] で符号を変えたもの、
-//     fb* は IEEE の比較で taken を決める。fmul / ftoi / F2 / F3 は eu_*_model_pkg の m_*
+//     fb* は IEEE の比較で taken を決める。fmul / ftoi / F2 は eu_*_model_pkg の m_*
 //   - br_update_ff（サイクル k+1）= k の rst か flush なら mask と mispredict は 0。そうでなければ、k に出た分岐の
 //     結果（I と F1）について、mispredict なら kill_mask、当たりなら resolve_mask にその tag を立てる。
 //     mispredict のうち一番古いもの（年齢で決める）の tag / taken / pc / target / rob_idx / ftq_idx を復帰用に入れる
@@ -54,7 +56,6 @@ module tb_ex_top
   import ex_types::*;
   import eu_2_model_pkg::*;
   import eu_3_model_pkg::*;
-  import eu_4_model_pkg::*;
 ();
 
   localparam int MAX_ERRORS = 30;
@@ -65,16 +66,12 @@ module tb_ex_top
   localparam int L_MEM = 1;
   localparam int L_F1  = 2;
   localparam int L_F2  = 3;
-  localparam int L_F3  = 4;
-  localparam int NLANE = 5;
+  localparam int NLANE = 4;
 
   // rr_ex から書き込みまでのサイクル数
-  function automatic int lane_lat(int l);
-    case (l)
-      L_F2: return 2;
-      L_F3: return 3;
-      default: return 1;
-    endcase
+  function automatic int lane_lat(int l, logic is_fdiv);
+    if (is_fdiv) return 3;
+    return (l == L_F2) ? 2 : 1;
   endfunction
 
   logic clk = 1'b0;
@@ -84,7 +81,7 @@ module tb_ex_top
   logic       flush;
   rr_ex_i_t   rr_ex_i[1];
   rr_ex_mem_t rr_ex_mem[1];
-  rr_ex_f_t   rr_ex_f[3];
+  rr_ex_f_t   rr_ex_f[2];
 
   // always の中から unpacked 配列の要素に直接書くと、Verilator 5.020 の --timing で DUT の中の
   // それを読む組合せ回路（ex_top の extend_imm）が評価し直されないので、packed の信号から assign で入れる
@@ -92,15 +89,13 @@ module tb_ex_top
   rr_ex_mem_t in_mem;
   rr_ex_f_t   in_f0;
   rr_ex_f_t   in_f1;
-  rr_ex_f_t   in_f2;
   assign rr_ex_i[0] = in_i;
   assign rr_ex_mem[0] = in_mem;
   assign rr_ex_f[0] = in_f0;
   assign rr_ex_f[1] = in_f1;
-  assign rr_ex_f[2] = in_f2;
 
   ex_wb_t     wb_i_int[1];
-  ex_wb_t     wb_f_float[3];
+  ex_wb_t     wb_f_float[2];
   ex_wb_t     wb_f_int;
   ex_lsu_t    ex_lsu[1];
   br_update_t br_update_ff;
@@ -463,6 +458,8 @@ module tb_ex_top
   int n_two_mis;             // 同じサイクルに 2 本とも mispredict
   int n_oldest_f1;           // 2 本の mispredict で F1 の方が古かった
   int n_flush;
+  int n_fdiv_bubble;         // fdiv の次のサイクルに F2 を空けた
+  logic prev_f2_fdiv;        // 前のサイクルに F2 に valid な fdiv を出した
 
   task automatic fail(string msg);
     errors++;
@@ -675,14 +672,19 @@ module tb_ex_top
     fill_br(e, r.common.rs1_val, r.common.rs2_val, im, r.payload.pc, r.payload.predict_pc);
   endtask
 
-  // F2 と F3
+  // F2（fdiv も）
   task automatic gen_flong(input int lane, output rr_ex_f_t r, output ent_t e, output logic v);
     op_t op;
     r = '0;
     e = '0;
     v = rnd(3) != 0;
     if (!v) return;
-    op = (lane == L_F2) ? f2_ops[rnd(NF2)] : OP_FDIV;
+    op = (rnd(3) == 0) ? OP_FDIV : f2_ops[rnd(NF2)];
+    if (prev_f2_fdiv && op != OP_FDIV) begin
+      n_fdiv_bubble++;
+      v = 1'b0;
+      return;
+    end
     void'(set_age(e, 1'b0));
     r.common.valid = 1'b1;
     r.common.rs1_val = rnd_word();
@@ -708,7 +710,8 @@ module tb_ex_top
     e.value = ref_value(op, r.common.rs1_val, r.common.rs2_val, '0, '0);
   endtask
 
-  task automatic check_wb(string name, ex_wb_t got, logic hit, ent_t e);
+  // chk_val が 0 なら値は見ない（F1 の使わない方の出口）
+  task automatic check_wb(string name, ex_wb_t got, logic hit, ent_t e, logic chk_val);
     if (got.valid !== hit) begin
       if (hit) fail($sformatf("%s.valid=0 期待 1（%s）", name, ent_str(e)));
       else fail($sformatf("%s.valid=1 期待 0（rd=%h rob=%h）", name, got.rd, got.rob_idx));
@@ -718,7 +721,7 @@ module tb_ex_top
     if (got.rd !== e.rd) fail($sformatf("%s.rd=%h 期待 %h（%s）", name, got.rd, e.rd, ent_str(e)));
     if (got.rob_idx !== e.rob_idx)
       fail($sformatf("%s.rob_idx=%h 期待 %h（%s）", name, got.rob_idx, e.rob_idx, ent_str(e)));
-    if (e.rd.typ != PREG_TYPE_NONE && got.value !== e.value)
+    if (chk_val && e.rd.typ != PREG_TYPE_NONE && got.value !== e.value)
       fail($sformatf("%s.value=%h 期待 %h（%s）", name, got.value, e.value, ent_str(e)));
   endtask
 
@@ -771,11 +774,10 @@ module tb_ex_top
 
     f1_int = w[L_F1].rd.typ == PREG_TYPE_INT;
     if (hit[L_F1] && f1_int) n_f1_int++;
-    check_wb("wb_i_int[0]", wb_i_int[0], hit[L_I], w[L_I]);
-    check_wb("wb_f_float[0]", wb_f_float[0], hit[L_F1] && !f1_int, w[L_F1]);
-    check_wb("wb_f_int", wb_f_int, hit[L_F1] && f1_int, w[L_F1]);
-    check_wb("wb_f_float[1]", wb_f_float[1], hit[L_F2], w[L_F2]);
-    check_wb("wb_f_float[2]", wb_f_float[2], hit[L_F3], w[L_F3]);
+    check_wb("wb_i_int[0]", wb_i_int[0], hit[L_I], w[L_I], 1'b1);
+    check_wb("wb_f_float[0]", wb_f_float[0], hit[L_F1], w[L_F1], !f1_int);
+    check_wb("wb_f_int", wb_f_int, hit[L_F1], w[L_F1], f1_int);
+    check_wb("wb_f_float[1]", wb_f_float[1], hit[L_F2], w[L_F2], 1'b1);
 
     // MEM
     e = w[L_MEM];
@@ -838,11 +840,11 @@ module tb_ex_top
     in_mem = '0;
     in_f0 = '0;
     in_f1 = '0;
-    in_f2 = '0;
     cyc = 0;
     errors = 0;
     exp_upd = '0;
     newest_age = 0;
+    prev_f2_fdiv = 1'b0;
     for (int i = 0; i < MAX_BR; i++) alloc[i] = 1'b0;
   end
 
@@ -853,7 +855,7 @@ module tb_ex_top
     logic       f_k;
     rr_ex_i_t   ri;
     rr_ex_mem_t rm;
-    rr_ex_f_t   rf[3];
+    rr_ex_f_t   rf[2];
     ent_t       e[NLANE];
     logic       v[NLANE];
     logic       i_first;
@@ -868,7 +870,7 @@ module tb_ex_top
     for (int l = 0; l < NLANE; l++) v[l] = 1'b0;
     ri = '0;
     rm = '0;
-    for (int i = 0; i < 3; i++) rf[i] = '0;
+    for (int i = 0; i < 2; i++) rf[i] = '0;
     if (!r_k && !f_k) begin
       // 同じサイクルの 2 本の分岐のどちらが古いかを入れ替える
       i_first = rnd(2) == 0;
@@ -881,15 +883,14 @@ module tb_ex_top
       end
       gen_mem(rm, e[L_MEM], v[L_MEM]);
       gen_flong(L_F2, rf[1], e[L_F2], v[L_F2]);
-      gen_flong(L_F3, rf[2], e[L_F3], v[L_F3]);
     end
+    prev_f2_fdiv = !r_k && !f_k && v[L_F2] && e[L_F2].op == OP_FDIV;
     rst = r_k;
     flush = f_k;
     in_i = ri;
     in_mem = rm;
     in_f0 = rf[0];
     in_f1 = rf[1];
-    in_f2 = rf[2];
     #1;
 
     check_cycle(cyc, r_k, f_k);
@@ -913,16 +914,17 @@ module tb_ex_top
     for (int l = 0; l < NLANE; l++) begin
       if (!v[l]) continue;
       e[l].t_in = cyc;
-      e[l].t_wb = cyc + lane_lat(l);
+      e[l].t_wb = cyc + lane_lat(l, e[l].op == OP_FDIV);
       q.push_back(e[l]);
     end
 
     cyc++;
     if (cyc >= cycles) begin
-      $display("書き込み I %0d / MEM %0d / F1 %0d（I 側 %0d）/ F2 %0d / F3 %0d", n_wb[L_I], n_wb[L_MEM], n_wb[L_F1],
-               n_f1_int, n_wb[L_F2], n_wb[L_F3]);
-      $display("途中で kill / flush I %0d / MEM %0d / F1 %0d / F2 %0d / F3 %0d（flush %0d 回）", n_killed[L_I],
-               n_killed[L_MEM], n_killed[L_F1], n_killed[L_F2], n_killed[L_F3], n_flush);
+      $display("書き込み I %0d / MEM %0d / F1 %0d（I 側 %0d）/ F2 %0d（うち fdiv %0d）", n_wb[L_I], n_wb[L_MEM],
+               n_wb[L_F1], n_f1_int, n_wb[L_F2], n_op[OP_FDIV]);
+      $display("途中で kill / flush I %0d / MEM %0d / F1 %0d / F2 %0d（flush %0d 回）", n_killed[L_I],
+               n_killed[L_MEM], n_killed[L_F1], n_killed[L_F2], n_flush);
+      $display("fdiv の次のサイクルに F2 を空けた %0d", n_fdiv_bubble);
       for (int i = 0; i <= OP_STORE; i++) begin
         op_t o;
         o = op_t'(i);

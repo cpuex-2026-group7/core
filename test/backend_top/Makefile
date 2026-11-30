@@ -6,8 +6,8 @@
 #   make clean                   ビルド結果を消す
 #
 # RTL はこの Makefile の 2 つ上（リポジトリ直下）の src/ から読む。
-# FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は、test/eu_2_top/models/、test/eu_3_top/models/、
-# test/eu_4_top/models/ のテスト用の代わり（段数は本物と同じ）を使う（src/ の同名モジュールは読まない）。
+# FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は、test/eu_2_top/models/、test/eu_3_top/models/
+# のテスト用の代わり（段数は本物と同じ）を使う（src/ の同名モジュールは読まない）。
 
 CYCLES ?= 200000
 SEED   ?= 1
@@ -29,8 +29,7 @@ MODS := backend_top \
         eu_0_top eu_0_fu_0_top eu_0_fu_1_top add sub sra beq blt pc_plus_1_eu_0 br_target \
         eu_1_top eu_1_fu_0_top agu \
         eu_2_top eu_2_fu_0_top eu_2_fu_1_top eu_2_fu_2_top fbeq fblt fbr_target fcsign flhi fli pc_plus_1_eu_2 \
-        eu_3_top eu_3_fu_0_top eu_3_fu_1_top \
-        eu_4_top eu_4_fu_0_top \
+        eu_3_top eu_3_fu_0_top eu_3_fu_1_top eu_3_fu_2_top \
         lsu_top ldq stq lsu_controller lsu_searcher
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))
@@ -38,12 +37,11 @@ ifneq ($(words $(RTL)),$(words $(MODS)))
   $(error $(RTL_DIR) 以下で $(MODS) のどれかが見つからないか、2 つ以上ある)
 endif
 
-# 演算器の代わり（eu_2_top / eu_3_top / eu_4_top のテストのものをそのまま使う）
+# 演算器の代わり（eu_2_top / eu_3_top のテストのものをそのまま使う）
 MODELS := $(addprefix $(TEST_DIR)/../eu_2_top/models/,eu_2_model_pkg.sv fmul.sv ftoi.sv) \
-          $(addprefix $(TEST_DIR)/../eu_3_top/models/,eu_3_model_pkg.sv itof.sv fadd.sv fsqrt.sv) \
-          $(addprefix $(TEST_DIR)/../eu_4_top/models/,eu_4_model_pkg.sv fdiv.sv)
+          $(addprefix $(TEST_DIR)/../eu_3_top/models/,eu_3_model_pkg.sv itof.sv fadd.sv fsqrt.sv fdiv.sv)
 ifneq ($(words $(wildcard $(MODELS))),$(words $(MODELS)))
-  $(error test/eu_2_top/models/、test/eu_3_top/models/、test/eu_4_top/models/ の演算器の代わりが見つからない)
+  $(error test/eu_2_top/models/、test/eu_3_top/models/ の演算器の代わりが見つからない)
 endif
 
 TB := $(TEST_DIR)/tb_backend_top.sv
