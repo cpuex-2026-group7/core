@@ -14,7 +14,7 @@ module backend_top
 #(
   parameter int SIZE_I = 16,
   parameter int SIZE_MEM = 16,
-  parameter int SIZE_F = 16,
+  parameter int SIZE_F = 8,
   parameter int DISPATCH_W_I = DISPATCH_W,
   parameter int DISPATCH_W_MEM = DISPATCH_W,
   parameter int DISPATCH_W_F = DISPATCH_W,
