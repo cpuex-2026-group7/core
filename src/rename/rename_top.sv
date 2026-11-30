@@ -6,76 +6,109 @@ module rename_top #(
     parameter int NUM_LOGIC_REGS = 32,
     parameter int NUM_ROB_ENTRIES = 32,
     parameter int DISPATCH_W = 2,
-    parameter int MAX_BR = 8
+    parameter int MAX_BR = 8,
+    parameter int DISPATCH_W_I = 1,
+    parameter int DISPATCH_W_MEM = 1,
+    parameter int DISPATCH_W_F = 1
 ) (
     input wire logic clk,
-    input wire logic rst
+    input wire logic rst,
+
+    // from backend
+    input wire logic mispredict,
+    input wire ooo_types::br_tag_t mis_brtag,
+
+    input wire logic excp,
+
+    // from decode
+    input wire types::rf_idx_t rd_reqr [DISPATCH_W],
+    input wire types::rf_idx_t rs1_reqr[DISPATCH_W],
+    input wire types::rf_idx_t rs2_reqr[DISPATCH_W],
+
+    // from/to iq_top
+    output logic disp_valid_i[DISPATCH_W_I],
+    output uop_types::disp_uop_t disp_uop_i[DISPATCH_W_I],
+    input wire logic disp_full_i,
+
+    output logic disp_valid_mem[DISPATCH_W_MEM],
+    output uop_types::disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
+    input wire logic disp_full_mem,
+
+    output logic disp_valid_f[DISPATCH_W_F],
+    output uop_types::disp_uop_t disp_uop_f[DISPATCH_W_F],
+    input wire logic disp_full_f
 );
+
+
+  logic flush;
+  assign flush = mispredict || excp || rst;
+
+  logic stall;
+  assign stall = disp_full_i || disp_full_mem || disp_full_f;
+
+  typedef struct packed {logic data;} rename_pipeline_reg_t;
+
+  rename_pipeline_reg_t rename_pipeline_reg[DISPATCH_W];
+
+  always_ff @(posedge clk) begin : update_pipeline_reg
+    if (flush) begin
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        rename_pipeline_reg[i] <= '0;
+      end
+    end else if (!stall) begin
+      // Update the pipeline registers
+    end
+  end
+
 
   rmt #(
       .LREG_COUNT(NUM_LOGIC_REGS),
       .DISPATCH_W(DISPATCH_W),
       .MAX_BR(MAX_BR)
-  ) rmt_inst (
+  ) u_rmt (
       .clk(clk),
       .rst(rst),
 
-      .mispredict(rename_req.mispredict),
-      .mis_brtag (rename_req.mis_brtag),
+      .mispredict(mispredict),
+      .mis_brtag (mis_brtag),
 
-      .snapshot(rename_req.snapshot),
-      .ss_brtag(rename_req.ss_brtag),
+      .snapshot(),
+      .ss_brtag(),
 
-      .rd_reqr (rename_req.rd_reqr),
-      .rs1_reqr(rename_req.rs1_reqr),
-      .rs2_reqr(rename_req.rs2_reqr),
+      .rd_reqr (),
+      .rs1_reqr(),
+      .rs2_reqr(),
 
-      .rd_respr (rename_resp.rd_respr),
-      .rs1_respr(rename_resp.rs1_respr),
-      .rs2_respr(rename_resp.rs2_respr),
+      .rd_respr (),
+      .rs1_respr(),
+      .rs2_respr(),
 
-      .key_reqw  (rename_req.key_reqw),
-      .value_reqw(rename_req.value_reqw),
-      .valid_reqw(rename_req.valid_reqw)
+      .key_reqw  (),
+      .value_reqw(),
+      .valid_reqw()
   );
 
   freelist #(
       .PREG_W(NUM_PHYS_REGS),
       .DISPATCH_W(DISPATCH_W),
       .MAX_BR(MAX_BR)
-  ) freelist_inst (
+  ) u_freelist (
       .rst(rst),
       .clk(clk),
 
-      .mispredict(rename_req.mispredict),
-      .brtag(rename_req.mis_brtag),
+      .mispredict(),
+      .brtag(),
 
-      .br_alive(rename_req.br_alive),
+      .br_alive(),
 
-      .req_alloc (rename_req.req_alloc),
-      .resp_alloc(rename_resp.resp_alloc),
-      .resp_valid(rename_resp.resp_valid),
+      .req_alloc (),
+      .resp_alloc(),
+      .resp_valid(),
 
-      .req_return(rename_req.req_return),
+      .req_return(),
 
-      .empty_I(rename_resp.empty_I),
-      .empty_F(rename_resp.empty_F)
-  );
-
-  alloclist #(
-      .MAX_BR(MAX_BR),
-      .PREG_W(NUM_PHYS_REGS)
-  ) alloclist_inst (
-      .clk(clk),
-      .rst(rst),
-
-      .br_alive(rename_req.br_alive),
-      .alloc_preg_I(rename_resp.resp_alloc[0]),
-      .alloc_preg_F(rename_resp.resp_alloc[1]),
-
-      .get_br(rename_req.mis_brtag),
-      .out_alloclist_I(rename_resp.out_alloclist_I),
-      .out_alloclist_F(rename_resp.out_alloclist_F)
+      .empty_I(),
+      .empty_F()
   );
 
 endmodule

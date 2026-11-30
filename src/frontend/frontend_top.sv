@@ -19,9 +19,9 @@ module frontend_top #(
     // backend redirect以外でstallする場合、frontend_stallを1にする
     input wire logic req_stall,
 
-    output frontend_pkg::fetch_packet_t fetchq_dout,
+    output frontend_pkg::fetchq_entry_t fetchq_dout[ooo_types::DISPATCH_W],
     input wire logic fetchq_pop,
-    output logic fetchq_valid,
+    output logic [ooo_types::DISPATCH_W-1:0] fetchq_valid,
 
     input wire logic ftq_pop,
 
