@@ -58,6 +58,7 @@ module rename_top #(
 
 
   localparam int MAX_BR = ooo_types::MAX_BR;
+  localparam ooo_types::preg_t PREG_NONE = '{typ: ooo_types::PREG_TYPE_NONE, idx: '0};
 
   logic flush;
   assign flush = mispredict || excp || rst;
@@ -86,21 +87,26 @@ module rename_top #(
   always_ff @(posedge clk) begin : update_pipeline_reg
     if (flush) begin
       for (int i = 0; i < DISPATCH_W; i++) begin
-        rename_pipeline_reg[i] <= '0;
+        rename_pipeline_reg[i].rd    <= PREG_NONE;
+        rename_pipeline_reg[i].rs1   <= PREG_NONE;
+        rename_pipeline_reg[i].rs2   <= PREG_NONE;
+        rename_pipeline_reg[i].stale <= PREG_NONE;
       end
     end else if (!stall) begin
       for (int i = 0; i < DISPATCH_W; i++) begin
-        rename_pipeline_reg[i].rd <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : '0;
-        rename_pipeline_reg[i].rs1 <= rmt_rs1_respr[i];
-        rename_pipeline_reg[i].rs2 <= rmt_rs2_respr[i];
-        rename_pipeline_reg[i].stale <= rmt_rd_respr[i];
+        rename_pipeline_reg[i].rd    <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : PREG_NONE;
+        rename_pipeline_reg[i].rs1   <= (rs1_reqr[i][4:0] != 5'd0) ? rmt_rs1_respr[i] : PREG_NONE;
+        rename_pipeline_reg[i].rs2   <= (rs2_reqr[i][4:0] != 5'd0) ? rmt_rs2_respr[i] : PREG_NONE;
+        rename_pipeline_reg[i].stale <= freelist_resp_valid[i] ? rmt_rd_respr[i] : PREG_NONE;
         for (int j = 0; j < i; j++) begin
-          if (freelist_resp_valid[j] && rd_reqr[j] == rd_reqr[i])
-            rename_pipeline_reg[i].stale <= freelist_resp_alloc[j];
-          if (freelist_resp_valid[j] && rd_reqr[j] == rs1_reqr[i])
-            rename_pipeline_reg[i].rs1 <= freelist_resp_alloc[j];
-          if (freelist_resp_valid[j] && rd_reqr[j] == rs2_reqr[i])
-            rename_pipeline_reg[i].rs2 <= freelist_resp_alloc[j];
+          if (freelist_resp_valid[j]) begin
+            if (freelist_resp_valid[i] && (rd_reqr[j] == rd_reqr[i]))
+              rename_pipeline_reg[i].stale <= freelist_resp_alloc[j];
+            if ((rs1_reqr[i][4:0] != 5'd0) && (rd_reqr[j] == rs1_reqr[i]))
+              rename_pipeline_reg[i].rs1 <= freelist_resp_alloc[j];
+            if ((rs2_reqr[i][4:0] != 5'd0) && (rd_reqr[j] == rs2_reqr[i]))
+              rename_pipeline_reg[i].rs2 <= freelist_resp_alloc[j];
+          end
         end
       end
     end

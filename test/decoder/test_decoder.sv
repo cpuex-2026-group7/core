@@ -24,6 +24,7 @@ module test_decoder;
   fetchq_entry_t    fetchq_def[W_DEF];
   logic [W_DEF-1:0] dec_valid_def;
   dec_uop_t         dec_def[W_DEF];
+  rf_idx_t          ldst_def[W_DEF];
   rf_idx_t          rd_reqr_def[W_DEF];
   rf_idx_t          rs1_reqr_def[W_DEF];
   rf_idx_t          rs2_reqr_def[W_DEF];
@@ -36,6 +37,7 @@ module test_decoder;
   fetchq_entry_t    fetchq_3[W_3];
   logic [W_3-1:0]   dec_valid_3;
   dec_uop_t         dec_3[W_3];
+  rf_idx_t          ldst_3[W_3];
   rf_idx_t          rd_reqr_3[W_3];
   rf_idx_t          rs1_reqr_3[W_3];
   rf_idx_t          rs2_reqr_3[W_3];
@@ -56,6 +58,7 @@ module test_decoder;
       .fetchq_out(fetchq_def),
       .dec_valid(dec_valid_def),
       .dec_uop(dec_def),
+      .ldst(ldst_def),
       .rd_reqr(rd_reqr_def),
       .rs1_reqr(rs1_reqr_def),
       .rs2_reqr(rs2_reqr_def),
@@ -77,6 +80,7 @@ module test_decoder;
       .fetchq_out(fetchq_3),
       .dec_valid(dec_valid_3),
       .dec_uop(dec_3),
+      .ldst(ldst_3),
       .rd_reqr(rd_reqr_3),
       .rs1_reqr(rs1_reqr_3),
       .rs2_reqr(rs2_reqr_3),
@@ -168,6 +172,11 @@ module test_decoder;
     checks++;
   endtask
 
+  function automatic rf_idx_t mk_rf_idx(input preg_type_t typ, input logic [4:0] reg_num);
+    if (typ == PREG_TYPE_NONE || reg_num == 5'd0) return '0;
+    return {(typ == PREG_TYPE_FLOAT), reg_num};
+  endfunction
+
   task automatic test_instr_all_lanes(
       input string      name,
       input logic [6:0] op,
@@ -178,16 +187,27 @@ module test_decoder;
       input imm_raw_t   exp_imm,
       input word_t      exp_ext_imm,
       input logic       exp_is_store,
-      input uop_route_t exp_route
+      input uop_route_t exp_route,
+      input preg_type_t exp_rd_type,
+      input preg_type_t exp_rs1_type,
+      input preg_type_t exp_rs2_type
   );
     instr_t        ins;
     imm_t          exp_imm_type;
     fu_op_t        exp_fu_op;
+    preg_type_t    exp_req_alloc;
+    rf_idx_t       exp_rd_idx;
+    rf_idx_t       exp_rs1_idx;
+    rf_idx_t       exp_rs2_idx;
     fetchq_entry_t e;
 
-    ins          = mk_instr(op, rd, rs1, rs2, rest);
-    exp_imm_type = imm_t'(op[3:2]);
-    exp_fu_op    = op[3:0];
+    ins           = mk_instr(op, rd, rs1, rs2, rest);
+    exp_imm_type  = imm_t'(op[3:2]);
+    exp_fu_op     = op[3:0];
+    exp_req_alloc = (rd == 5'd0) ? PREG_TYPE_NONE : exp_rd_type;
+    exp_rd_idx    = mk_rf_idx(exp_rd_type, rd);
+    exp_rs1_idx   = mk_rf_idx(exp_rs1_type, rs1);
+    exp_rs2_idx   = mk_rf_idx(exp_rs2_type, rs2);
 
     for (int lane = 0; lane < W_DEF; lane++) begin
       // Fill non-target lanes with different instructions to catch cross-lane bugs.
@@ -212,11 +232,28 @@ module test_decoder;
       );
       fetchq_def[lane] = e;
       fetchq_valid_def = '1;
+      #1;
+
+      if (req_alloc_def[lane] !== exp_req_alloc ||
+          rd_reqr_def[lane]   !== exp_rd_idx    ||
+          rs1_reqr_def[lane]  !== exp_rs1_idx   ||
+          rs2_reqr_def[lane]  !== exp_rs2_idx) begin
+        $fatal(1, "[%s lane%0d comb] got alloc=%0d rd=%0d rs1=%0d rs2=%0d, exp alloc=%0d rd=%0d rs1=%0d rs2=%0d",
+               name, lane,
+               req_alloc_def[lane], rd_reqr_def[lane], rs1_reqr_def[lane], rs2_reqr_def[lane],
+               exp_req_alloc, exp_rd_idx, exp_rs1_idx, exp_rs2_idx);
+      end
+      checks++;
+
       tick();
 
       if (dec_valid_def !== '1) begin
         $fatal(1, "[%s lane%0d] expected dec_valid_def='1, got=%b", name, lane, dec_valid_def);
       end
+      if (ldst_def[lane] !== exp_rd_idx) begin
+        $fatal(1, "[%s lane%0d] expected ldst=%0d, got=%0d", name, lane, exp_rd_idx, ldst_def[lane]);
+      end
+      checks++;
       check_uop(
           $sformatf("%s lane%0d", name, lane),
           e,
@@ -259,84 +296,130 @@ module test_decoder;
 
     // I: branches (IMM_D: {rd[4:0], rest[9:0]}, 15-bit signed)
     test_instr_all_lanes("beq_pos", 7'b0_00_11_00, 5'b00101, 5'd1, 5'd2, 10'h123,
-                         20'h01523, 32'h0000_1523, 1'b0, ROUTE_BEQ);
+                         20'h01523, 32'h0000_1523, 1'b0, ROUTE_BEQ,
+                         PREG_TYPE_NONE, PREG_TYPE_INT, PREG_TYPE_INT);
     test_instr_all_lanes("bne_neg", 7'b0_00_11_01, 5'b11111, 5'd3, 5'd4, 10'h3ff,
-                         20'h07fff, 32'hffff_ffff, 1'b0, ROUTE_BNE);
+                         20'h07fff, 32'hffff_ffff, 1'b0, ROUTE_BNE,
+                         PREG_TYPE_NONE, PREG_TYPE_INT, PREG_TYPE_INT);
     test_instr_all_lanes("blt_min", 7'b0_00_11_10, 5'b10000, 5'd5, 5'd6, 10'h000,
-                         20'h04000, 32'hffff_c000, 1'b0, ROUTE_BLT);
+                         20'h04000, 32'hffff_c000, 1'b0, ROUTE_BLT,
+                         PREG_TYPE_NONE, PREG_TYPE_INT, PREG_TYPE_INT);
     test_instr_all_lanes("bge_max", 7'b0_00_11_11, 5'b01111, 5'd7, 5'd8, 10'h3ff,
-                         20'h03fff, 32'h0000_3fff, 1'b0, ROUTE_BGE);
+                         20'h03fff, 32'h0000_3fff, 1'b0, ROUTE_BGE,
+                         PREG_TYPE_NONE, PREG_TYPE_INT, PREG_TYPE_INT);
 
     // I: jal (IMM_B: 20-bit signed), jalr (IMM_C: 15-bit signed)
     test_instr_all_lanes("jal_pos",  7'b0_01_01_00, 5'd2, 5'b01010, 5'b10101, 10'h2aa,
-                         20'h556aa, 32'h0005_56aa, 1'b0, ROUTE_JAL);
+                         20'h556aa, 32'h0005_56aa, 1'b0, ROUTE_JAL,
+                         PREG_TYPE_INT, PREG_TYPE_NONE, PREG_TYPE_NONE);
     test_instr_all_lanes("jal_neg",  7'b0_01_01_00, 5'd2, 5'b10000, 5'b00000, 10'h001,
-                         20'h80001, 32'hfff8_0001, 1'b0, ROUTE_JAL);
+                         20'h80001, 32'hfff8_0001, 1'b0, ROUTE_JAL,
+                         PREG_TYPE_INT, PREG_TYPE_NONE, PREG_TYPE_NONE);
     test_instr_all_lanes("jalr_neg", 7'b0_01_10_00, 5'd2, 5'd3, 5'b11111, 10'h3fe,
-                         20'h07ffe, 32'hffff_fffe, 1'b0, ROUTE_JALR);
+                         20'h07ffe, 32'hffff_fffe, 1'b0, ROUTE_JALR,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_NONE);
 
     // I: arithmetic
     test_instr_all_lanes("addi_pos", 7'b0_01_10_01, 5'd3, 5'd4, 5'b00010, 10'h005,
-                         20'h00805, 32'h0000_0805, 1'b0, ROUTE_ADDI);
+                         20'h00805, 32'h0000_0805, 1'b0, ROUTE_ADDI,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_NONE);
     test_instr_all_lanes("addi_neg", 7'b0_01_10_01, 5'd3, 5'd4, 5'b10000, 10'h001,
-                         20'h04001, 32'hffff_c001, 1'b0, ROUTE_ADDI);
+                         20'h04001, 32'hffff_c001, 1'b0, ROUTE_ADDI,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_NONE);
     test_instr_all_lanes("sra",      7'b0_01_10_11, 5'd5, 5'd6, 5'b11111, 10'h3e0,
-                         20'h07fe0, 32'hffff_ffe0, 1'b0, ROUTE_SRA);
+                         20'h07fe0, 32'hffff_ffe0, 1'b0, ROUTE_SRA,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_NONE);
     test_instr_all_lanes("add",      7'b0_01_11_00, 5'd7, 5'd8, 5'd9, 10'h000,
-                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_ADD);
+                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_ADD,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_INT);
     test_instr_all_lanes("sub",      7'b0_01_11_01, 5'd10, 5'd11, 5'd12, 10'h000,
-                         20'h02800, 32'h0000_2800, 1'b0, ROUTE_SUB);
+                         20'h02800, 32'h0000_2800, 1'b0, ROUTE_SUB,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_INT);
 
     // MEM: loads and stores
     test_instr_all_lanes("lw",  7'b0_01_10_10, 5'd3, 5'd1, 5'b00000, 10'h010,
-                         20'h00010, 32'h0000_0010, 1'b0, ROUTE_LW);
+                         20'h00010, 32'h0000_0010, 1'b0, ROUTE_LW,
+                         PREG_TYPE_INT, PREG_TYPE_INT, PREG_TYPE_NONE);
     test_instr_all_lanes("flw", 7'b0_10_10_00, 5'd4, 5'd1, 5'b11111, 10'h3f0,
-                         20'h07ff0, 32'hffff_fff0, 1'b0, ROUTE_FLW);
+                         20'h07ff0, 32'hffff_fff0, 1'b0, ROUTE_FLW,
+                         PREG_TYPE_FLOAT, PREG_TYPE_INT, PREG_TYPE_NONE);
     test_instr_all_lanes("sw",  7'b0_11_11_00, 5'b00011, 5'd1, 5'd5, 10'h020,
-                         20'h00c20, 32'h0000_0c20, 1'b1, ROUTE_SW);
+                         20'h00c20, 32'h0000_0c20, 1'b1, ROUTE_SW,
+                         PREG_TYPE_NONE, PREG_TYPE_INT, PREG_TYPE_INT);
     test_instr_all_lanes("fsw", 7'b0_11_11_01, 5'b11110, 5'd1, 5'd6, 10'h3ff,
-                         20'h07bff, 32'hffff_fbff, 1'b1, ROUTE_FSW);
+                         20'h07bff, 32'hffff_fbff, 1'b1, ROUTE_FSW,
+                         PREG_TYPE_NONE, PREG_TYPE_INT, PREG_TYPE_FLOAT);
 
     // F1: float branches, short ops, fmul, ftoi
     test_instr_all_lanes("fbeq",   7'b1_00_11_00, 5'b00001, 5'd1, 5'd2, 10'h004,
-                         20'h00404, 32'h0000_0404, 1'b0, ROUTE_FBEQ);
+                         20'h00404, 32'h0000_0404, 1'b0, ROUTE_FBEQ,
+                         PREG_TYPE_NONE, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
     test_instr_all_lanes("fbne",   7'b1_00_11_01, 5'b11111, 5'd1, 5'd2, 10'h3fc,
-                         20'h07ffc, 32'hffff_fffc, 1'b0, ROUTE_FBNE);
+                         20'h07ffc, 32'hffff_fffc, 1'b0, ROUTE_FBNE,
+                         PREG_TYPE_NONE, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
     test_instr_all_lanes("fblt",   7'b1_00_11_10, 5'b00000, 5'd1, 5'd2, 10'h008,
-                         20'h00008, 32'h0000_0008, 1'b0, ROUTE_FBLT);
+                         20'h00008, 32'h0000_0008, 1'b0, ROUTE_FBLT,
+                         PREG_TYPE_NONE, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
     test_instr_all_lanes("fbge",   7'b1_00_11_11, 5'b10000, 5'd1, 5'd2, 10'h000,
-                         20'h04000, 32'hffff_c000, 1'b0, ROUTE_FBGE);
+                         20'h04000, 32'hffff_c000, 1'b0, ROUTE_FBGE,
+                         PREG_TYPE_NONE, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
     // fli uses IMM_A: {imm[19:0], 12'b0} (e.g., 0x3f800 -> 1.0f = 0x3f80_0000)
     test_instr_all_lanes("fli",    7'b1_10_00_00, 5'd1, 5'b00111, 5'b11110, 10'h000,
-                         20'h3f800, 32'h3f80_0000, 1'b0, ROUTE_FLI);
+                         20'h3f800, 32'h3f80_0000, 1'b0, ROUTE_FLI,
+                         PREG_TYPE_FLOAT, PREG_TYPE_NONE, PREG_TYPE_NONE);
     test_instr_all_lanes("flhi",   7'b1_10_01_00, 5'd2, 5'b00000, 5'b00000, 10'd11,
-                         20'h0000b, 32'h0000_000b, 1'b0, ROUTE_FLHI);
+                         20'h0000b, 32'h0000_000b, 1'b0, ROUTE_FLHI,
+                         PREG_TYPE_FLOAT, PREG_TYPE_NONE, PREG_TYPE_NONE);
     test_instr_all_lanes("fcsign", 7'b1_10_10_01, 5'd3, 5'd4, 5'b00000, 10'd2,
-                         20'h00002, 32'h0000_0002, 1'b0, ROUTE_FCSIGN);
+                         20'h00002, 32'h0000_0002, 1'b0, ROUTE_FCSIGN,
+                         PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_NONE);
     test_instr_all_lanes("fmul",   7'b1_10_11_10, 5'd5, 5'd6, 5'd7, 10'h000,
-                         20'h01400, 32'h0000_1400, 1'b0, ROUTE_FMUL);
-    test_instr_all_lanes("ftoi",   7'b1_01_10_00, 5'd3, 5'd4, 5'd0, 10'h000,
-                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_FTOI);
+                         20'h01400, 32'h0000_1400, 1'b0, ROUTE_FMUL,
+                         PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
+    test_instr_all_lanes("ftoi",   7'b1_01_10_00, 5'd3, 5'd4, 5'd5, 10'h000,
+                         20'h01400, 32'h0000_1400, 1'b0, ROUTE_FTOI,
+                         PREG_TYPE_INT, PREG_TYPE_FLOAT, PREG_TYPE_NONE);
 
     // F2: itof, fsqrt, fadd, fsub
-    test_instr_all_lanes("itof",  7'b1_10_10_00, 5'd3, 5'd4, 5'd0, 10'h000,
-                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_ITOF);
-    test_instr_all_lanes("fsqrt", 7'b1_10_10_10, 5'd5, 5'd6, 5'd0, 10'h000,
-                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_FSQRT);
+    test_instr_all_lanes("itof",  7'b1_10_10_00, 5'd3, 5'd4, 5'd5, 10'h000,
+                         20'h01400, 32'h0000_1400, 1'b0, ROUTE_ITOF,
+                         PREG_TYPE_FLOAT, PREG_TYPE_INT, PREG_TYPE_NONE);
+    test_instr_all_lanes("fsqrt", 7'b1_10_10_10, 5'd5, 5'd6, 5'd7, 10'h000,
+                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_FSQRT,
+                         PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_NONE);
     test_instr_all_lanes("fadd",  7'b1_10_11_00, 5'd7, 5'd8, 5'd9, 10'h000,
-                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_FADD);
+                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_FADD,
+                         PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
     test_instr_all_lanes("fsub",  7'b1_10_11_01, 5'd10, 5'd11, 5'd12, 10'h000,
-                         20'h02800, 32'h0000_2800, 1'b0, ROUTE_FSUB);
+                         20'h02800, 32'h0000_2800, 1'b0, ROUTE_FSUB,
+                         PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
 
     // F3: fdiv
     test_instr_all_lanes("fdiv",  7'b1_10_11_11, 5'd13, 5'd14, 5'd15, 10'h000,
-                         20'h03400, 32'h0000_3400, 1'b0, ROUTE_FDIV);
+                         20'h03400, 32'h0000_3400, 1'b0, ROUTE_FDIV,
+                         PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
 
     // nop / halt (unimplemented -> default route = '0, is_store = 0 even for halt!)
-    test_instr_all_lanes("nop",   7'b0_00_00_00, 5'd0, 5'd0, 5'd0, 10'h000,
-                         20'h00000, 32'h0000_0000, 1'b0, '0);
-    test_instr_all_lanes("halt",  7'b1_11_11_11, 5'd0, 5'd0, 5'd0, 10'h000,
-                         20'h00000, 32'h0000_0000, 1'b0, '0);
+    test_instr_all_lanes("nop",   7'b0_00_00_00, 5'd1, 5'd2, 5'd3, 10'h000,
+                         20'h10c00, 32'h10c0_0000, 1'b0, '0,
+                         PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
+    test_instr_all_lanes("halt",  7'b1_11_11_11, 5'd1, 5'd2, 5'd3, 10'h000,
+                         20'h00400, 32'h0000_0400, 1'b0, '0,
+                         PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
+
+    // Zero register (x0 / f0) checks for rd, rs1, rs2
+    test_instr_all_lanes("jal_x0",    7'b0_01_01_00, 5'd0, 5'b00001, 5'b00010, 10'h003,
+                         20'h08803, 32'h0000_8803, 1'b0, ROUTE_JAL,
+                         PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
+    test_instr_all_lanes("add_x0",    7'b0_01_11_00, 5'd0, 5'd0, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_ADD,
+                         PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
+    test_instr_all_lanes("fadd_f0",   7'b1_10_11_00, 5'd0, 5'd0, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_FADD,
+                         PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
+    test_instr_all_lanes("flw_f0_x0", 7'b0_10_10_00, 5'd0, 5'd0, 5'b00001, 10'h004,
+                         20'h00404, 32'h0000_0404, 1'b0, ROUTE_FLW,
+                         PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
 
     // -------------------------------------------------------------------------
     // Simultaneous multi-lane decode with non-default DISPATCH_W = 3
@@ -374,7 +457,7 @@ module test_decoder;
     fetchq_valid_def = 2'b01;
     fetchq_def[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd1, 5'd2, 5'b00000, 10'd99),
                              16'h0500, 16'h0501, 5'd4, 8'h0f, 3'd2);
-    fetchq_def[1] = mk_entry(mk_instr(7'b0_11_11_00, 5'd3, 5'd4, 5'd5, 10'd11),
+    fetchq_def[1] = mk_entry(mk_instr(7'b0_01_11_00, 5'd3, 5'd4, 5'd5, 10'd0),
                              16'h0501, 16'h0502, 5'd5, 8'h1f, 3'd3);
     #1;
     for (int i = 0; i < W_DEF; i++) begin
@@ -384,21 +467,27 @@ module test_decoder;
     end
     checks++;
 
-    // 2. Partial valid + resolve_mask on latch (and comb br_alive before posedge)
+    // 2. Partial valid + resolve_mask on latch (and comb br_alive / req_alloc before posedge)
     resolve_mask = 8'h03;
     #1;
     if (br_alive_def[0] !== 8'h0c || br_alive_def[1] !== 8'h00) begin
       $fatal(1, "[partial_valid br_alive] expected 0c/00, got %h/%h",
              br_alive_def[0], br_alive_def[1]);
     end
+    if (req_alloc_def[0] !== PREG_TYPE_INT || req_alloc_def[1] !== PREG_TYPE_NONE ||
+        rd_reqr_def[1] !== '0 || rs1_reqr_def[1] !== '0 || rs2_reqr_def[1] !== '0) begin
+      $fatal(1, "[partial_valid invalid_lane] got alloc=%0d/%0d lane1 rd=%0d rs1=%0d rs2=%0d",
+             req_alloc_def[0], req_alloc_def[1], rd_reqr_def[1], rs1_reqr_def[1], rs2_reqr_def[1]);
+    end
     checks++;
     tick();
     if (dec_valid_def !== 2'b01) begin
       $fatal(1, "[partial_valid] expected dec_valid_def=2'b01, got=%b", dec_valid_def);
     end
-    if (dec_def[0].pc !== 16'h0500 || dec_def[0].brmask !== 8'h0c || dec_def[1] !== '0) begin
-      $fatal(1, "[partial_valid] got lane0 pc=%h brmask=%h, lane1=%h",
-             dec_def[0].pc, dec_def[0].brmask, dec_def[1]);
+    if (dec_def[0].pc !== 16'h0500 || dec_def[0].brmask !== 8'h0c || dec_def[1] !== '0 ||
+        ldst_def[0] !== 6'd1 || ldst_def[1] !== '0) begin
+      $fatal(1, "[partial_valid] got lane0 pc=%h brmask=%h ldst=%0d, lane1=%h ldst=%0d",
+             dec_def[0].pc, dec_def[0].brmask, ldst_def[0], dec_def[1], ldst_def[1]);
     end
     checks++;
 

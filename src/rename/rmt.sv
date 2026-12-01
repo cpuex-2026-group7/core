@@ -32,8 +32,7 @@ module rmt #(
     input wire ooo_types::preg_t                  comm_value_reqw[DISPATCH_W],
     input wire logic             [DISPATCH_W-1:0] comm_valid_reqw
 );
-  // assume that LREG_COUNT_I = LREG_COUNT_F
-  localparam int LREG_COUNT_I = LREG_COUNT / 2;
+  localparam ooo_types::preg_t PREG_NONE = '{typ: ooo_types::PREG_TYPE_NONE, idx: '0};
 
   // FF array.
   ooo_types::preg_t rmt_entry[LREG_COUNT];
@@ -50,14 +49,10 @@ module rmt #(
 
   always_ff @(posedge clk) begin : update_entry
     if (rst) begin
-      // initialize all mapping to zeroreg
-      for (int i = 0; i < LREG_COUNT_I; i++) begin
-        rmt_entry[i].typ <= ooo_types::PREG_TYPE_INT;
-        rmt_entry[i].idx <= '0;
-      end
-      for (int i = LREG_COUNT_I; i < LREG_COUNT; i++) begin
-        rmt_entry[i].typ <= ooo_types::PREG_TYPE_FLOAT;
-        rmt_entry[i].idx <= '0;
+      // initialize all mapping to PREG_NONE (value 0 / always ready)
+      for (int i = 0; i < LREG_COUNT; i++) begin
+        rmt_entry[i]    <= PREG_NONE;
+        rmt_commited[i] <= PREG_NONE;
       end
     end else if (excp) begin
       for (int i = 0; i < LREG_COUNT; i++) begin
