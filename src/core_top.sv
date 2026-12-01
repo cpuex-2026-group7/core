@@ -24,7 +24,11 @@ module core_top #(
     inout  wire [ 1:0] ddr2_dqs_p,
     output wire [ 0:0] ddr2_cs_n,
     output wire [ 1:0] ddr2_dm,
-    output wire [ 0:0] ddr2_odt
+    output wire [ 0:0] ddr2_odt,
+
+    // i_mem
+    output types::pc_t i_mem_addr[FETCH_W],
+    input wire isa::instr_t i_mem_rdata[FETCH_W]
 );
   localparam int DC_TAG_W = lsu_types::DC_TAG_W;
   localparam int MAX_BR   = ooo_types::MAX_BR;
@@ -71,6 +75,12 @@ module core_top #(
   logic [MAX_BR-1:0] dc_br_resolve_mask_ff;
   logic dc_kill_all_ff;
 
+  // backend -> frontend
+  ooo_types::br_update_t br_update_ff;
+
+  // frontend -> decoder
+  frontend_pkg::fetchq_entry_t fetchq_dout[ooo_types::DISPATCH_W];
+
   frontend_top #(
       .RAS_SIZE(RAS_SIZE),
       .GHR_ENTRY(GHR_ENTRY),
@@ -80,12 +90,12 @@ module core_top #(
   ) u_frontend_top (
       .clk(clk),
       .rst(core_rst_ff),
-      .fetch_pcs(),
-      .fetch_en(),
-      .instrs(),
-      .br_update(),
-      .req_stall(),
-      .fetchq_dout(),
+      .fetch_pcs(i_mem_addr),
+      .fetch_en(),  // necessary?
+      .instrs(i_mem_rdata),
+      .br_update(br_update_ff),
+      .req_stall(),  // necessary?
+      .fetchq_dout(fetchq_dout),
       .fetchq_pop(),
       .fetchq_valid(),
       .ftq_pop(),
