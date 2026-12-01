@@ -14,8 +14,18 @@ module decoder #(
     input wire logic [DISPATCH_W-1:0] fetchq_valid,
     input wire frontend_pkg::fetchq_entry_t fetchq_out[DISPATCH_W],
 
+    // after FF
     output logic [DISPATCH_W-1:0] dec_valid,
-    output uop_types::dec_uop_t dec_uop[DISPATCH_W]
+    output uop_types::dec_uop_t dec_uop[DISPATCH_W],
+
+    // before FF
+    output types::rf_idx_t rd_reqr[DISPATCH_W],
+    output types::rf_idx_t rs1_reqr[DISPATCH_W],
+    output types::rf_idx_t rs2_reqr[DISPATCH_W],
+    output ooo_types::brmask_t br_alive[DISPATCH_W],
+    output logic snapshot[DISPATCH_W],
+    output ooo_types::br_tag_t ss_brtag[DISPATCH_W],
+    output ooo_types::preg_type_t req_alloc[DISPATCH_W]
 );
 
   // disp_uopの情報生成の責務
@@ -47,13 +57,13 @@ module decoder #(
 
   for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_lane
     always_comb begin : decode_lane
-      isa::instr_t           instr;
-      logic [6:0]            op_bits;
-      uop_types::uop_route_t route;
+      isa::instr_t                 instr;
+      logic                  [6:0] op_bits;
+      uop_types::uop_route_t       route;
 
-      dec_uop_comb[i] = '0;
-      instr           = fetchq_out[i].instr;
-      op_bits         = instr.op;
+      dec_uop_comb[i]            = '0;
+      instr                      = fetchq_out[i].instr;
+      op_bits                    = instr.op;
 
       // fetchqからの引き継ぎ情報
       dec_uop_comb[i].pc         = fetchq_out[i].pc;
@@ -63,7 +73,7 @@ module decoder #(
       dec_uop_comb[i].br_tag     = fetchq_out[i].brtag;
 
       // 即値
-      dec_uop_comb[i].imm_type = instr.op.imm;
+      dec_uop_comb[i].imm_type   = instr.op.imm;
       case (instr.op.imm)
         isa::IMM_A,
         isa::IMM_B: dec_uop_comb[i].imm = {instr.rs1, instr.rs2, instr.rest};
@@ -119,6 +129,45 @@ module decoder #(
 
       dec_uop_comb[i].dest_eu = route.dest_eu;
       dec_uop_comb[i].dest_fu = route.dest_fu;
+      snapshot[i] = fetchq_valid[i] &&
+      (route == uop_types::ROUTE_BEQ || route == uop_types::ROUTE_BNE ||
+      route == uop_types::ROUTE_BLT || route == uop_types::ROUTE_BGE ||
+       route == uop_types::ROUTE_JAL || route == uop_types::ROUTE_JALR ||
+       route == uop_types::ROUTE_FBEQ || route == uop_types::ROUTE_FBNE ||
+       route == uop_types::ROUTE_FBLT || route == uop_types::ROUTE_FBGE);
+    end
+  end
+
+  always_comb begin : assign_r_reqr
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      rd_reqr[i]  = fetchq_out[i].instr.rd;
+      rs1_reqr[i] = fetchq_out[i].instr.rs1;
+      rs2_reqr[i] = fetchq_out[i].instr.rs2;
+    end
+  end
+
+  always_comb begin : assign_br_alive
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      br_alive[i] = fetchq_valid[i] ? dec_uop_comb[i].brmask : '0;
+    end
+  end
+
+  always_comb begin : assign_ss_brtag
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      ss_brtag[i] = fetchq_out[i].brtag;
+    end
+  end
+
+  always_comb begin : assign_req_alloc
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      case (dec_uop_comb[i].dest_eu)
+        uop_types::EU_I:   req_alloc[i] = ooo_types::PREG_TYPE_INT;
+        uop_types::EU_MEM: req_alloc[i] = ooo_types::PREG_TYPE_INT;
+        uop_types::EU_F_1: req_alloc[i] = ooo_types::PREG_TYPE_FLOAT;
+        uop_types::EU_F_2: req_alloc[i] = ooo_types::PREG_TYPE_FLOAT;
+        uop_types::EU_F_3: req_alloc[i] = ooo_types::PREG_TYPE_FLOAT;
+        default:           req_alloc[i] = ooo_types::PREG_TYPE_NONE;
+      endcase
     end
   end
 

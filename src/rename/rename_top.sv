@@ -4,8 +4,7 @@
 module rename_top #(
     parameter int NUM_PHYS_REGS = 64,
     parameter int NUM_LOGIC_REGS = 64,
-    parameter int DISPATCH_W = 2,
-    parameter int MAX_BR = 8,
+    parameter int DISPATCH_W = ooo_types::DISPATCH_W,
     parameter int DISPATCH_W_I = 2,
     parameter int DISPATCH_W_MEM = 2,
     parameter int DISPATCH_W_F = 2
@@ -23,7 +22,7 @@ module rename_top #(
     input wire types::rf_idx_t rd_reqr[DISPATCH_W],
     input wire types::rf_idx_t rs1_reqr[DISPATCH_W],
     input wire types::rf_idx_t rs2_reqr[DISPATCH_W],
-    input wire logic br_alive[MAX_BR],
+    input wire ooo_types::brmask_t br_alive[DISPATCH_W],
     input wire logic snapshot[DISPATCH_W],
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
     input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
@@ -49,6 +48,8 @@ module rename_top #(
     input wire logic rmt_valid_reqw[DISPATCH_W]
 );
 
+
+  localparam int MAX_BR = ooo_types::MAX_BR;
 
   logic flush;
   assign flush = mispredict || excp || rst;
@@ -126,8 +127,7 @@ module rename_top #(
 
   freelist #(
       .PREG_W(NUM_PHYS_REGS),
-      .DISPATCH_W(DISPATCH_W),
-      .MAX_BR(MAX_BR)
+      .DISPATCH_W(DISPATCH_W)
   ) u_freelist (
       .rst(rst),
       .clk(clk),
@@ -136,6 +136,8 @@ module rename_top #(
       .brtag(mis_brtag),
 
       .br_alive(br_alive),
+      .snapshot(snapshot),
+      .ss_brtag(ss_brtag),
 
       .alloc_en  (!stall),
       .req_alloc (req_alloc),

@@ -10,8 +10,7 @@
 // just disable entries by assigning zeros to freelist.
 module freelist #(
     parameter int PREG_W = 64,
-    parameter int DISPATCH_W = 2,
-    parameter int MAX_BR = 8
+    parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
     input wire logic rst,
     input wire logic clk,
@@ -19,7 +18,9 @@ module freelist #(
     input wire logic mispredict,
     input wire ooo_types::br_tag_t brtag,
 
-    input wire logic br_alive[MAX_BR],
+    input wire ooo_types::brmask_t br_alive[DISPATCH_W],
+    input wire logic snapshot[DISPATCH_W],
+    input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
 
     input wire logic alloc_en,
     input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
@@ -50,10 +51,13 @@ module freelist #(
   logic ready_F;
   logic do_alloc;
 
-  logic [PREG_W-1:1] alloc_preg_I;
-  logic [PREG_W-1:1] alloc_preg_F;
-  logic [PREG_W-1:1] alloc_preg_I_en;
-  logic [PREG_W-1:1] alloc_preg_F_en;
+  logic [PREG_W-1:1] alloc_preg_I[DISPATCH_W];
+  logic [PREG_W-1:1] alloc_preg_F[DISPATCH_W];
+  logic [PREG_W-1:1] alloc_preg_I_en[DISPATCH_W];
+  logic [PREG_W-1:1] alloc_preg_F_en[DISPATCH_W];
+  logic [PREG_W-1:1] alloc_preg_I_all;
+  logic [PREG_W-1:1] alloc_preg_F_all;
+  logic snapshot_en[DISPATCH_W];
 
   logic [PREG_W-1:0] req_return_idx_onehot[DISPATCH_W];
   logic [PREG_W-1:1] req_return_idx_mask_I;
@@ -84,18 +88,29 @@ module freelist #(
   assign ready = ready_I && ready_F;
   assign do_alloc = alloc_en && ready && !mispredict;
 
-  assign alloc_preg_I_en = do_alloc ? alloc_preg_I : '0;
-  assign alloc_preg_F_en = do_alloc ? alloc_preg_F : '0;
+  always_comb begin : gate_alloc_and_snap
+    alloc_preg_I_all = '0;
+    alloc_preg_F_all = '0;
+    for (int i = 0; i < DISPATCH_W; ++i) begin
+      alloc_preg_I_en[i] = do_alloc ? alloc_preg_I[i] : '0;
+      alloc_preg_F_en[i] = do_alloc ? alloc_preg_F[i] : '0;
+      alloc_preg_I_all |= alloc_preg_I_en[i];
+      alloc_preg_F_all |= alloc_preg_F_en[i];
+      snapshot_en[i] = do_alloc && snapshot[i];
+    end
+  end
 
   alloclist #(
-      .MAX_BR(MAX_BR),
-      .PREG_W(PREG_W)
+      .PREG_W(PREG_W),
+      .DISPATCH_W(DISPATCH_W)
   ) u_alloc_list (
       .clk(clk),
       .rst(rst),
       .br_alive(br_alive),
       .alloc_preg_I(alloc_preg_I_en),
       .alloc_preg_F(alloc_preg_F_en),
+      .snapshot(snapshot_en),
+      .ss_brtag(ss_brtag),
       .get_br(brtag),
       .out_alloclist_I(alloc_list_I),
       .out_alloclist_F(alloc_list_F)
@@ -109,9 +124,9 @@ module freelist #(
 
     idx_I = 0;
     idx_F = 0;
-    alloc_mask_I = '0;
-    alloc_mask_F = '0;
     for (int i = 0; i < DISPATCH_W; ++i) begin
+      alloc_mask_I = '0;
+      alloc_mask_F = '0;
       resp_alloc[i].typ = req_alloc[i];
       resp_alloc[i].idx = '0;
       resp_valid[i] = 1'b0;
@@ -140,9 +155,9 @@ module freelist #(
 `endif
         end
       endcase
+      alloc_preg_I[i] = alloc_mask_I[PREG_W-1:1];
+      alloc_preg_F[i] = alloc_mask_F[PREG_W-1:1];
     end
-    alloc_preg_I = alloc_mask_I[PREG_W-1:1];
-    alloc_preg_F = alloc_mask_F[PREG_W-1:1];
   end
 
   // assumes PREG_COUNT_I = PREG_COUNT_F
@@ -182,8 +197,8 @@ module freelist #(
       free_list_I <= free_list_I | alloc_list_I;
       free_list_F <= free_list_F | alloc_list_F;
     end else begin
-      free_list_I <= (free_list_I & ~alloc_preg_I_en) | req_return_idx_mask_I;
-      free_list_F <= (free_list_F & ~alloc_preg_F_en) | req_return_idx_mask_F;
+      free_list_I <= (free_list_I & ~alloc_preg_I_all) | req_return_idx_mask_I;
+      free_list_F <= (free_list_F & ~alloc_preg_F_all) | req_return_idx_mask_F;
     end
   end
 

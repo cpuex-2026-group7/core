@@ -24,11 +24,25 @@ module test_decoder;
   fetchq_entry_t    fetchq_def[W_DEF];
   logic [W_DEF-1:0] dec_valid_def;
   dec_uop_t         dec_def[W_DEF];
+  rf_idx_t          rd_reqr_def[W_DEF];
+  rf_idx_t          rs1_reqr_def[W_DEF];
+  rf_idx_t          rs2_reqr_def[W_DEF];
+  brmask_t          br_alive_def[W_DEF];
+  logic             snapshot_def[W_DEF];
+  br_tag_t          ss_brtag_def[W_DEF];
+  preg_type_t       req_alloc_def[W_DEF];
 
   logic [W_3-1:0]   fetchq_valid_3;
   fetchq_entry_t    fetchq_3[W_3];
   logic [W_3-1:0]   dec_valid_3;
   dec_uop_t         dec_3[W_3];
+  rf_idx_t          rd_reqr_3[W_3];
+  rf_idx_t          rs1_reqr_3[W_3];
+  rf_idx_t          rs2_reqr_3[W_3];
+  brmask_t          br_alive_3[W_3];
+  logic             snapshot_3[W_3];
+  br_tag_t          ss_brtag_3[W_3];
+  preg_type_t       req_alloc_3[W_3];
 
   int checks = 0;
 
@@ -41,7 +55,14 @@ module test_decoder;
       .fetchq_valid(fetchq_valid_def),
       .fetchq_out(fetchq_def),
       .dec_valid(dec_valid_def),
-      .dec_uop(dec_def)
+      .dec_uop(dec_def),
+      .rd_reqr(rd_reqr_def),
+      .rs1_reqr(rs1_reqr_def),
+      .rs2_reqr(rs2_reqr_def),
+      .br_alive(br_alive_def),
+      .snapshot(snapshot_def),
+      .ss_brtag(ss_brtag_def),
+      .req_alloc(req_alloc_def)
   );
 
   decoder #(
@@ -55,7 +76,14 @@ module test_decoder;
       .fetchq_valid(fetchq_valid_3),
       .fetchq_out(fetchq_3),
       .dec_valid(dec_valid_3),
-      .dec_uop(dec_3)
+      .dec_uop(dec_3),
+      .rd_reqr(rd_reqr_3),
+      .rs1_reqr(rs1_reqr_3),
+      .rs2_reqr(rs2_reqr_3),
+      .br_alive(br_alive_3),
+      .snapshot(snapshot_3),
+      .ss_brtag(ss_brtag_3),
+      .req_alloc(req_alloc_3)
   );
 
   task automatic tick();
@@ -320,6 +348,11 @@ module test_decoder;
                            16'h0101, 16'h0102, 5'd2, 8'h03, 3'd1);  // fsw
     fetchq_3[2] = mk_entry(mk_instr(7'b1_10_10_10, 5'd8, 5'd9, 5'd0, 10'd0),
                            16'h0102, 16'h0103, 5'd3, 8'h07, 3'd2);  // fsqrt
+    #1;
+    if (br_alive_3[0] !== 8'h01 || br_alive_3[1] !== 8'h03 || br_alive_3[2] !== 8'h07) begin
+      $fatal(1, "[w3 br_alive] got %h %h %h", br_alive_3[0], br_alive_3[1], br_alive_3[2]);
+    end
+    checks++;
     tick();
 
     if (dec_valid_3 !== 3'b111) begin
@@ -351,8 +384,14 @@ module test_decoder;
     end
     checks++;
 
-    // 2. Partial valid + resolve_mask on latch
+    // 2. Partial valid + resolve_mask on latch (and comb br_alive before posedge)
     resolve_mask = 8'h03;
+    #1;
+    if (br_alive_def[0] !== 8'h0c || br_alive_def[1] !== 8'h00) begin
+      $fatal(1, "[partial_valid br_alive] expected 0c/00, got %h/%h",
+             br_alive_def[0], br_alive_def[1]);
+    end
+    checks++;
     tick();
     if (dec_valid_def !== 2'b01) begin
       $fatal(1, "[partial_valid] expected dec_valid_def=2'b01, got=%b", dec_valid_def);
