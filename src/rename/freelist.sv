@@ -21,6 +21,7 @@ module freelist #(
 
     input wire logic br_alive[MAX_BR],
 
+    input wire logic alloc_en,
     input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
     output ooo_types::preg_t resp_alloc[DISPATCH_W],
     output logic [DISPATCH_W-1:0] resp_valid,
@@ -28,9 +29,10 @@ module freelist #(
     // idk if DISPATCH_W is suitable here.
     input wire ooo_types::preg_t req_return[DISPATCH_W],
 
-    output logic empty_I,
-    output logic empty_F
+    output logic ready
 );
+
+  localparam int IDX_W = (PREG_W > 1) ? $clog2(PREG_W) : 1;
 
   logic [PREG_W-1:1] alloc_list_I;
   logic [PREG_W-1:1] alloc_list_F;
@@ -39,21 +41,51 @@ module freelist #(
   logic [PREG_W-1:1] free_list_I;
   logic [PREG_W-1:1] free_list_F;
 
-  // remaining slots after allocation
-  logic [PREG_W-1:1] remaining_I;
-  logic [PREG_W-1:1] remaining_F;
+  logic found_I[DISPATCH_W];
+  logic found_F[DISPATCH_W];
+  logic [IDX_W-1:0] cand_I[DISPATCH_W];
+  logic [IDX_W-1:0] cand_F[DISPATCH_W];
+
+  logic ready_I;
+  logic ready_F;
+  logic do_alloc;
 
   logic [PREG_W-1:1] alloc_preg_I;
   logic [PREG_W-1:1] alloc_preg_F;
-  logic [PREG_W-1:1] selected_onehot[DISPATCH_W];
-  ooo_types::preg_idx_t selected_num[DISPATCH_W];
+  logic [PREG_W-1:1] alloc_preg_I_en;
+  logic [PREG_W-1:1] alloc_preg_F_en;
 
   logic [PREG_W-1:0] req_return_idx_onehot[DISPATCH_W];
   logic [PREG_W-1:1] req_return_idx_mask_I;
   logic [PREG_W-1:1] req_return_idx_mask_F;
 
-  assign empty_I = ~(|free_list_I);
-  assign empty_F = ~(|free_list_F);
+  // find_empty_slot expects bitmap: 1=used, 0=empty.
+  // Bit 0 is fixed to 1'b1 so preg 0 (zero register) is never allocated.
+  find_empty_slot #(
+      .SIZE(PREG_W),
+      .FIND_NUM(DISPATCH_W)
+  ) u_find_empty_I (
+      .bitmap({~free_list_I, 1'b1}),
+      .found (found_I),
+      .slot  (cand_I)
+  );
+
+  find_empty_slot #(
+      .SIZE(PREG_W),
+      .FIND_NUM(DISPATCH_W)
+  ) u_find_empty_F (
+      .bitmap({~free_list_F, 1'b1}),
+      .found (found_F),
+      .slot  (cand_F)
+  );
+
+  assign ready_I = found_I[DISPATCH_W-1];
+  assign ready_F = found_F[DISPATCH_W-1];
+  assign ready = ready_I && ready_F;
+  assign do_alloc = alloc_en && ready && !mispredict;
+
+  assign alloc_preg_I_en = do_alloc ? alloc_preg_I : '0;
+  assign alloc_preg_F_en = do_alloc ? alloc_preg_F : '0;
 
   alloclist #(
       .MAX_BR(MAX_BR),
@@ -62,87 +94,81 @@ module freelist #(
       .clk(clk),
       .rst(rst),
       .br_alive(br_alive),
-      .alloc_preg_I(alloc_preg_I),
-      .alloc_preg_F(alloc_preg_F),
+      .alloc_preg_I(alloc_preg_I_en),
+      .alloc_preg_F(alloc_preg_F_en),
       .get_br(brtag),
       .out_alloclist_I(alloc_list_I),
       .out_alloclist_F(alloc_list_F)
   );
 
-  // naive priroity encoder; room for improvement.
-  always_comb begin : find_entry
-    remaining_I  = free_list_I;
-    remaining_F  = free_list_F;
-    alloc_preg_I = '0;
-    alloc_preg_F = '0;
+  always_comb begin : assign_alloc
+    int idx_I;
+    int idx_F;
+    logic [PREG_W-1:0] alloc_mask_I;
+    logic [PREG_W-1:0] alloc_mask_F;
+
+    idx_I = 0;
+    idx_F = 0;
+    alloc_mask_I = '0;
+    alloc_mask_F = '0;
     for (int i = 0; i < DISPATCH_W; ++i) begin
+      resp_alloc[i].typ = req_alloc[i];
+      resp_alloc[i].idx = '0;
+      resp_valid[i] = 1'b0;
       unique case (req_alloc[i])
-        ooo_types::PREG_TYPE_I: begin
-          selected_onehot[i] = remaining_I & (~remaining_I + 1);
-          remaining_I = remaining_I & ~selected_onehot[i];
-          resp_valid[i] = |selected_onehot[i];
-          alloc_preg_I = alloc_preg_F | selected_onehot[i];
+        ooo_types::PREG_TYPE_INT: begin
+          if (ready && found_I[idx_I]) begin
+            resp_alloc[i].idx = ooo_types::preg_idx_t'(cand_I[idx_I]);
+            resp_valid[i] = 1'b1;
+            alloc_mask_I[cand_I[idx_I]] = 1'b1;
+          end
+          idx_I++;
         end
-        ooo_types::PREG_TYPE_F: begin
-          selected_onehot[i] = remaining_F & (~remaining_F + 1);
-          remaining_F = remaining_F & ~selected_onehot[i];
-          resp_valid[i] = |selected_onehot[i];
-          alloc_preg_F = alloc_preg_F | selected_onehot[i];
+        ooo_types::PREG_TYPE_FLOAT: begin
+          if (ready && found_F[idx_F]) begin
+            resp_alloc[i].idx = ooo_types::preg_idx_t'(cand_F[idx_F]);
+            resp_valid[i] = 1'b1;
+            alloc_mask_F[cand_F[idx_F]] = 1'b1;
+          end
+          idx_F++;
         end
         ooo_types::PREG_TYPE_NONE: begin
-          selected_onehot[i] = '0;
-          resp_valid[i] = 1'b0;
         end
         default: begin
-          selected_onehot[i] = '0;
-          resp_valid[i] = 1'b0;
-
-
 `ifndef SYNTHESIS
-          $warning("Unexpected case at freelist.sv/find_entry");
+          $warning("Unexpected case at freelist.sv/assign_alloc");
 `endif
         end
       endcase
     end
+    alloc_preg_I = alloc_mask_I[PREG_W-1:1];
+    alloc_preg_F = alloc_mask_F[PREG_W-1:1];
   end
 
   // assumes PREG_COUNT_I = PREG_COUNT_F
   generate
-    for (genvar i = 0; i < DISPATCH_W; ++i) begin : gen_one_hot_enc
-      one_hot_enc #(
-          .SIZE(PREG_W)
-      ) u_one_hot_enc (
-          .onehot({selected_onehot[i], 1'b0}),
-          .num(selected_num[i])
-      );
-
+    for (genvar i = 0; i < DISPATCH_W; ++i) begin : gen_one_hot_dec
       one_hot_dec #(
           .SIZE(PREG_W)
       ) u_one_hot_dec (
-          .num(req_return[i].idx),
+          .num(req_return[i].idx[IDX_W-1:0]),
           .onehot(req_return_idx_onehot[i])
       );
     end
   endgenerate
-
-  always_comb begin : finalize
-    for (int i = 0; i < DISPATCH_W; ++i) begin
-      resp_alloc[i].typ = req_alloc[i];
-      resp_alloc[i].idx = selected_num[i];
-    end
-  end
 
   always_comb begin : calc_ret_mask
     req_return_idx_mask_I = '0;
     req_return_idx_mask_F = '0;
     for (int i = 0; i < DISPATCH_W; ++i) begin
       unique case (req_return[i].typ)
-        ooo_types::PREG_TYPE_I: begin
+        ooo_types::PREG_TYPE_INT: begin
           req_return_idx_mask_I |= req_return_idx_onehot[i][PREG_W-1:1];
         end
-        ooo_types::PREG_TYPE_F: begin
+        ooo_types::PREG_TYPE_FLOAT: begin
           req_return_idx_mask_F |= req_return_idx_onehot[i][PREG_W-1:1];
         end
+        ooo_types::PREG_TYPE_NONE: ;
         default: ;
       endcase
     end
@@ -156,8 +182,8 @@ module freelist #(
       free_list_I <= free_list_I | alloc_list_I;
       free_list_F <= free_list_F | alloc_list_F;
     end else begin
-      free_list_I <= remaining_I | req_return_idx_mask_I;
-      free_list_F <= remaining_F | req_return_idx_mask_F;
+      free_list_I <= (free_list_I & ~alloc_preg_I_en) | req_return_idx_mask_I;
+      free_list_F <= (free_list_F & ~alloc_preg_F_en) | req_return_idx_mask_F;
     end
   end
 

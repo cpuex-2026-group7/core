@@ -43,8 +43,10 @@ module rename_top #(
   logic flush;
   assign flush = mispredict || excp || rst;
 
+  logic freelist_ready;
+
   logic stall;
-  assign stall = disp_full_i || disp_full_mem || disp_full_f;
+  assign stall = disp_full_i || disp_full_mem || disp_full_f || !freelist_ready;
 
   ooo_types::preg_t rmt_rd_respr[DISPATCH_W];
   ooo_types::preg_t rmt_rs1_respr[DISPATCH_W];
@@ -69,7 +71,7 @@ module rename_top #(
       end
     end else if (!stall) begin
       for (int i = 0; i < DISPATCH_W; i++) begin
-        rename_pipeline_reg[i].rd <= freelist_resp_alloc[i]; // validを見ていないが問題ないか？
+        rename_pipeline_reg[i].rd <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : '0;
         rename_pipeline_reg[i].rs1 <= rmt_rs1_respr[i];
         rename_pipeline_reg[i].rs2 <= rmt_rs2_respr[i];
         rename_pipeline_reg[i].stale <= rmt_rd_respr[i];
@@ -99,9 +101,9 @@ module rename_top #(
       .snapshot(),
       .ss_brtag(),
 
-      .rd_reqr (),
-      .rs1_reqr(),
-      .rs2_reqr(),
+      .rd_reqr (rd_reqr),
+      .rs1_reqr(rs1_reqr),
+      .rs2_reqr(rs2_reqr),
 
       .rd_respr (rmt_rd_respr),
       .rs1_respr(rmt_rs1_respr),
@@ -125,14 +127,14 @@ module rename_top #(
 
       .br_alive(),
 
+      .alloc_en  (!stall),
       .req_alloc (),
       .resp_alloc(),
       .resp_valid(),
 
       .req_return(),
 
-      .empty_I(),
-      .empty_F()
+      .ready(freelist_ready)
   );
 
 endmodule
