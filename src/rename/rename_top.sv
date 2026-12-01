@@ -123,6 +123,7 @@ module rename_top #(
       .mispredict(mispredict),
       .mis_brtag(mis_brtag),
       .excp(excp),
+      .stall(stall),
 
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),

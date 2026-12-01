@@ -44,6 +44,7 @@ package isa;
   } instr_t;
 
   localparam logic [4:0] BRANCH_OP5 = 5'b0_00_11;
+  localparam logic [4:0] FBRANCH_OP5 = 5'b1_00_11;
   localparam logic [4:0] JAL_OP5 = 5'b0_01_01;
   localparam logic [4:0] JALR_OP5 = 5'b0_01_10;
 

@@ -58,12 +58,12 @@ module decoder #(
 
   for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_lane
     always_comb begin : decode_lane
-      isa::instr_t           instr;
-      logic            [6:0] op_bits;
-      uop_types::uop_route_t route;
-      ooo_types::preg_type_t rd_type;
-      ooo_types::preg_type_t rs1_type;
-      ooo_types::preg_type_t rs2_type;
+      isa::instr_t                 instr;
+      logic                  [6:0] op_bits;
+      uop_types::uop_route_t       route;
+      ooo_types::preg_type_t       rd_type;
+      ooo_types::preg_type_t       rs1_type;
+      ooo_types::preg_type_t       rs2_type;
 
       dec_uop_comb[i]            = '0;
       instr                      = fetchq_out[i].instr;
@@ -93,7 +93,7 @@ module decoder #(
       dec_uop_comb[i].fu_op = {instr.op.imm, instr.op.id};
 
       // EU / FUルーティングおよびレジスタオペランド種別 (INT / FLOAT / NONE)
-      rd_type  = ooo_types::PREG_TYPE_NONE;
+      rd_type = ooo_types::PREG_TYPE_NONE;
       rs1_type = ooo_types::PREG_TYPE_NONE;
       rs2_type = ooo_types::PREG_TYPE_NONE;
       case (op_bits)
@@ -246,7 +246,7 @@ module decoder #(
           rs2_type = ooo_types::PREG_TYPE_FLOAT;
         end
         // nop / halt / 未定義命令
-        default:       route = '0;
+        default: route = '0;
       endcase
 
       dec_uop_comb[i].dest_eu = route.dest_eu;
@@ -254,12 +254,12 @@ module decoder #(
       snapshot[i] = fetchq_valid[i] &&
       (route == uop_types::ROUTE_BEQ || route == uop_types::ROUTE_BNE ||
       route == uop_types::ROUTE_BLT || route == uop_types::ROUTE_BGE ||
-       route == uop_types::ROUTE_JAL || route == uop_types::ROUTE_JALR ||
+      route == uop_types::ROUTE_JALR ||
        route == uop_types::ROUTE_FBEQ || route == uop_types::ROUTE_FBNE ||
        route == uop_types::ROUTE_FBLT || route == uop_types::ROUTE_FBGE);
 
       // 無効レーンまたはゼロレジスタ (x0 / f0) は PREG_TYPE_NONE / rf_idx=0 とする
-      if (!fetchq_valid[i] || (instr.rd == 5'd0))  rd_type  = ooo_types::PREG_TYPE_NONE;
+      if (!fetchq_valid[i] || (instr.rd == 5'd0)) rd_type = ooo_types::PREG_TYPE_NONE;
       if (!fetchq_valid[i] || (instr.rs1 == 5'd0)) rs1_type = ooo_types::PREG_TYPE_NONE;
       if (!fetchq_valid[i] || (instr.rs2 == 5'd0)) rs2_type = ooo_types::PREG_TYPE_NONE;
 

@@ -12,6 +12,7 @@ module rmt #(
     input wire logic mispredict,
     input wire ooo_types::br_tag_t mis_brtag,
     input wire logic excp,
+    input wire logic stall,
 
     input wire logic snapshot[DISPATCH_W],
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
@@ -47,6 +48,17 @@ module rmt #(
     end
   end
 
+  ooo_types::preg_t next_rmt[DISPATCH_W][LREG_COUNT];
+
+  always_comb begin : calc_next_rmt_and_snapshot
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      if (i == 0) for (int j = 0; j < LREG_COUNT; j++) next_rmt[i][j] = rmt_entry[j];
+      else for (int j = 0; j < LREG_COUNT; j++) next_rmt[i][j] = next_rmt[i-1][j];
+
+      if (valid_reqw[i]) next_rmt[i][key_reqw[i]] = value_reqw[i];
+    end
+  end
+
   always_ff @(posedge clk) begin : update_entry
     if (rst) begin
       // initialize all mapping to PREG_NONE (value 0 / always ready)
@@ -65,9 +77,16 @@ module rmt #(
     end else begin
       for (int i = 0; i < DISPATCH_W; i++) begin
         if (comm_valid_reqw[i]) rmt_commited[comm_key_reqw[i]] <= comm_value_reqw[i];
-        if (valid_reqw[i]) rmt_entry[key_reqw[i]] <= value_reqw[i];
-        if (snapshot[i]) begin
-          for (int j = 0; j < LREG_COUNT; j++) rmt_snapshot[ss_brtag[i]][j] <= rmt_entry[j];
+      end
+
+      if (!stall) begin
+        for (int i = 0; i < DISPATCH_W; i++) begin
+          if (snapshot[i]) begin
+            for (int j = 0; j < LREG_COUNT; j++) rmt_snapshot[ss_brtag[i]][j] <= next_rmt[i][j];
+          end
+        end
+        for (int i = 0; i < LREG_COUNT; i++) begin
+          rmt_entry[i] <= next_rmt[DISPATCH_W-1][i];
         end
       end
     end

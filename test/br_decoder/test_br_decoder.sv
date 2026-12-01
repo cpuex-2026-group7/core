@@ -92,9 +92,20 @@ module test_br_decoder;
                    16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
       end
 
-      // Non-branches (including FPU opcodes; FP conditional branches do not exist in this ISA).
+      // FP conditional branches (fbeq/fbne/fblt/fbge: 5'b1_00_11, IMM_D).
+      for (int id = 0; id < 4; id++) begin
+        check_lane(lane, {5'b10011, 2'(id), 5'd1, 5'd31, 5'd31, 10'd0},
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1400, 1'b0, 1'b0);
+        check_lane(lane, {5'b10011, 2'(id), 5'd16, 5'd31, 5'd31, 10'd0},
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'hd000, 1'b0, 1'b0);
+        check_lane(lane, {5'b10011, 2'(id), 5'd31, 5'd0, 5'd0, 10'd1023},
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h0fff, 1'b0, 1'b0);
+      end
+
+      // Non-branches (nop, FPU arith, halt).
       check_lane(lane, 32'h0, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
-      check_lane(lane, {5'b10011, 27'b0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
+      check_lane(lane, {7'b1_10_11_00, 25'b0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
+      check_lane(lane, {7'b1_11_11_11, 25'b0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
     end
 
     // Simultaneous decode across both lanes.
