@@ -141,9 +141,9 @@ module decoder #(
 
   always_comb begin : assign_r_reqr
     for (int i = 0; i < DISPATCH_W; i++) begin
-      rd_reqr[i]  = fetchq_out[i].instr.rd;
-      rs1_reqr[i] = fetchq_out[i].instr.rs1;
-      rs2_reqr[i] = fetchq_out[i].instr.rs2;
+      rd_reqr[i]  = {fetchq_out[i].instr.op.unit, fetchq_out[i].instr.rd};
+      rs1_reqr[i] = {fetchq_out[i].instr.op.unit, fetchq_out[i].instr.rs1};
+      rs2_reqr[i] = {fetchq_out[i].instr.op.unit, fetchq_out[i].instr.rs2};
     end
   end
 
@@ -187,7 +187,7 @@ module decoder #(
       dec_valid <= fetchq_valid;
       for (int i = 0; i < DISPATCH_W; i++) begin
         dec_uop[i] <= fetchq_valid[i] ? dec_uop_comb[i] : '0;
-        ldst[i] <= fetchq_valid[i] ? fetchq_out[i].instr.rd : '0;
+        ldst[i] <= fetchq_valid[i] ? {fetchq_out[i].instr.op.unit, fetchq_out[i].instr.rd} : '0;
       end
     end
   end

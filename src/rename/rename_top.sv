@@ -158,7 +158,7 @@ module rename_top #(
 
   // これはdecoderにやらせてもいいかもしれないが、いまのところ、decoderの情報を
   // renameに渡して、renameがdispatchする形にしている。
-  always_comb begin : calc_disp_valid
+  always_comb begin : calc_disp_valid_imf
     for (int i = 0; i < DISPATCH_W_I; i++) begin
       disp_valid_i[i] = !stall && dec_uop_after_FF[i].dest_eu == uop_types::EU_I;
     end
