@@ -27,6 +27,7 @@ module rename_top #(
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
     input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
     input wire uop_types::dec_uop_t dec_uop_after_FF[DISPATCH_W],
+    input wire types::rf_idx_t ldst_after_FF[DISPATCH_W],
 
     // from/to iq_top
     output logic disp_valid_i[DISPATCH_W_I],
@@ -41,7 +42,13 @@ module rename_top #(
     output uop_types::disp_uop_t disp_uop_f[DISPATCH_W_F],
     input wire logic disp_full_f,
 
-    // from where?
+    // to ROB
+    output ooo_types::preg_t disp_stale[DISPATCH_W],
+    output uop_types::disp_uop_t disp_uops[DISPATCH_W],
+    output logic [DISPATCH_W-1:0] disp_valid,
+    output types::rf_idx_t disp_ldst[DISPATCH_W],
+
+    // from where? (rob or backend)
     input wire ooo_types::preg_t req_return[DISPATCH_W],
     input wire types::rf_idx_t rmt_key_reqw[DISPATCH_W],
     input wire ooo_types::preg_t rmt_value_reqw[DISPATCH_W],
@@ -160,6 +167,49 @@ module rename_top #(
     end
     for (int i = 0; i < DISPATCH_W_F; i++) begin
       disp_valid_f[i] = !stall && dec_uop_after_FF[i].dest_eu >= uop_types::EU_F_1;
+    end
+  end
+
+  // 無効命令の切り詰めをfetch bufferで行うようにしたため。冗長かも。
+  always_comb begin : calc_disp_valid
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      disp_valid[i] = !stall;
+    end
+  end
+
+  always_comb begin : calc_disp_ldst
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      disp_ldst[i] = ldst_after_FF[i];
+    end
+  end
+
+  always_comb begin : calc_disp_stale
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      disp_stale[i] = rename_pipeline_reg[i].stale;
+    end
+  end
+
+  always_comb begin : calc_disp_uops
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      unique case ({
+        disp_valid_i[i], disp_valid_mem[i], disp_valid_f[i]
+      })
+        3'b100: begin
+          disp_uops[i] = disp_uop_i[i];
+        end
+        3'b010: begin
+          disp_uops[i] = disp_uop_mem[i];
+        end
+        3'b001: begin
+          disp_uops[i] = disp_uop_f[i];
+        end
+        default: begin  // something is wrong.
+          disp_uops[i] = '0;
+`ifndef SYNTHESIS
+          $warning("Unexpected case at rename_top.sv/calc_disp_uops");
+`endif
+        end
+      endcase
     end
   end
 

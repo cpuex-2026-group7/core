@@ -17,6 +17,7 @@ module decoder #(
     // after FF
     output logic [DISPATCH_W-1:0] dec_valid,
     output uop_types::dec_uop_t dec_uop[DISPATCH_W],
+    output types::rf_idx_t ldst[DISPATCH_W],
 
     // before FF
     output types::rf_idx_t rd_reqr[DISPATCH_W],
@@ -176,6 +177,7 @@ module decoder #(
       dec_valid <= '0;
       for (int i = 0; i < DISPATCH_W; i++) begin
         dec_uop[i] <= '0;
+        ldst[i] <= '0;
       end
     end else if (stall) begin
       for (int i = 0; i < DISPATCH_W; i++) begin
@@ -185,6 +187,7 @@ module decoder #(
       dec_valid <= fetchq_valid;
       for (int i = 0; i < DISPATCH_W; i++) begin
         dec_uop[i] <= fetchq_valid[i] ? dec_uop_comb[i] : '0;
+        ldst[i] <= fetchq_valid[i] ? fetchq_out[i].instr.rd : '0;
       end
     end
   end
