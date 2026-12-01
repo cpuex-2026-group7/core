@@ -1,0 +1,282 @@
+`timescale 1ns / 1ps
+`default_nettype none
+
+module test_decoder;
+  import types::*;
+  import isa::*;
+  import ooo_types::*;
+  import frontend_pkg::*;
+  import uop_types::*;
+
+  localparam int W_DEF = ooo_types::DISPATCH_W;
+  localparam int W_3   = 3;
+
+  fetchq_entry_t fetchq_def[W_DEF];
+  dec_uop_t      dec_def[W_DEF];
+
+  fetchq_entry_t fetchq_3[W_3];
+  dec_uop_t      dec_3[W_3];
+
+  int checks = 0;
+
+  decoder dut_def (
+      .fetchq_out(fetchq_def),
+      .dec_uop(dec_def)
+  );
+
+  decoder #(
+      .DISPATCH_W(W_3)
+  ) dut_3 (
+      .fetchq_out(fetchq_3),
+      .dec_uop(dec_3)
+  );
+
+  // Matches ex_top.sv extend_imm
+  function automatic word_t extend_imm(input imm_t imm_type, input imm_raw_t imm);
+    case (imm_type)
+      IMM_A:   return {imm[19:0], 12'b0};
+      IMM_B:   return {{12{imm[19]}}, imm[19:0]};
+      default: return {{17{imm[14]}}, imm[14:0]};  // C, D
+    endcase
+  endfunction
+
+  function automatic instr_t mk_instr(
+      input logic [6:0] op,
+      input logic [4:0] rd,
+      input logic [4:0] rs1,
+      input logic [4:0] rs2,
+      input logic [9:0] rest
+  );
+    return instr_t'({op, rd, rs1, rs2, rest});
+  endfunction
+
+  function automatic fetchq_entry_t mk_entry(
+      input instr_t   instr_v,
+      input pc_t      pc_v,
+      input pc_t      pred_pc_v,
+      input ftq_idx_t ftq_idx_v,
+      input brmask_t  brmask_v,
+      input br_tag_t  brtag_v
+  );
+    fetchq_entry_t e;
+    e.instr      = instr_v;
+    e.pc         = pc_v;
+    e.predict_pc = pred_pc_v;
+    e.ftq_idx    = ftq_idx_v;
+    e.brmask     = brmask_v;
+    e.brtag      = brtag_v;
+    return e;
+  endfunction
+
+  task automatic check_uop(
+      input string         label,
+      input fetchq_entry_t in_e,
+      input dec_uop_t      got,
+      input imm_t          exp_imm_type,
+      input imm_raw_t      exp_imm,
+      input word_t         exp_ext_imm,
+      input logic          exp_is_store,
+      input uop_route_t    exp_route,
+      input fu_op_t        exp_fu_op
+  );
+    word_t got_ext_imm;
+    got_ext_imm = extend_imm(got.imm_type, got.imm);
+
+    if (got.pc         !== in_e.pc         ||
+        got.predict_pc !== in_e.predict_pc ||
+        got.ftq_idx    !== in_e.ftq_idx    ||
+        got.brmask     !== in_e.brmask     ||
+        got.br_tag     !== in_e.brtag      ||
+        got.imm_type   !== exp_imm_type    ||
+        got.imm        !== exp_imm         ||
+        got_ext_imm    !== exp_ext_imm     ||
+        got.is_store   !== exp_is_store    ||
+        got.dest_eu    !== exp_route.dest_eu ||
+        got.dest_fu    !== exp_route.dest_fu ||
+        got.fu_op      !== exp_fu_op) begin
+      $fatal(
+          1,
+          "[%s] instr=%h mismatch:\n  got: pc=%h pred=%h ftq=%h mask=%h tag=%h imm_t=%b imm=%h ext=%h st=%b eu=%0d fu=%0d fu_op=%b\n  exp: pc=%h pred=%h ftq=%h mask=%h tag=%h imm_t=%b imm=%h ext=%h st=%b eu=%0d fu=%0d fu_op=%b",
+          label,
+          in_e.instr,
+          got.pc, got.predict_pc, got.ftq_idx, got.brmask, got.br_tag,
+          got.imm_type, got.imm, got_ext_imm, got.is_store, got.dest_eu, got.dest_fu, got.fu_op,
+          in_e.pc, in_e.predict_pc, in_e.ftq_idx, in_e.brmask, in_e.brtag,
+          exp_imm_type, exp_imm, exp_ext_imm, exp_is_store, exp_route.dest_eu, exp_route.dest_fu, exp_fu_op
+      );
+    end
+    checks++;
+  endtask
+
+  task automatic test_instr_all_lanes(
+      input string      name,
+      input logic [6:0] op,
+      input logic [4:0] rd,
+      input logic [4:0] rs1,
+      input logic [4:0] rs2,
+      input logic [9:0] rest,
+      input imm_raw_t   exp_imm,
+      input word_t      exp_ext_imm,
+      input logic       exp_is_store,
+      input uop_route_t exp_route
+  );
+    instr_t        ins;
+    imm_t          exp_imm_type;
+    fu_op_t        exp_fu_op;
+    fetchq_entry_t e;
+
+    ins          = mk_instr(op, rd, rs1, rs2, rest);
+    exp_imm_type = imm_t'(op[3:2]);
+    exp_fu_op    = op[3:0];
+
+    for (int lane = 0; lane < W_DEF; lane++) begin
+      // Fill non-target lanes with different instructions to catch cross-lane bugs.
+      for (int k = 0; k < W_DEF; k++) begin
+        fetchq_def[k] = mk_entry(
+            mk_instr(7'b1_10_11_11, 5'd31, 5'd30, 5'd29, 10'h3ff),
+            16'h9000 + pc_t'(k),
+            16'h9100 + pc_t'(k),
+            ftq_idx_t'(5'd10 + k[4:0]),
+            brmask_t'(8'h80 >> k),
+            br_tag_t'(3'd7 - k[2:0])
+        );
+      end
+
+      e = mk_entry(
+          ins,
+          16'h1000 + pc_t'(lane * 4),
+          16'h2000 + pc_t'(lane * 4 + 1),
+          ftq_idx_t'(5'd3 + lane[4:0]),
+          brmask_t'(8'h05 << lane),
+          br_tag_t'(3'd1 + lane[2:0])
+      );
+      fetchq_def[lane] = e;
+      #1;
+
+      check_uop(
+          $sformatf("%s lane%0d", name, lane),
+          e,
+          dec_def[lane],
+          exp_imm_type,
+          exp_imm,
+          exp_ext_imm,
+          exp_is_store,
+          exp_route,
+          exp_fu_op
+      );
+    end
+  endtask
+
+  initial begin
+    for (int i = 0; i < W_DEF; i++) fetchq_def[i] = '0;
+    for (int i = 0; i < W_3; i++)   fetchq_3[i]   = '0;
+
+    // -------------------------------------------------------------------------
+    // Exhaustive check of all 30 ISA v2.3 instructions on all lanes
+    // -------------------------------------------------------------------------
+
+    // I: branches (IMM_D: {rd[4:0], rest[9:0]}, 15-bit signed)
+    test_instr_all_lanes("beq_pos", 7'b0_00_11_00, 5'b00101, 5'd1, 5'd2, 10'h123,
+                         20'h01523, 32'h0000_1523, 1'b0, ROUTE_BEQ);
+    test_instr_all_lanes("bne_neg", 7'b0_00_11_01, 5'b11111, 5'd3, 5'd4, 10'h3ff,
+                         20'h07fff, 32'hffff_ffff, 1'b0, ROUTE_BNE);
+    test_instr_all_lanes("blt_min", 7'b0_00_11_10, 5'b10000, 5'd5, 5'd6, 10'h000,
+                         20'h04000, 32'hffff_c000, 1'b0, ROUTE_BLT);
+    test_instr_all_lanes("bge_max", 7'b0_00_11_11, 5'b01111, 5'd7, 5'd8, 10'h3ff,
+                         20'h03fff, 32'h0000_3fff, 1'b0, ROUTE_BGE);
+
+    // I: jal (IMM_B: 20-bit signed), jalr (IMM_C: 15-bit signed)
+    test_instr_all_lanes("jal_pos",  7'b0_01_01_00, 5'd2, 5'b01010, 5'b10101, 10'h2aa,
+                         20'h556aa, 32'h0005_56aa, 1'b0, ROUTE_JAL);
+    test_instr_all_lanes("jal_neg",  7'b0_01_01_00, 5'd2, 5'b10000, 5'b00000, 10'h001,
+                         20'h80001, 32'hfff8_0001, 1'b0, ROUTE_JAL);
+    test_instr_all_lanes("jalr_neg", 7'b0_01_10_00, 5'd2, 5'd3, 5'b11111, 10'h3fe,
+                         20'h07ffe, 32'hffff_fffe, 1'b0, ROUTE_JALR);
+
+    // I: arithmetic
+    test_instr_all_lanes("addi_pos", 7'b0_01_10_01, 5'd3, 5'd4, 5'b00010, 10'h005,
+                         20'h00805, 32'h0000_0805, 1'b0, ROUTE_ADDI);
+    test_instr_all_lanes("addi_neg", 7'b0_01_10_01, 5'd3, 5'd4, 5'b10000, 10'h001,
+                         20'h04001, 32'hffff_c001, 1'b0, ROUTE_ADDI);
+    test_instr_all_lanes("sra",      7'b0_01_10_11, 5'd5, 5'd6, 5'b11111, 10'h3e0,
+                         20'h07fe0, 32'hffff_ffe0, 1'b0, ROUTE_SRA);
+    test_instr_all_lanes("add",      7'b0_01_11_00, 5'd7, 5'd8, 5'd9, 10'h000,
+                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_ADD);
+    test_instr_all_lanes("sub",      7'b0_01_11_01, 5'd10, 5'd11, 5'd12, 10'h000,
+                         20'h02800, 32'h0000_2800, 1'b0, ROUTE_SUB);
+
+    // MEM: loads and stores
+    test_instr_all_lanes("lw",  7'b0_01_10_10, 5'd3, 5'd1, 5'b00000, 10'h010,
+                         20'h00010, 32'h0000_0010, 1'b0, ROUTE_LW);
+    test_instr_all_lanes("flw", 7'b0_10_10_00, 5'd4, 5'd1, 5'b11111, 10'h3f0,
+                         20'h07ff0, 32'hffff_fff0, 1'b0, ROUTE_FLW);
+    test_instr_all_lanes("sw",  7'b0_11_11_00, 5'b00011, 5'd1, 5'd5, 10'h020,
+                         20'h00c20, 32'h0000_0c20, 1'b1, ROUTE_SW);
+    test_instr_all_lanes("fsw", 7'b0_11_11_01, 5'b11110, 5'd1, 5'd6, 10'h3ff,
+                         20'h07bff, 32'hffff_fbff, 1'b1, ROUTE_FSW);
+
+    // F1: float branches, short ops, fmul, ftoi
+    test_instr_all_lanes("fbeq",   7'b1_00_11_00, 5'b00001, 5'd1, 5'd2, 10'h004,
+                         20'h00404, 32'h0000_0404, 1'b0, ROUTE_FBEQ);
+    test_instr_all_lanes("fbne",   7'b1_00_11_01, 5'b11111, 5'd1, 5'd2, 10'h3fc,
+                         20'h07ffc, 32'hffff_fffc, 1'b0, ROUTE_FBNE);
+    test_instr_all_lanes("fblt",   7'b1_00_11_10, 5'b00000, 5'd1, 5'd2, 10'h008,
+                         20'h00008, 32'h0000_0008, 1'b0, ROUTE_FBLT);
+    test_instr_all_lanes("fbge",   7'b1_00_11_11, 5'b10000, 5'd1, 5'd2, 10'h000,
+                         20'h04000, 32'hffff_c000, 1'b0, ROUTE_FBGE);
+    // fli uses IMM_A: {imm[19:0], 12'b0} (e.g., 0x3f800 -> 1.0f = 0x3f80_0000)
+    test_instr_all_lanes("fli",    7'b1_10_00_00, 5'd1, 5'b00111, 5'b11110, 10'h000,
+                         20'h3f800, 32'h3f80_0000, 1'b0, ROUTE_FLI);
+    test_instr_all_lanes("flhi",   7'b1_10_01_00, 5'd2, 5'b00000, 5'b00000, 10'd11,
+                         20'h0000b, 32'h0000_000b, 1'b0, ROUTE_FLHI);
+    test_instr_all_lanes("fcsign", 7'b1_10_10_01, 5'd3, 5'd4, 5'b00000, 10'd2,
+                         20'h00002, 32'h0000_0002, 1'b0, ROUTE_FCSIGN);
+    test_instr_all_lanes("fmul",   7'b1_10_11_10, 5'd5, 5'd6, 5'd7, 10'h000,
+                         20'h01400, 32'h0000_1400, 1'b0, ROUTE_FMUL);
+    test_instr_all_lanes("ftoi",   7'b1_01_10_00, 5'd3, 5'd4, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_FTOI);
+
+    // F2: itof, fsqrt, fadd, fsub
+    test_instr_all_lanes("itof",  7'b1_10_10_00, 5'd3, 5'd4, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_ITOF);
+    test_instr_all_lanes("fsqrt", 7'b1_10_10_10, 5'd5, 5'd6, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, ROUTE_FSQRT);
+    test_instr_all_lanes("fadd",  7'b1_10_11_00, 5'd7, 5'd8, 5'd9, 10'h000,
+                         20'h01c00, 32'h0000_1c00, 1'b0, ROUTE_FADD);
+    test_instr_all_lanes("fsub",  7'b1_10_11_01, 5'd10, 5'd11, 5'd12, 10'h000,
+                         20'h02800, 32'h0000_2800, 1'b0, ROUTE_FSUB);
+
+    // F3: fdiv
+    test_instr_all_lanes("fdiv",  7'b1_10_11_11, 5'd13, 5'd14, 5'd15, 10'h000,
+                         20'h03400, 32'h0000_3400, 1'b0, ROUTE_FDIV);
+
+    // nop / halt (unimplemented -> default route = '0, is_store = 0 even for halt!)
+    test_instr_all_lanes("nop",   7'b0_00_00_00, 5'd0, 5'd0, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, '0);
+    test_instr_all_lanes("halt",  7'b1_11_11_11, 5'd0, 5'd0, 5'd0, 10'h000,
+                         20'h00000, 32'h0000_0000, 1'b0, '0);
+
+    // -------------------------------------------------------------------------
+    // Simultaneous multi-lane decode with non-default DISPATCH_W = 3
+    // -------------------------------------------------------------------------
+    fetchq_3[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd3, 5'd4, 5'b00000, 10'd42),
+                           16'h0100, 16'h0101, 5'd1, 8'h01, 3'd0);  // addi
+    fetchq_3[1] = mk_entry(mk_instr(7'b0_11_11_01, 5'b00010, 5'd1, 5'd5, 10'd7),
+                           16'h0101, 16'h0102, 5'd2, 8'h03, 3'd1);  // fsw
+    fetchq_3[2] = mk_entry(mk_instr(7'b1_10_10_10, 5'd8, 5'd9, 5'd0, 10'd0),
+                           16'h0102, 16'h0103, 5'd3, 8'h07, 3'd2);  // fsqrt
+    #1;
+
+    check_uop("w3 lane0 addi", fetchq_3[0], dec_3[0],
+              IMM_C, 20'h0002a, 32'h0000_002a, 1'b0, ROUTE_ADDI, 4'b1001);
+    check_uop("w3 lane1 fsw",  fetchq_3[1], dec_3[1],
+              IMM_D, 20'h00807, 32'h0000_0807, 1'b1, ROUTE_FSW,  4'b1101);
+    check_uop("w3 lane2 fsqrt", fetchq_3[2], dec_3[2],
+              IMM_C, 20'h00000, 32'h0000_0000, 1'b0, ROUTE_FSQRT, 4'b1010);
+
+    $display("PASS: test_decoder (%0d checks)", checks);
+    $finish;
+  end
+endmodule
+
+`default_nettype wire

@@ -46,7 +46,19 @@ module rename_top #(
   logic stall;
   assign stall = disp_full_i || disp_full_mem || disp_full_f;
 
-  typedef struct packed {logic data;} rename_pipeline_reg_t;
+  ooo_types::preg_t rmt_rd_respr[DISPATCH_W];
+  ooo_types::preg_t rmt_rs1_respr[DISPATCH_W];
+  ooo_types::preg_t rmt_rs2_respr[DISPATCH_W];
+
+  ooo_types::preg_t freelist_resp_alloc[DISPATCH_W];
+  logic [DISPATCH_W-1:0] freelist_resp_valid;
+
+  typedef struct packed {
+    ooo_types::preg_t rd;
+    ooo_types::preg_t rs1;
+    ooo_types::preg_t rs2;
+    ooo_types::preg_t stale;
+  } rename_pipeline_reg_t;
 
   rename_pipeline_reg_t rename_pipeline_reg[DISPATCH_W];
 
@@ -56,10 +68,22 @@ module rename_top #(
         rename_pipeline_reg[i] <= '0;
       end
     end else if (!stall) begin
-      // Update the pipeline registers
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        rename_pipeline_reg[i].rd <= freelist_resp_alloc[i]; // validを見ていないが問題ないか？
+        rename_pipeline_reg[i].rs1 <= rmt_rs1_respr[i];
+        rename_pipeline_reg[i].rs2 <= rmt_rs2_respr[i];
+        rename_pipeline_reg[i].stale <= rmt_rd_respr[i];
+        for (int j = 0; j < i; j++) begin
+          if (freelist_resp_alloc[j] == rmt_rd_respr[i])
+            rename_pipeline_reg[i].stale <= freelist_resp_alloc[j];
+          if (freelist_resp_alloc[j] == rmt_rs1_respr[i])
+            rename_pipeline_reg[i].rs1 <= freelist_resp_alloc[j];
+          if (freelist_resp_alloc[j] == rmt_rs2_respr[i])
+            rename_pipeline_reg[i].rs2 <= freelist_resp_alloc[j];
+        end
+      end
     end
   end
-
 
   rmt #(
       .LREG_COUNT(NUM_LOGIC_REGS),
@@ -79,9 +103,9 @@ module rename_top #(
       .rs1_reqr(),
       .rs2_reqr(),
 
-      .rd_respr (),
-      .rs1_respr(),
-      .rs2_respr(),
+      .rd_respr (rmt_rd_respr),
+      .rs1_respr(rmt_rs1_respr),
+      .rs2_respr(rmt_rs2_respr),
 
       .key_reqw  (),
       .value_reqw(),
