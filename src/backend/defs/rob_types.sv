@@ -20,11 +20,19 @@ package rob_types;
   } load_violation_t;
 
   typedef struct packed {
-    logic valid;
-    logic busy;
+    logic    valid;
+    logic    busy;
+    pc_t     pc;
+    preg_t   rd;
     rf_idx_t ldst;
-    preg_t stale_pdst;
-    disp_uop_t uop;
+    preg_t   stale_pdst;
+    brmask_t brmask;
+    logic    is_load;
+    logic    is_store;
+    logic    is_branch;
+    logic    is_cond_branch;
+    logic    br_taken;
+    logic    is_halt;
   } rob_entry_t;
 endpackage
 
