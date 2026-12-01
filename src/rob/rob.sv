@@ -15,8 +15,9 @@ module rob #(
     // check the br_update_t usage (mispredict/resolve)
 
     // when the load instruction comes to the oldest instruction
-    // in ROB, then fire flush signals.
-    output logic flush, // assert on LD violation; fire when violating LD inst comes to the head of ROB(the oldest uncommitted inst.)
+    // in ROB, then fire flush signals (1-cycle FF pulse).
+    output logic excp, // assert on LD violation (FF); fire when violating LD inst becomes the oldest uncommitted inst.
+    output types::pc_t excp_pc,  // restart from this pc on load violation (FF; = the pc of the violating load instruction)
 
     output logic ready,
     output logic valid,  // this may be unnecessary
@@ -45,14 +46,15 @@ module rob #(
     output types::rf_idx_t com_ldst[DISPATCH_W],
     output ooo_types::preg_t com_stale_pdst[DISPATCH_W],
 
-    input wire rob_types::load_violation_t load_violation
+    input wire rob_types::load_violation_t load_violation[DISPATCH_W]
 );
+
+  localparam int ROB_BANK_W = (ooo_types::DISPATCH_W > 1) ? $clog2(ooo_types::DISPATCH_W) : 1;
 
   ooo_types::rob_row_t rob_head, rob_head_next;
   ooo_types::rob_row_t rob_tail, rob_tail_next;
 
   rob_types::rob_entry_t entries[DISPATCH_W][ooo_types::ROB_SIZE];
-  types::pc_t pcs[ooo_types::ROB_SIZE];
 
   assign rob_tail_o = rob_tail;
 
@@ -63,21 +65,22 @@ module rob #(
   assign valid = !(rob_head == rob_tail);  //!empty
 
   logic [DISPATCH_W-1:0] head_valids;
+  logic [DISPATCH_W-1:0] head_viol;
+  logic excp_next;
+  types::pc_t excp_pc_next;
 
   for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_head_valids
     assign head_valids[i] = entries[i][rob_head].valid;
   end
 
-  always_comb begin : detect_head_exception
-    logic found;
-    found = 1'b0;
-    flush = 1'b0;
-
-    if (valid) begin  // do not flush when rob is empty.
-      for (int i = 0; i < DISPATCH_W; i++) begin
-        if (!found && entries[i][rob_head].valid) begin
-          flush = entries[i][rob_head].excp;
-          found = 1'b1;
+  always_comb begin : detect_head_violation
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      head_viol[i] = 1'b0;
+      for (int k = 0; k < DISPATCH_W; k++) begin
+        if (load_violation[k].valid &&
+            (load_violation[k].rob_idx.row == rob_head) &&
+            (load_violation[k].rob_idx.bank == ROB_BANK_W'(i))) begin
+          head_viol[i] = 1'b1;
         end
       end
     end
@@ -87,22 +90,24 @@ module rob #(
   // This means 0x200 is commited when 0x200(bsy=0) and 0x201(bsy=1)
   // even if 0x200 and 0x201 are in the same fetch packet.
   always_ff @(posedge clk) begin : entry_manipulation
-    if (rst || flush) begin
+    if (rst || excp) begin
+      excp <= 1'b0;
+      excp_pc <= '0;
       rob_head <= '0;
       rob_tail <= '0;
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin
-        pcs[i] <= '0;
         for (int j = 0; j < DISPATCH_W; j++) begin
           entries[j][i].valid <= 1'b0;
         end
       end
     end else if (|br_update.kill_mask) begin
+      excp <= 1'b0;
+      excp_pc <= '0;
       rob_tail <= br_update.rob_idx.row + ooo_types::rob_row_t'(1);
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin
         for (int j = 0; j < DISPATCH_W; j++) begin
           if (|(entries[j][i].uop.brmask & br_update.kill_mask)) begin
             entries[j][i].valid <= 1'b0;
-            entries[j][i].excp  <= 1'b0;
           end
           entries[j][i].uop.brmask <= entries[j][i].uop.brmask & ~br_update.resolve_mask;
         end
@@ -111,10 +116,9 @@ module rob #(
       for (int i = 0; i < WB_W; i++) begin
         if (wb_comp[i].valid) entries[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
       end
-
-      if (load_violation.valid)
-        entries[load_violation.rob_idx.bank][load_violation.rob_idx.row].excp <= 1'b1;
     end else begin
+      excp <= excp_next;
+      excp_pc <= excp_pc_next;
 
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin : apply_br_resolve
         for (int j = 0; j < DISPATCH_W; j++) begin
@@ -122,7 +126,6 @@ module rob #(
         end
       end
 
-      pcs[rob_tail] <= dis_uops[0].pc;
       for (int i = 0; i < DISPATCH_W; i++) begin : push_and_pop
 
         // make it invalid on commit.
@@ -130,7 +133,6 @@ module rob #(
 
         entries[i][rob_tail].valid <= dis_mask[i];
         entries[i][rob_tail].busy <= (dis_uops[i].dest_eu != uop_types::EU_NONE);
-        entries[i][rob_tail].excp <= 1'b0;
         entries[i][rob_tail].ldst <= dis_ldst[i];
         entries[i][rob_tail].stale_pdst <= dis_stale_pdst[i];
         entries[i][rob_tail].uop <= dis_uops[i];
@@ -142,19 +144,32 @@ module rob #(
       for (int i = 0; i < WB_W; i++) begin : clr_bsy_on_comp
         if (wb_comp[i].valid) entries[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
       end
-      if (load_violation.valid)
-        entries[load_violation.rob_idx.bank][load_violation.rob_idx.row].excp <= 1'b1;
     end
   end
 
   always_comb begin : commit_flags
     logic found;
-    found = 1'b0;  // assert if valid & (bsy | excp)
+    found = 1'b0;  // assert if valid & (bsy | load_violation)
+    excp_next = 1'b0;
+    excp_pc_next = '0;
     for (int i = 0; i < DISPATCH_W; i++) begin
-      if (entries[i][rob_head].valid && (entries[i][rob_head].busy || entries[i][rob_head].excp))
-        found = 1'b1;
-      if (rst || flush || (|br_update.kill_mask)) com_mask[i] = 1'b0;
-      else com_mask[i] = !found & entries[i][rob_head].valid;
+      if (!valid || rst || excp || (|br_update.kill_mask)) begin
+        com_mask[i] = 1'b0;
+      end else if (!found && entries[i][rob_head].valid) begin
+        if (head_viol[i]) begin
+          excp_next = 1'b1;
+          excp_pc_next = entries[i][rob_head].uop.pc;
+          found = 1'b1;
+          com_mask[i] = 1'b0;
+        end else if (entries[i][rob_head].busy) begin
+          found = 1'b1;
+          com_mask[i] = 1'b0;
+        end else begin
+          com_mask[i] = 1'b1;
+        end
+      end else begin
+        com_mask[i] = 1'b0;
+      end
       com_uops[i] = entries[i][rob_head].uop;
       com_ldst[i] = entries[i][rob_head].ldst;
       com_stale_pdst[i] = entries[i][rob_head].stale_pdst;
