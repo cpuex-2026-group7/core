@@ -26,6 +26,8 @@ module test_frontend;
   logic fetchq_pop = 1;
   logic [DISPATCH_W-1:0] fetchq_valid;
   logic ftq_pop = 0;
+  fetch_lane_t ftq_head_pc_lsb;
+  fetch_lane_t ftq_head_last_br_lane;
   ghr_push_t ghr_push_comm = '0;
   logic excp = 0;
   pc_t excp_pc = '0;
@@ -56,6 +58,8 @@ module test_frontend;
       .fetchq_pop(fetchq_pop),
       .fetchq_valid(fetchq_valid),
       .ftq_pop(ftq_pop),
+      .ftq_head_pc_lsb(ftq_head_pc_lsb),
+      .ftq_head_last_br_lane(ftq_head_last_br_lane),
       .ghr_push_comm(ghr_push_comm),
       .excp(excp),
       .excp_pc(excp_pc),
@@ -69,6 +73,9 @@ module test_frontend;
   instr_t reset_instrs[FETCH_W];
   fetchq_entry_t reset_fetchq_dout[DISPATCH_W];
   logic [DISPATCH_W-1:0] reset_fetchq_valid;
+
+  fetch_lane_t reset_ftq_head_pc_lsb;
+  fetch_lane_t reset_ftq_head_last_br_lane;
 
   i_mem #(
       .FETCH_W(FETCH_W)
@@ -94,6 +101,8 @@ module test_frontend;
       .fetchq_pop(1'b1),
       .fetchq_valid(reset_fetchq_valid),
       .ftq_pop(1'b0),
+      .ftq_head_pc_lsb(reset_ftq_head_pc_lsb),
+      .ftq_head_last_br_lane(reset_ftq_head_last_br_lane),
       .ghr_push_comm('0),
       .excp(1'b0),
       .excp_pc('0),
