@@ -11,6 +11,7 @@ module rmt #(
 
     input wire logic mispredict,
     input wire ooo_types::br_tag_t mis_brtag,
+    input wire logic excp,
 
     input wire logic snapshot[DISPATCH_W],
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
@@ -23,9 +24,13 @@ module rmt #(
     output ooo_types::preg_t rs1_respr[DISPATCH_W],
     output ooo_types::preg_t rs2_respr[DISPATCH_W],
 
-    input wire types::rf_idx_t   key_reqw  [DISPATCH_W],
-    input wire ooo_types::preg_t value_reqw[DISPATCH_W],
-    input wire logic             valid_reqw[DISPATCH_W]
+    input wire types::rf_idx_t                    key_reqw  [DISPATCH_W],
+    input wire ooo_types::preg_t                  value_reqw[DISPATCH_W],
+    input wire logic             [DISPATCH_W-1:0] valid_reqw,
+
+    input wire types::rf_idx_t                    comm_key_reqw  [DISPATCH_W],
+    input wire ooo_types::preg_t                  comm_value_reqw[DISPATCH_W],
+    input wire logic             [DISPATCH_W-1:0] comm_valid_reqw
 );
   // assume that LREG_COUNT_I = LREG_COUNT_F
   localparam int LREG_COUNT_I = LREG_COUNT / 2;
@@ -33,6 +38,7 @@ module rmt #(
   // FF array.
   ooo_types::preg_t rmt_entry[LREG_COUNT];
   ooo_types::preg_t rmt_snapshot[MAX_BR][LREG_COUNT];
+  ooo_types::preg_t rmt_commited[LREG_COUNT];
 
   always_comb begin : assign_read_result
     for (int i = 0; i < DISPATCH_W; i++) begin
@@ -53,12 +59,17 @@ module rmt #(
         rmt_entry[i].typ <= ooo_types::PREG_TYPE_FLOAT;
         rmt_entry[i].idx <= '0;
       end
+    end else if (excp) begin
+      for (int i = 0; i < LREG_COUNT; i++) begin
+        rmt_entry[i] <= rmt_commited[i];
+      end
     end else if (mispredict) begin
       for (int i = 0; i < LREG_COUNT; i++) begin
         rmt_entry[i] <= rmt_snapshot[mis_brtag][i];
       end
     end else begin
       for (int i = 0; i < DISPATCH_W; i++) begin
+        if (comm_valid_reqw[i]) rmt_commited[comm_key_reqw[i]] <= comm_value_reqw[i];
         if (valid_reqw[i]) rmt_entry[key_reqw[i]] <= value_reqw[i];
         if (snapshot[i]) begin
           for (int j = 0; j < LREG_COUNT; j++) rmt_snapshot[ss_brtag[i]][j] <= rmt_entry[j];

@@ -50,9 +50,10 @@ module rename_top #(
 
     // from where? (rob or backend)
     input wire ooo_types::preg_t req_return[DISPATCH_W],
-    input wire types::rf_idx_t rmt_key_reqw[DISPATCH_W],
-    input wire ooo_types::preg_t rmt_value_reqw[DISPATCH_W],
-    input wire logic rmt_valid_reqw[DISPATCH_W]
+
+    input wire types::rf_idx_t rmt_comm_key_reqw[DISPATCH_W],
+    input wire ooo_types::preg_t rmt_comm_value_reqw[DISPATCH_W],
+    input wire logic [DISPATCH_W-1:0] rmt_comm_valid_reqw
 );
 
 
@@ -94,11 +95,11 @@ module rename_top #(
         rename_pipeline_reg[i].rs2 <= rmt_rs2_respr[i];
         rename_pipeline_reg[i].stale <= rmt_rd_respr[i];
         for (int j = 0; j < i; j++) begin
-          if (freelist_resp_alloc[j] == rmt_rd_respr[i])
+          if (freelist_resp_valid[j] && rd_reqr[j] == rd_reqr[i])
             rename_pipeline_reg[i].stale <= freelist_resp_alloc[j];
-          if (freelist_resp_alloc[j] == rmt_rs1_respr[i])
+          if (freelist_resp_valid[j] && rd_reqr[j] == rs1_reqr[i])
             rename_pipeline_reg[i].rs1 <= freelist_resp_alloc[j];
-          if (freelist_resp_alloc[j] == rmt_rs2_respr[i])
+          if (freelist_resp_valid[j] && rd_reqr[j] == rs2_reqr[i])
             rename_pipeline_reg[i].rs2 <= freelist_resp_alloc[j];
         end
       end
@@ -114,7 +115,8 @@ module rename_top #(
       .rst(rst),
 
       .mispredict(mispredict),
-      .mis_brtag (mis_brtag),
+      .mis_brtag(mis_brtag),
+      .excp(excp),
 
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),
@@ -127,9 +129,13 @@ module rename_top #(
       .rs1_respr(rmt_rs1_respr),
       .rs2_respr(rmt_rs2_respr),
 
-      .key_reqw  (rmt_key_reqw),
-      .value_reqw(rmt_value_reqw),
-      .valid_reqw(rmt_valid_reqw)
+      .key_reqw  (rd_reqr),
+      .value_reqw(freelist_resp_alloc),
+      .valid_reqw(freelist_resp_valid),
+
+      .comm_key_reqw  (rmt_comm_key_reqw),
+      .comm_value_reqw(rmt_comm_value_reqw),
+      .comm_valid_reqw(rmt_comm_valid_reqw)
   );
 
   freelist #(
