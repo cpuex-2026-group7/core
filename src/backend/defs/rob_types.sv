@@ -22,7 +22,6 @@ package rob_types;
   typedef struct packed {
     logic valid;
     logic busy;
-    logic excp; // load violation
     rf_idx_t ldst;
     preg_t stale_pdst;
     disp_uop_t uop;
