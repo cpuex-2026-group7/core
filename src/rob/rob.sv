@@ -4,8 +4,8 @@
 // これは、BOOMのdocsを参考にしたが、BOOMのdocsのROBの説明はBOOMv3のものとは異なる。
 // そのため、このモジュールには改善の余地がある。
 module rob #(
-    parameter int DISPATCH_W = 1,
-    parameter int WB_W = 2
+    parameter int DISPATCH_W = ooo_types::DISPATCH_W,
+    parameter int WB_W = 6
 ) (
     input wire logic clk,
     input wire logic rst,
@@ -66,11 +66,22 @@ module rob #(
 
   logic [DISPATCH_W-1:0] head_valids;
   logic [DISPATCH_W-1:0] head_viol;
+  logic do_dispatch;
+  uop_types::disp_uop_t dis_uops_resolved[DISPATCH_W];
   logic excp_next;
   types::pc_t excp_pc_next;
 
+  assign do_dispatch = (|dis_mask) && ready;
+
   for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_head_valids
     assign head_valids[i] = entries[i][rob_head].valid;
+  end
+
+  always_comb begin : resolve_dispatch_brmask
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      dis_uops_resolved[i] = dis_uops[i];
+      dis_uops_resolved[i].brmask = dis_uops[i].brmask & ~br_update.resolve_mask;
+    end
   end
 
   always_comb begin : detect_head_violation
@@ -100,16 +111,19 @@ module rob #(
           entries[j][i].valid <= 1'b0;
         end
       end
-    end else if (|br_update.kill_mask) begin
+    end else if (br_update.mispredict) begin
       excp <= 1'b0;
       excp_pc <= '0;
       rob_tail <= br_update.rob_idx.row + ooo_types::rob_row_t'(1);
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin
         for (int j = 0; j < DISPATCH_W; j++) begin
-          if (|(entries[j][i].uop.brmask & br_update.kill_mask)) begin
-            entries[j][i].valid <= 1'b0;
+          if (entries[j][i].valid) begin
+            if (|(entries[j][i].uop.brmask & br_update.kill_mask)) begin
+              entries[j][i].valid <= 1'b0;
+            end else begin
+              entries[j][i].uop.brmask <= entries[j][i].uop.brmask & ~br_update.resolve_mask;
+            end
           end
-          entries[j][i].uop.brmask <= entries[j][i].uop.brmask & ~br_update.resolve_mask;
         end
       end
 
@@ -122,24 +136,31 @@ module rob #(
 
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin : apply_br_resolve
         for (int j = 0; j < DISPATCH_W; j++) begin
-          entries[j][i].uop.brmask <= entries[j][i].uop.brmask & ~br_update.resolve_mask;
+          if (entries[j][i].valid) begin
+            entries[j][i].uop.brmask <= entries[j][i].uop.brmask & ~br_update.resolve_mask;
+          end
         end
       end
 
-      for (int i = 0; i < DISPATCH_W; i++) begin : push_and_pop
-
-        // make it invalid on commit.
-        entries[i][rob_head].valid <= !com_mask[i] & entries[i][rob_head].valid;
-
-        entries[i][rob_tail].valid <= dis_mask[i];
-        entries[i][rob_tail].busy <= (dis_uops[i].dest_eu != uop_types::EU_NONE);
-        entries[i][rob_tail].ldst <= dis_ldst[i];
-        entries[i][rob_tail].stale_pdst <= dis_stale_pdst[i];
-        entries[i][rob_tail].uop <= dis_uops[i];
-        entries[i][rob_tail].uop.brmask <= dis_uops[i].brmask & ~br_update.resolve_mask;
+      for (int i = 0; i < DISPATCH_W; i++) begin : pop_on_commit
+        if (com_mask[i]) begin
+          entries[i][rob_head].valid <= 1'b0;
+        end
       end
-      rob_tail <= dis_mask == '0 ? rob_tail : rob_tail_next;
-      rob_head <= ((|com_mask) && (com_mask == head_valids)) ? rob_head_next : rob_head;
+      if ((|com_mask) && (com_mask == head_valids)) begin
+        rob_head <= rob_head_next;
+      end
+
+      if (do_dispatch) begin : push_on_dispatch
+        for (int i = 0; i < DISPATCH_W; i++) begin
+          entries[i][rob_tail].valid <= dis_mask[i];
+          entries[i][rob_tail].busy <= (dis_uops[i].dest_eu != uop_types::EU_NONE);
+          entries[i][rob_tail].ldst <= dis_ldst[i];
+          entries[i][rob_tail].stale_pdst <= dis_stale_pdst[i];
+          entries[i][rob_tail].uop <= dis_uops_resolved[i];
+        end
+        rob_tail <= rob_tail_next;
+      end
 
       for (int i = 0; i < WB_W; i++) begin : clr_bsy_on_comp
         if (wb_comp[i].valid) entries[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
@@ -153,7 +174,7 @@ module rob #(
     excp_next = 1'b0;
     excp_pc_next = '0;
     for (int i = 0; i < DISPATCH_W; i++) begin
-      if (!valid || rst || excp || (|br_update.kill_mask)) begin
+      if (!valid || rst || excp || br_update.mispredict) begin
         com_mask[i] = 1'b0;
       end else if (!found && entries[i][rob_head].valid) begin
         if (head_viol[i]) begin
