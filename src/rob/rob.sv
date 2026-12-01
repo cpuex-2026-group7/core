@@ -129,7 +129,7 @@ module rob #(
         entries[i][rob_head].valid <= !com_mask[i] & entries[i][rob_head].valid;
 
         entries[i][rob_tail].valid <= dis_mask[i];
-        entries[i][rob_tail].busy <= 1'b1;
+        entries[i][rob_tail].busy <= (dis_uops[i].dest_eu != uop_types::EU_NONE);
         entries[i][rob_tail].excp <= 1'b0;
         entries[i][rob_tail].ldst <= dis_ldst[i];
         entries[i][rob_tail].stale_pdst <= dis_stale_pdst[i];

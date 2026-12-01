@@ -399,12 +399,12 @@ module test_decoder;
                          20'h03400, 32'h0000_3400, 1'b0, ROUTE_FDIV,
                          PREG_TYPE_FLOAT, PREG_TYPE_FLOAT, PREG_TYPE_FLOAT);
 
-    // nop / halt (unimplemented -> default route = '0, is_store = 0 even for halt!)
+    // nop / halt (routed to EU_NONE so they bypass IQ and enter ROB only; is_store = 0 even for halt!)
     test_instr_all_lanes("nop",   7'b0_00_00_00, 5'd1, 5'd2, 5'd3, 10'h000,
-                         20'h10c00, 32'h10c0_0000, 1'b0, '0,
+                         20'h10c00, 32'h10c0_0000, 1'b0, ROUTE_NOP,
                          PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
     test_instr_all_lanes("halt",  7'b1_11_11_11, 5'd1, 5'd2, 5'd3, 10'h000,
-                         20'h00400, 32'h0000_0400, 1'b0, '0,
+                         20'h00400, 32'h0000_0400, 1'b0, ROUTE_HALT,
                          PREG_TYPE_NONE, PREG_TYPE_NONE, PREG_TYPE_NONE);
 
     // Zero register (x0 / f0) checks for rd, rs1, rs2

@@ -5,9 +5,9 @@ module rename_top #(
     parameter int NUM_PHYS_REGS = 64,
     parameter int NUM_LOGIC_REGS = 64,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W,
-    parameter int DISPATCH_W_I = 2,
-    parameter int DISPATCH_W_MEM = 2,
-    parameter int DISPATCH_W_F = 2
+    parameter int DISPATCH_W_I = DISPATCH_W,
+    parameter int DISPATCH_W_MEM = DISPATCH_W,
+    parameter int DISPATCH_W_F = DISPATCH_W
 ) (
     input wire logic clk,
     input wire logic rst,
@@ -26,6 +26,7 @@ module rename_top #(
     input wire logic snapshot[DISPATCH_W],
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
     input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
+    input wire logic [DISPATCH_W-1:0] dec_valid_after_FF,
     input wire uop_types::dec_uop_t dec_uop_after_FF[DISPATCH_W],
     input wire types::rf_idx_t ldst_after_FF[DISPATCH_W],
 
@@ -169,24 +170,27 @@ module rename_top #(
       .ready(freelist_ready)
   );
 
+  always_comb begin : calc_disp_valid
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      disp_valid[i] = dec_valid_after_FF[i] && !stall && !flush;
+    end
+  end
+
   // これはdecoderにやらせてもいいかもしれないが、いまのところ、decoderの情報を
   // renameに渡して、renameがdispatchする形にしている。
   always_comb begin : calc_disp_valid_imf
     for (int i = 0; i < DISPATCH_W_I; i++) begin
-      disp_valid_i[i] = !stall && dec_uop_after_FF[i].dest_eu == uop_types::EU_I;
+      disp_valid_i[i] = disp_valid[i] && (dec_uop_after_FF[i].dest_eu == uop_types::EU_I);
     end
     for (int i = 0; i < DISPATCH_W_MEM; i++) begin
-      disp_valid_mem[i] = !stall && dec_uop_after_FF[i].dest_eu == uop_types::EU_MEM;
+      disp_valid_mem[i] = disp_valid[i] && (dec_uop_after_FF[i].dest_eu == uop_types::EU_MEM);
     end
     for (int i = 0; i < DISPATCH_W_F; i++) begin
-      disp_valid_f[i] = !stall && dec_uop_after_FF[i].dest_eu >= uop_types::EU_F_1;
-    end
-  end
-
-  // 無効命令の切り詰めをfetch bufferで行うようにしたため。冗長かも。
-  always_comb begin : calc_disp_valid
-    for (int i = 0; i < DISPATCH_W; i++) begin
-      disp_valid[i] = !stall;
+      disp_valid_f[i] = disp_valid[i] && (
+        dec_uop_after_FF[i].dest_eu == uop_types::EU_F_1 ||
+        dec_uop_after_FF[i].dest_eu == uop_types::EU_F_2 ||
+        dec_uop_after_FF[i].dest_eu == uop_types::EU_F_3
+      );
     end
   end
 
@@ -202,78 +206,32 @@ module rename_top #(
     end
   end
 
-  always_comb begin : calc_disp_uops
-    for (int i = 0; i < DISPATCH_W; i++) begin
-      unique case ({
-        disp_valid_i[i], disp_valid_mem[i], disp_valid_f[i]
-      })
-        3'b100: begin
-          disp_uops[i] = disp_uop_i[i];
-        end
-        3'b010: begin
-          disp_uops[i] = disp_uop_mem[i];
-        end
-        3'b001: begin
-          disp_uops[i] = disp_uop_f[i];
-        end
-        default: begin  // something is wrong.
-          disp_uops[i] = '0;
-`ifndef SYNTHESIS
-          $warning("Unexpected case at rename_top.sv/calc_disp_uops");
-`endif
-        end
-      endcase
-    end
-  end
-
   always_comb begin : assign_disp_uop
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      disp_uops[i]            = '0;
+      disp_uops[i].rd         = rename_pipeline_reg[i].rd;
+      disp_uops[i].rs1        = rename_pipeline_reg[i].rs1;
+      disp_uops[i].rs2        = rename_pipeline_reg[i].rs2;
+      disp_uops[i].pc         = dec_uop_after_FF[i].pc;
+      disp_uops[i].predict_pc = dec_uop_after_FF[i].predict_pc;
+      disp_uops[i].ftq_idx    = dec_uop_after_FF[i].ftq_idx;
+      disp_uops[i].brmask     = dec_uop_after_FF[i].brmask;
+      disp_uops[i].br_tag     = dec_uop_after_FF[i].br_tag;
+      disp_uops[i].imm_type   = dec_uop_after_FF[i].imm_type;
+      disp_uops[i].imm        = dec_uop_after_FF[i].imm;
+      disp_uops[i].is_store   = dec_uop_after_FF[i].is_store;
+      disp_uops[i].dest_eu    = dec_uop_after_FF[i].dest_eu;
+      disp_uops[i].dest_fu    = dec_uop_after_FF[i].dest_fu;
+      disp_uops[i].fu_op      = dec_uop_after_FF[i].fu_op;
+    end
     for (int i = 0; i < DISPATCH_W_I; i++) begin
-      disp_uop_i[i].rd = rename_pipeline_reg[i].rd;
-      disp_uop_i[i].rs1 = rename_pipeline_reg[i].rs1;
-      disp_uop_i[i].rs2 = rename_pipeline_reg[i].rs2;
-      disp_uop_i[i].pc = dec_uop_after_FF[i].pc;
-      disp_uop_i[i].predict_pc = dec_uop_after_FF[i].predict_pc;
-      disp_uop_i[i].ftq_idx = dec_uop_after_FF[i].ftq_idx;
-      disp_uop_i[i].brmask = dec_uop_after_FF[i].brmask;
-      disp_uop_i[i].br_tag = dec_uop_after_FF[i].br_tag;
-      disp_uop_i[i].imm_type = dec_uop_after_FF[i].imm_type;
-      disp_uop_i[i].imm = dec_uop_after_FF[i].imm;
-      disp_uop_i[i].is_store = dec_uop_after_FF[i].is_store;
-      disp_uop_i[i].dest_eu = dec_uop_after_FF[i].dest_eu;
-      disp_uop_i[i].dest_fu = dec_uop_after_FF[i].dest_fu;
-      disp_uop_i[i].fu_op = dec_uop_after_FF[i].fu_op;
+      disp_uop_i[i] = disp_uops[i];
     end
     for (int i = 0; i < DISPATCH_W_MEM; i++) begin
-      disp_uop_mem[i].rd = rename_pipeline_reg[i].rd;
-      disp_uop_mem[i].rs1 = rename_pipeline_reg[i].rs1;
-      disp_uop_mem[i].rs2 = rename_pipeline_reg[i].rs2;
-      disp_uop_mem[i].pc = dec_uop_after_FF[i].pc;
-      disp_uop_mem[i].predict_pc = dec_uop_after_FF[i].predict_pc;
-      disp_uop_mem[i].ftq_idx = dec_uop_after_FF[i].ftq_idx;
-      disp_uop_mem[i].brmask = dec_uop_after_FF[i].brmask;
-      disp_uop_mem[i].br_tag = dec_uop_after_FF[i].br_tag;
-      disp_uop_mem[i].imm_type = dec_uop_after_FF[i].imm_type;
-      disp_uop_mem[i].imm = dec_uop_after_FF[i].imm;
-      disp_uop_mem[i].is_store = dec_uop_after_FF[i].is_store;
-      disp_uop_mem[i].dest_eu = dec_uop_after_FF[i].dest_eu;
-      disp_uop_mem[i].dest_fu = dec_uop_after_FF[i].dest_fu;
-      disp_uop_mem[i].fu_op = dec_uop_after_FF[i].fu_op;
+      disp_uop_mem[i] = disp_uops[i];
     end
     for (int i = 0; i < DISPATCH_W_F; i++) begin
-      disp_uop_f[i].rd = rename_pipeline_reg[i].rd;
-      disp_uop_f[i].rs1 = rename_pipeline_reg[i].rs1;
-      disp_uop_f[i].rs2 = rename_pipeline_reg[i].rs2;
-      disp_uop_f[i].pc = dec_uop_after_FF[i].pc;
-      disp_uop_f[i].predict_pc = dec_uop_after_FF[i].predict_pc;
-      disp_uop_f[i].ftq_idx = dec_uop_after_FF[i].ftq_idx;
-      disp_uop_f[i].brmask = dec_uop_after_FF[i].brmask;
-      disp_uop_f[i].br_tag = dec_uop_after_FF[i].br_tag;
-      disp_uop_f[i].imm_type = dec_uop_after_FF[i].imm_type;
-      disp_uop_f[i].imm = dec_uop_after_FF[i].imm;
-      disp_uop_f[i].is_store = dec_uop_after_FF[i].is_store;
-      disp_uop_f[i].dest_eu = dec_uop_after_FF[i].dest_eu;
-      disp_uop_f[i].dest_fu = dec_uop_after_FF[i].dest_fu;
-      disp_uop_f[i].fu_op = dec_uop_after_FF[i].fu_op;
+      disp_uop_f[i] = disp_uops[i];
     end
   end
 

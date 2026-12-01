@@ -1,7 +1,6 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// NOP, HALTのことを考えた実装はしていない。問題があれば直す。
 module decoder #(
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
@@ -245,8 +244,10 @@ module decoder #(
           rs1_type = ooo_types::PREG_TYPE_FLOAT;
           rs2_type = ooo_types::PREG_TYPE_FLOAT;
         end
-        // nop / halt / 未定義命令
-        default: route = '0;
+        // nop / halt / 未定義命令 (IQ に入れず ROB のみ)
+        7'b0_00_00_00: route = uop_types::ROUTE_NOP;
+        7'b1_11_11_11: route = uop_types::ROUTE_HALT;
+        default:       route = uop_types::ROUTE_NOP;
       endcase
 
       dec_uop_comb[i].dest_eu = route.dest_eu;
