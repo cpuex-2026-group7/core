@@ -17,6 +17,7 @@ module test_freelist;
   // DUT 1: DISPATCH_W = 2, PREG_W = 16
   logic                   mis_2;
   br_tag_t                brtag_2;
+  logic                   excp_2;
   brmask_t                br_alive_2[W_DEF];
   logic                   snap_2[W_DEF];
   br_tag_t                ss_tag_2[W_DEF];
@@ -25,6 +26,7 @@ module test_freelist;
   preg_t                  resp_alloc_2[W_DEF];
   logic [W_DEF-1:0]       resp_valid_2;
   preg_t                  req_return_2[W_DEF];
+  preg_t                  com_payout_2[W_DEF];
   logic                   ready_2;
 
   freelist #(
@@ -35,6 +37,7 @@ module test_freelist;
       .clk(clk),
       .mispredict(mis_2),
       .brtag(brtag_2),
+      .excp(excp_2),
       .br_alive(br_alive_2),
       .snapshot(snap_2),
       .ss_brtag(ss_tag_2),
@@ -43,12 +46,14 @@ module test_freelist;
       .resp_alloc(resp_alloc_2),
       .resp_valid(resp_valid_2),
       .req_return(req_return_2),
+      .com_payout(com_payout_2),
       .ready(ready_2)
   );
 
   // DUT 2: DISPATCH_W = 3, PREG_W = 16
   logic                   mis_3;
   br_tag_t                brtag_3;
+  logic                   excp_3;
   brmask_t                br_alive_3[W_3];
   logic                   snap_3[W_3];
   br_tag_t                ss_tag_3[W_3];
@@ -57,6 +62,7 @@ module test_freelist;
   preg_t                  resp_alloc_3[W_3];
   logic [W_3-1:0]         resp_valid_3;
   preg_t                  req_return_3[W_3];
+  preg_t                  com_payout_3[W_3];
   logic                   ready_3;
 
   freelist #(
@@ -67,6 +73,7 @@ module test_freelist;
       .clk(clk),
       .mispredict(mis_3),
       .brtag(brtag_3),
+      .excp(excp_3),
       .br_alive(br_alive_3),
       .snapshot(snap_3),
       .ss_brtag(ss_tag_3),
@@ -75,6 +82,7 @@ module test_freelist;
       .resp_alloc(resp_alloc_3),
       .resp_valid(resp_valid_3),
       .req_return(req_return_3),
+      .com_payout(com_payout_3),
       .ready(ready_3)
   );
 
@@ -88,6 +96,7 @@ module test_freelist;
   task automatic idle_2();
     mis_2      = 1'b0;
     brtag_2    = '0;
+    excp_2     = 1'b0;
     alloc_en_2 = 1'b0;
     for (int k = 0; k < W_DEF; k++) begin
       br_alive_2[k]   = '0;
@@ -95,12 +104,14 @@ module test_freelist;
       ss_tag_2[k]     = '0;
       req_alloc_2[k]  = PREG_TYPE_NONE;
       req_return_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
+      com_payout_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
     end
   endtask
 
   task automatic idle_3();
     mis_3      = 1'b0;
     brtag_3    = '0;
+    excp_3     = 1'b0;
     alloc_en_3 = 1'b0;
     for (int k = 0; k < W_3; k++) begin
       br_alive_3[k]   = '0;
@@ -108,6 +119,7 @@ module test_freelist;
       ss_tag_3[k]     = '0;
       req_alloc_3[k]  = PREG_TYPE_NONE;
       req_return_3[k] = '{typ: PREG_TYPE_NONE, idx: '0};
+      com_payout_3[k] = '{typ: PREG_TYPE_NONE, idx: '0};
     end
   endtask
 
@@ -121,6 +133,8 @@ module test_freelist;
   // Golden state for random stress test (DUT 1)
   logic [TB_PREG_W-1:1] g_free_I;
   logic [TB_PREG_W-1:1] g_free_F;
+  logic [TB_PREG_W-1:1] g_comm_free_I;
+  logic [TB_PREG_W-1:1] g_comm_free_F;
   logic [TB_PREG_W-1:1] g_alloc_I[MAX_BR];
   logic [TB_PREG_W-1:1] g_alloc_F[MAX_BR];
 
@@ -324,29 +338,91 @@ module test_freelist;
     end
     checks++;
 
-    // 7. Randomized golden model test (200 cycles on dut_2, including exhaustion & mispredict)
+    // 6b. excp recovery: comm_free_list tracking (including same-cycle commit WAW) + alloclist clear
     rst = 1'b1;
     idle_2();
     tick();
     rst = 1'b0;
-    g_free_I = '1;
-    g_free_F = '1;
+
+    // Speculatively allocate 2 INT (p_old, p_new) and 1 FLOAT (p_f1) under tag 3
+    idle_2();
+    alloc_en_2     = 1'b1;
+    req_alloc_2[0] = PREG_TYPE_INT;
+    br_alive_2[0]  = 8'b0000_1000;
+    req_alloc_2[1] = PREG_TYPE_INT;
+    br_alive_2[1]  = 8'b0000_1000;
+    #1;
+    p_old = resp_alloc_2[0].idx;
+    p_new = resp_alloc_2[1].idx;
+    tick();
+
+    idle_2();
+    alloc_en_2     = 1'b1;
+    req_alloc_2[0] = PREG_TYPE_FLOAT;
+    br_alive_2[0]  = 8'b0000_1000;
+    req_alloc_2[1] = PREG_TYPE_INT;
+    br_alive_2[1]  = 8'b0000_1000;
+    #1;
+    p_f1 = resp_alloc_2[0].idx;
+    p_i2 = resp_alloc_2[1].idx;
+    tick();
+
+    // Same-cycle commit WAW on INT: lane0 commits p_old (stale=NONE), lane1 commits p_new (stale=p_old)
+    // Also p_f1 and p_i2 remain uncommitted (speculative).
+    idle_2();
+    com_payout_2[0] = '{typ: PREG_TYPE_INT, idx: p_old};
+    req_return_2[0] = '{typ: PREG_TYPE_NONE, idx: '0};
+    com_payout_2[1] = '{typ: PREG_TYPE_INT, idx: p_new};
+    req_return_2[1] = '{typ: PREG_TYPE_INT, idx: p_old};
+    tick();
+
+    // Trigger excp: free_list must recover to comm_free_list (only p_new used; p_old, p_i2, p_f1 free)
+    // and alloclist must be cleared.
+    idle_2();
+    excp_2 = 1'b1;
+    tick();
+
+    if (dut_2.free_list_I !== (~bit_of(int'(p_new))) || dut_2.free_list_F !== '1) begin
+      $fatal(1, "[excp_recov] exp I=%h F=%h, got I=%h F=%h",
+             ~bit_of(int'(p_new)), {TB_PREG_W-1{1'b1}}, dut_2.free_list_I, dut_2.free_list_F);
+    end
+    checks++;
+
+    // Verify alloclist was cleared on excp: mispredict on tag 3 must NOT free committed p_new!
+    idle_2();
+    mis_2   = 1'b1;
+    brtag_2 = 3'd3;
+    tick();
+    if (dut_2.free_list_I !== (~bit_of(int'(p_new)))) begin
+      $fatal(1, "[excp_alloclist_clr] p_new was freed after excp! free_list_I=%h", dut_2.free_list_I);
+    end
+    checks++;
+
+    // 7. Randomized golden model test (200 cycles on dut_2, including exhaustion, mispredict & excp)
+    rst = 1'b1;
+    idle_2();
+    tick();
+    rst = 1'b0;
+    g_free_I      = '1;
+    g_free_F      = '1;
+    g_comm_free_I = '1;
+    g_comm_free_F = '1;
     for (int t = 0; t < MAX_BR; t++) begin
       g_alloc_I[t] = '0;
       g_alloc_F[t] = '0;
     end
 
     for (int cyc = 0; cyc < 200; cyc++) begin
-      int cntI, cntF;
       logic g_ready, g_do_alloc;
       int candI[W_DEF], candF[W_DEF];
       int foundI, foundF;
       int idxI, idxF;
       logic [TB_PREG_W-1:1] aI[W_DEF], aF[W_DEF], aI_all, aF_all;
-      logic [TB_PREG_W-1:1] retI, retF;
+      logic [TB_PREG_W-1:1] retI, retF, payI, payF;
       brmask_t clr;
 
       // Drive randomized inputs
+      excp_2     = ((next_rng() % 19) == 0);
       mis_2      = ((next_rng() % 9) == 0);
       brtag_2    = br_tag_t'(next_rng() % MAX_BR);
       alloc_en_2 = ((next_rng() % 5) != 0);
@@ -370,6 +446,18 @@ module test_freelist;
                               idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
         end else begin
           req_return_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
+        end
+
+        // Occasionally commit-payout a random non-zero preg
+        rtyp = int'(next_rng() % 6);
+        if (rtyp == 0) begin
+          com_payout_2[k] = '{typ: PREG_TYPE_INT,
+                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
+        end else if (rtyp == 1) begin
+          com_payout_2[k] = '{typ: PREG_TYPE_FLOAT,
+                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
+        end else begin
+          com_payout_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
         end
       end
 
@@ -422,7 +510,7 @@ module test_freelist;
         end
       end
       g_ready = (foundI >= W_DEF) && (foundF >= W_DEF);
-      g_do_alloc = alloc_en_2 && g_ready && !mis_2;
+      g_do_alloc = alloc_en_2 && g_ready && !mis_2 && !excp_2;
 
       #1;
       if (ready_2 !== g_ready) begin
@@ -469,42 +557,59 @@ module test_freelist;
       // Golden next-state update
       retI = '0;
       retF = '0;
+      payI = '0;
+      payF = '0;
       for (int k = 0; k < W_DEF; k++) begin
         if (req_return_2[k].typ == PREG_TYPE_INT)   retI |= bit_of(int'(req_return_2[k].idx));
         if (req_return_2[k].typ == PREG_TYPE_FLOAT) retF |= bit_of(int'(req_return_2[k].idx));
+        if (com_payout_2[k].typ == PREG_TYPE_INT)   payI |= bit_of(int'(com_payout_2[k].idx));
+        if (com_payout_2[k].typ == PREG_TYPE_FLOAT) payF |= bit_of(int'(com_payout_2[k].idx));
       end
 
-      if (mis_2) begin
-        g_free_I = g_free_I | g_alloc_I[brtag_2];
-        g_free_F = g_free_F | g_alloc_F[brtag_2];
-      end else begin
-        g_free_I = (g_free_I & ~aI_all) | retI;
-        g_free_F = (g_free_F & ~aF_all) | retF;
-      end
-
-      clr = '0;
-      for (int k = 0; k < W_DEF; k++) begin
-        if (g_do_alloc && snap_2[k]) clr[ss_tag_2[k]] = 1'b1;
-      end
-      for (int t = 0; t < MAX_BR; t++) begin
-        logic [TB_PREG_W-1:1] addI, addF;
-        addI = '0;
-        addF = '0;
-        for (int k = 0; k < W_DEF; k++) begin
-          if (br_alive_2[k][t]) begin
-            addI |= aI[k];
-            addF |= aF[k];
-          end
+      if (excp_2) begin
+        g_free_I = g_comm_free_I;
+        g_free_F = g_comm_free_F;
+        for (int t = 0; t < MAX_BR; t++) begin
+          g_alloc_I[t] = '0;
+          g_alloc_F[t] = '0;
         end
-        g_alloc_I[t] = clr[t] ? addI : (g_alloc_I[t] | addI);
-        g_alloc_F[t] = clr[t] ? addF : (g_alloc_F[t] | addF);
+      end else begin
+        if (mis_2) begin
+          g_free_I = g_free_I | g_alloc_I[brtag_2] | retI;
+          g_free_F = g_free_F | g_alloc_F[brtag_2] | retF;
+        end else begin
+          g_free_I = (g_free_I & ~aI_all) | retI;
+          g_free_F = (g_free_F & ~aF_all) | retF;
+        end
+        g_comm_free_I = (g_comm_free_I & ~payI) | retI;
+        g_comm_free_F = (g_comm_free_F & ~payF) | retF;
+
+        clr = '0;
+        for (int k = 0; k < W_DEF; k++) begin
+          if (g_do_alloc && snap_2[k]) clr[ss_tag_2[k]] = 1'b1;
+        end
+        for (int t = 0; t < MAX_BR; t++) begin
+          logic [TB_PREG_W-1:1] addI, addF;
+          addI = '0;
+          addF = '0;
+          for (int k = 0; k < W_DEF; k++) begin
+            if (br_alive_2[k][t]) begin
+              addI |= aI[k];
+              addF |= aF[k];
+            end
+          end
+          g_alloc_I[t] = clr[t] ? addI : (g_alloc_I[t] | addI);
+          g_alloc_F[t] = clr[t] ? addF : (g_alloc_F[t] | addF);
+        end
       end
 
       tick();
 
-      if (dut_2.free_list_I !== g_free_I || dut_2.free_list_F !== g_free_F) begin
-        $fatal(1, "[rand cyc=%0d] free mismatch exp I=%h F=%h, got I=%h F=%h",
-               cyc, g_free_I, g_free_F, dut_2.free_list_I, dut_2.free_list_F);
+      if (dut_2.free_list_I !== g_free_I || dut_2.free_list_F !== g_free_F ||
+          dut_2.comm_free_list_I !== g_comm_free_I || dut_2.comm_free_list_F !== g_comm_free_F) begin
+        $fatal(1, "[rand cyc=%0d] free mismatch exp I=%h F=%h cI=%h cF=%h, got I=%h F=%h cI=%h cF=%h",
+               cyc, g_free_I, g_free_F, g_comm_free_I, g_comm_free_F,
+               dut_2.free_list_I, dut_2.free_list_F, dut_2.comm_free_list_I, dut_2.comm_free_list_F);
       end
       checks++;
     end

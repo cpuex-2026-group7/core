@@ -17,6 +17,7 @@ module freelist #(
 
     input wire logic mispredict,
     input wire ooo_types::br_tag_t brtag,
+    input wire logic excp,
 
     input wire ooo_types::brmask_t br_alive[DISPATCH_W],
     input wire logic snapshot[DISPATCH_W],
@@ -27,8 +28,8 @@ module freelist #(
     output ooo_types::preg_t resp_alloc[DISPATCH_W],
     output logic [DISPATCH_W-1:0] resp_valid,
 
-    // idk if DISPATCH_W is suitable here.
     input wire ooo_types::preg_t req_return[DISPATCH_W],
+    input wire ooo_types::preg_t com_payout[DISPATCH_W],
 
     output logic ready
 );
@@ -41,6 +42,9 @@ module freelist #(
   // bitvector. 1'b1 represents free slot
   logic [PREG_W-1:1] free_list_I;
   logic [PREG_W-1:1] free_list_F;
+
+  logic [PREG_W-1:1] comm_free_list_I;
+  logic [PREG_W-1:1] comm_free_list_F;
 
   logic found_I[DISPATCH_W];
   logic found_F[DISPATCH_W];
@@ -62,6 +66,10 @@ module freelist #(
   logic [PREG_W-1:0] req_return_idx_onehot[DISPATCH_W];
   logic [PREG_W-1:1] req_return_idx_mask_I;
   logic [PREG_W-1:1] req_return_idx_mask_F;
+
+  logic [PREG_W-1:0] com_payout_idx_onehot[DISPATCH_W];
+  logic [PREG_W-1:1] com_payout_mask_I;
+  logic [PREG_W-1:1] com_payout_mask_F;
 
   // find_empty_slot expects bitmap: 1=used, 0=empty.
   // Bit 0 is fixed to 1'b1 so preg 0 (zero register) is never allocated.
@@ -86,7 +94,7 @@ module freelist #(
   assign ready_I = found_I[DISPATCH_W-1];
   assign ready_F = found_F[DISPATCH_W-1];
   assign ready = ready_I && ready_F;
-  assign do_alloc = alloc_en && ready && !mispredict;
+  assign do_alloc = alloc_en && ready && !mispredict && !excp;
 
   always_comb begin : gate_alloc_and_snap
     alloc_preg_I_all = '0;
@@ -105,7 +113,7 @@ module freelist #(
       .DISPATCH_W(DISPATCH_W)
   ) u_alloc_list (
       .clk(clk),
-      .rst(rst),
+      .rst(rst || excp),
       .br_alive(br_alive),
       .alloc_preg_I(alloc_preg_I_en),
       .alloc_preg_F(alloc_preg_F_en),
@@ -169,6 +177,12 @@ module freelist #(
           .num(req_return[i].idx[IDX_W-1:0]),
           .onehot(req_return_idx_onehot[i])
       );
+      one_hot_dec #(
+          .SIZE(PREG_W)
+      ) u_payout_one_hot_dec (
+          .num(com_payout[i].idx[IDX_W-1:0]),
+          .onehot(com_payout_idx_onehot[i])
+      );
     end
   endgenerate
 
@@ -189,16 +203,42 @@ module freelist #(
     end
   end
 
+  always_comb begin : calc_payout_mask
+    com_payout_mask_I = '0;
+    com_payout_mask_F = '0;
+    for (int i = 0; i < DISPATCH_W; ++i) begin
+      unique case (com_payout[i].typ)
+        ooo_types::PREG_TYPE_INT: begin
+          com_payout_mask_I |= com_payout_idx_onehot[i][PREG_W-1:1];
+        end
+        ooo_types::PREG_TYPE_FLOAT: begin
+          com_payout_mask_F |= com_payout_idx_onehot[i][PREG_W-1:1];
+        end
+        ooo_types::PREG_TYPE_NONE: ;
+        default: ;
+      endcase
+    end
+  end
+
   always_ff @(posedge clk) begin : update_freelist
     if (rst) begin
       free_list_I <= '1;
       free_list_F <= '1;
+      comm_free_list_I <= '1;
+      comm_free_list_F <= '1;
+    end else if (excp) begin
+      free_list_I <= comm_free_list_I;
+      free_list_F <= comm_free_list_F;
     end else if (mispredict) begin
-      free_list_I <= free_list_I | alloc_list_I;
-      free_list_F <= free_list_F | alloc_list_F;
+      free_list_I <= free_list_I | alloc_list_I | req_return_idx_mask_I;
+      free_list_F <= free_list_F | alloc_list_F | req_return_idx_mask_F;
+      comm_free_list_I <= (comm_free_list_I & ~com_payout_mask_I) | req_return_idx_mask_I;
+      comm_free_list_F <= (comm_free_list_F & ~com_payout_mask_F) | req_return_idx_mask_F;
     end else begin
       free_list_I <= (free_list_I & ~alloc_preg_I_all) | req_return_idx_mask_I;
       free_list_F <= (free_list_F & ~alloc_preg_F_all) | req_return_idx_mask_F;
+      comm_free_list_I <= (comm_free_list_I & ~com_payout_mask_I) | req_return_idx_mask_I;
+      comm_free_list_F <= (comm_free_list_F & ~com_payout_mask_F) | req_return_idx_mask_F;
     end
   end
 

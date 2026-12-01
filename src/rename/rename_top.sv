@@ -146,6 +146,13 @@ module rename_top #(
       .comm_valid_reqw(rmt_comm_valid_reqw)
   );
 
+  ooo_types::preg_t freelist_com_payout[DISPATCH_W];
+  always_comb begin : calc_freelist_com_payout
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      freelist_com_payout[i] = rmt_comm_valid_reqw[i] ? rmt_comm_value_reqw[i] : PREG_NONE;
+    end
+  end
+
   freelist #(
       .PREG_W(NUM_PHYS_REGS),
       .DISPATCH_W(DISPATCH_W)
@@ -155,6 +162,7 @@ module rename_top #(
 
       .mispredict(mispredict),
       .brtag(mis_brtag),
+      .excp(excp),
 
       .br_alive(br_alive),
       .snapshot(snapshot),
@@ -166,6 +174,7 @@ module rename_top #(
       .resp_valid(freelist_resp_valid),
 
       .req_return(req_return),
+      .com_payout(freelist_com_payout),
 
       .ready(freelist_ready)
   );

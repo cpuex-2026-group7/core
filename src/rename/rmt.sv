@@ -71,6 +71,9 @@ module rmt #(
         rmt_entry[i] <= rmt_commited[i];
       end
     end else if (mispredict) begin
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        if (comm_valid_reqw[i]) rmt_commited[comm_key_reqw[i]] <= comm_value_reqw[i];
+      end
       for (int i = 0; i < LREG_COUNT; i++) begin
         rmt_entry[i] <= rmt_snapshot[mis_brtag][i];
       end
