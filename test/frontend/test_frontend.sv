@@ -327,10 +327,10 @@ module test_frontend;
     // 3. RAS call/ret (push PC+1), ADDI/LW non-trigger, and RAS rollback on ber
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]  = enc_jalr(5'd1, 5'd1, 2'b01);  // ADDI-like (id=01, rd=ra, rs1=ra) -> NOT call/ret
-    u_i_mem.u_ram.g_single.mem[1]  = enc_jal(19, 5'd1);            // JAL ra, +19 -> target 20, push return PC=2
-    u_i_mem.u_ram.g_single.mem[20] = enc_jalr(5'd0, 5'd1, 2'b10);  // LW-like (id=10, rs1=ra) -> NOT ret
-    u_i_mem.u_ram.g_single.mem[21] = enc_jalr(5'd0, 5'd1, 2'b00);  // RET -> pops 2
+    u_i_mem.u_ram.g_single.mem[0]  = enc_jalr(5'd2, 5'd2, 2'b01);  // ADDI-like (id=01, rd=ra, rs1=ra) -> NOT call/ret
+    u_i_mem.u_ram.g_single.mem[1]  = enc_jal(19, 5'd2);            // JAL ra, +19 -> target 20, push return PC=2
+    u_i_mem.u_ram.g_single.mem[20] = enc_jalr(5'd0, 5'd2, 2'b10);  // LW-like (id=10, rs1=ra) -> NOT ret
+    u_i_mem.u_ram.g_single.mem[21] = enc_jalr(5'd0, 5'd2, 2'b00);  // RET -> pops 2
     repeat (12) tick();
     check_instr("ras_call_0", 0, 16'd0);
     check_instr("ras_call_1", 1, 16'd1);
@@ -343,10 +343,10 @@ module test_frontend;
 
     // RAS rollback test: call pushes 1, then [BEQ(NT), JAL call(+40)] pushes 22; ber on BEQ restores RAS top=1
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]   = enc_jal(20, 5'd1);            // call -> 20, push 1
+    u_i_mem.u_ram.g_single.mem[0]   = enc_jal(20, 5'd2);            // call -> 20, push 1
     u_i_mem.u_ram.g_single.mem[20]  = enc_branch(80);               // lane 0 BEQ (predicted NT)
-    u_i_mem.u_ram.g_single.mem[21]  = enc_jal(39, 5'd1);            // lane 1 speculative call -> 60, push 22
-    u_i_mem.u_ram.g_single.mem[100] = enc_jalr(5'd0, 5'd1, 2'b00);  // RET -> must predict 1 after rollback!
+    u_i_mem.u_ram.g_single.mem[21]  = enc_jal(39, 5'd2);            // lane 1 speculative call -> 60, push 22
+    u_i_mem.u_ram.g_single.mem[100] = enc_jalr(5'd0, 5'd2, 2'b00);  // RET -> must predict 1 after rollback!
     repeat (7) tick();
     check_instr("ras_rb_call",   0, 16'd0);
     check_instr("ras_rb_spec_0", 1, 16'd20);
@@ -434,8 +434,8 @@ module test_frontend;
     // ------------------------------------------------------------------
     reset_all();
     u_i_mem.u_ram.g_single.mem[0]  = enc_branch(10);               // BEQ at PC 0
-    u_i_mem.u_ram.g_single.mem[10] = enc_jalr(5'd0, 5'd1, 2'b00);  // ret at PC 10
-    u_i_mem.u_ram.g_single.mem[30] = enc_jalr(5'd0, 5'd2, 2'b00);  // non-ret JALR at PC 30
+    u_i_mem.u_ram.g_single.mem[10] = enc_jalr(5'd0, 5'd2, 2'b00);  // ret at PC 10 (rs1=x2=ra)
+    u_i_mem.u_ram.g_single.mem[30] = enc_jalr(5'd0, 5'd3, 2'b00);  // non-ret JALR at PC 30
     repeat (5) tick();
     check_instr("btb_beq", 0, 16'd0);
     // Mispredict BEQ -> redirect to PC 10 (ret); BTB[0] MUST stay invalid
@@ -485,7 +485,7 @@ module test_frontend;
     // ------------------------------------------------------------------
     reset_all();
     u_i_mem.u_ram.g_single.mem[2] = enc_branch(20);
-    u_i_mem.u_ram.g_single.mem[3] = enc_jal(40, 5'd1);  // call at PC 3
+    u_i_mem.u_ram.g_single.mem[3] = enc_jal(40, 5'd2);  // call at PC 3 (rd=x2=ra)
     repeat (2) tick();  // {0,1} fired; {2,3} now in F1
     @(negedge clk);
     req_stall = 1'b1;
@@ -592,7 +592,7 @@ module test_frontend;
 
     // Simultaneous excp + ber: excp must win (redirect to excp_pc=200, NOT ber=999, flush all, restore comm GHR)
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_jalr(5'd0, 5'd2, 2'b00);  // non-ret JALR -> tag 0
+    u_i_mem.u_ram.g_single.mem[0] = enc_jalr(5'd0, 5'd3, 2'b00);  // non-ret JALR -> tag 0
     // Set committed GHR = 16'h0001
     @(negedge clk);
     ghr_push_comm = '{size: 2'd1, taken: 2'b01};

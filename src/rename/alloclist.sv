@@ -2,7 +2,7 @@
 `default_nettype none
 
 module alloclist #(
-    parameter int PREG_W = 64,
+    parameter int NUM_PREG = 64,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
     // mask for alloclist update target
@@ -10,25 +10,25 @@ module alloclist #(
     input wire logic rst,
 
     input wire ooo_types::brmask_t br_alive[DISPATCH_W],
-    input wire logic [PREG_W-1:1] alloc_preg_I[DISPATCH_W],
-    input wire logic [PREG_W-1:1] alloc_preg_F[DISPATCH_W],
+    input wire logic [NUM_PREG-1:1] alloc_preg_I[DISPATCH_W],
+    input wire logic [NUM_PREG-1:1] alloc_preg_F[DISPATCH_W],
 
     input wire logic snapshot[DISPATCH_W],
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
 
     input wire ooo_types::br_tag_t get_br,
-    output logic [PREG_W-1:1] out_alloclist_I,
-    output logic [PREG_W-1:1] out_alloclist_F
+    output logic [NUM_PREG-1:1] out_alloclist_I,
+    output logic [NUM_PREG-1:1] out_alloclist_F
 );
 
   localparam int MAX_BR = ooo_types::MAX_BR;
 
   // FF. bitvector.
-  logic [PREG_W-1:1] alloclist_I[MAX_BR];
-  logic [PREG_W-1:1] alloclist_F[MAX_BR];
+  logic [NUM_PREG-1:1] alloclist_I[MAX_BR];
+  logic [NUM_PREG-1:1] alloclist_F[MAX_BR];
 
-  logic [PREG_W-1:1] add_I[MAX_BR];
-  logic [PREG_W-1:1] add_F[MAX_BR];
+  logic [NUM_PREG-1:1] add_I[MAX_BR];
+  logic [NUM_PREG-1:1] add_F[MAX_BR];
   ooo_types::brmask_t clear_mask;
 
   assign out_alloclist_I = alloclist_I[get_br];

@@ -550,6 +550,9 @@ module tb_ldq
       if (disp_full[i] != exp_full[i])
         err($sformatf("disp_full[%0d] = %0b、期待値 %0b", i, disp_full[i], exp_full[i]));
     end
+    if (disp_full_all != ((N - (tail_pos - head_pos)) < DISP_W))
+      err($sformatf("disp_full_all = %0b、期待値 %0b (cnt=%0d)", disp_full_all,
+                    ((N - (tail_pos - head_pos)) < DISP_W), tail_pos - head_pos));
     if (int'(ldq_head_idx) != head_pos % N)
       err($sformatf("ldq_head_idx = %0d、期待値 %0d", ldq_head_idx, head_pos % N));
     check_entries();

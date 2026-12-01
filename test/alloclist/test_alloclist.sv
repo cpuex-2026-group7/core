@@ -4,7 +4,7 @@
 module test_alloclist;
   import ooo_types::*;
 
-  localparam int TB_PREG_W = 16;
+  localparam int TB_NUM_PREG = 16;
   localparam int W_DEF  = ooo_types::DISPATCH_W;
   localparam int W_3    = 3;
 
@@ -16,16 +16,16 @@ module test_alloclist;
 
   // DUT 1: default DISPATCH_W (2)
   brmask_t              br_alive_2[W_DEF];
-  logic [TB_PREG_W-1:1] alloc_I_2[W_DEF];
-  logic [TB_PREG_W-1:1] alloc_F_2[W_DEF];
+  logic [TB_NUM_PREG-1:1] alloc_I_2[W_DEF];
+  logic [TB_NUM_PREG-1:1] alloc_F_2[W_DEF];
   logic                 snap_2[W_DEF];
   br_tag_t              ss_tag_2[W_DEF];
   br_tag_t              get_br_2;
-  logic [TB_PREG_W-1:1] out_I_2;
-  logic [TB_PREG_W-1:1] out_F_2;
+  logic [TB_NUM_PREG-1:1] out_I_2;
+  logic [TB_NUM_PREG-1:1] out_F_2;
 
   alloclist #(
-      .PREG_W(TB_PREG_W),
+      .NUM_PREG(TB_NUM_PREG),
       .DISPATCH_W(W_DEF)
   ) dut_2 (
       .clk(clk),
@@ -42,16 +42,16 @@ module test_alloclist;
 
   // DUT 2: DISPATCH_W = 3
   brmask_t              br_alive_3[W_3];
-  logic [TB_PREG_W-1:1] alloc_I_3[W_3];
-  logic [TB_PREG_W-1:1] alloc_F_3[W_3];
+  logic [TB_NUM_PREG-1:1] alloc_I_3[W_3];
+  logic [TB_NUM_PREG-1:1] alloc_F_3[W_3];
   logic                 snap_3[W_3];
   br_tag_t              ss_tag_3[W_3];
   br_tag_t              get_br_3;
-  logic [TB_PREG_W-1:1] out_I_3;
-  logic [TB_PREG_W-1:1] out_F_3;
+  logic [TB_NUM_PREG-1:1] out_I_3;
+  logic [TB_NUM_PREG-1:1] out_F_3;
 
   alloclist #(
-      .PREG_W(TB_PREG_W),
+      .NUM_PREG(TB_NUM_PREG),
       .DISPATCH_W(W_3)
   ) dut_3 (
       .clk(clk),
@@ -96,8 +96,8 @@ module test_alloclist;
   task automatic check_tag_2(
       input string                label,
       input br_tag_t              tag,
-      input logic [TB_PREG_W-1:1] exp_I,
-      input logic [TB_PREG_W-1:1] exp_F
+      input logic [TB_NUM_PREG-1:1] exp_I,
+      input logic [TB_NUM_PREG-1:1] exp_F
   );
     get_br_2 = tag;
     #1;
@@ -111,8 +111,8 @@ module test_alloclist;
   task automatic check_tag_3(
       input string                label,
       input br_tag_t              tag,
-      input logic [TB_PREG_W-1:1] exp_I,
-      input logic [TB_PREG_W-1:1] exp_F
+      input logic [TB_NUM_PREG-1:1] exp_I,
+      input logic [TB_NUM_PREG-1:1] exp_F
   );
     get_br_3 = tag;
     #1;
@@ -123,18 +123,18 @@ module test_alloclist;
     checks++;
   endtask
 
-  function automatic logic [TB_PREG_W-1:1] bit_of(input int idx);
-    logic [TB_PREG_W-1:1] m;
+  function automatic logic [TB_NUM_PREG-1:1] bit_of(input int idx);
+    logic [TB_NUM_PREG-1:1] m;
     m = '0;
-    if (idx >= 1 && idx < TB_PREG_W) m[idx] = 1'b1;
+    if (idx >= 1 && idx < TB_NUM_PREG) m[idx] = 1'b1;
     return m;
   endfunction
 
   // Golden models for randomized stress test
-  logic [TB_PREG_W-1:1] gold_I_2[MAX_BR];
-  logic [TB_PREG_W-1:1] gold_F_2[MAX_BR];
-  logic [TB_PREG_W-1:1] gold_I_3[MAX_BR];
-  logic [TB_PREG_W-1:1] gold_F_3[MAX_BR];
+  logic [TB_NUM_PREG-1:1] gold_I_2[MAX_BR];
+  logic [TB_NUM_PREG-1:1] gold_F_2[MAX_BR];
+  logic [TB_NUM_PREG-1:1] gold_I_3[MAX_BR];
+  logic [TB_NUM_PREG-1:1] gold_F_3[MAX_BR];
 
   int unsigned rng_state = 32'h1357_2468;
   function automatic int unsigned next_rng();
@@ -246,14 +246,14 @@ module test_alloclist;
 
     for (int cyc = 0; cyc < 200; cyc++) begin
       brmask_t clr2, clr3;
-      logic [TB_PREG_W-1:1] addI2[MAX_BR], addF2[MAX_BR];
-      logic [TB_PREG_W-1:1] addI3[MAX_BR], addF3[MAX_BR];
+      logic [TB_NUM_PREG-1:1] addI2[MAX_BR], addF2[MAX_BR];
+      logic [TB_NUM_PREG-1:1] addI3[MAX_BR], addF3[MAX_BR];
 
       clr2 = '0;
       for (int k = 0; k < W_DEF; k++) begin
         br_alive_2[k] = brmask_t'(next_rng());
-        alloc_I_2[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_PREG_W - 1))) : '0;
-        alloc_F_2[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_PREG_W - 1))) : '0;
+        alloc_I_2[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_NUM_PREG - 1))) : '0;
+        alloc_F_2[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_NUM_PREG - 1))) : '0;
         snap_2[k]     = ((next_rng() % 5) == 0);
         ss_tag_2[k]   = br_tag_t'(next_rng() % MAX_BR);
         if (snap_2[k]) clr2[ss_tag_2[k]] = 1'b1;
@@ -262,8 +262,8 @@ module test_alloclist;
       clr3 = '0;
       for (int k = 0; k < W_3; k++) begin
         br_alive_3[k] = brmask_t'(next_rng());
-        alloc_I_3[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_PREG_W - 1))) : '0;
-        alloc_F_3[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_PREG_W - 1))) : '0;
+        alloc_I_3[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_NUM_PREG - 1))) : '0;
+        alloc_F_3[k]  = (next_rng() % 2 == 0) ? bit_of(1 + int'(next_rng() % (TB_NUM_PREG - 1))) : '0;
         snap_3[k]     = ((next_rng() % 5) == 0);
         ss_tag_3[k]   = br_tag_t'(next_rng() % MAX_BR);
         if (snap_3[k]) clr3[ss_tag_3[k]] = 1'b1;

@@ -4,7 +4,7 @@
 module test_freelist;
   import ooo_types::*;
 
-  localparam int TB_PREG_W = 16;
+  localparam int TB_NUM_PREG = 16;
   localparam int W_DEF  = ooo_types::DISPATCH_W;
   localparam int W_3    = 3;
 
@@ -14,7 +14,7 @@ module test_freelist;
 
   logic rst;
 
-  // DUT 1: DISPATCH_W = 2, PREG_W = 16
+  // DUT 1: DISPATCH_W = 2, NUM_PREG = 16
   logic                   mis_2;
   br_tag_t                brtag_2;
   logic                   excp_2;
@@ -30,7 +30,7 @@ module test_freelist;
   logic                   ready_2;
 
   freelist #(
-      .PREG_W(TB_PREG_W),
+      .NUM_PREG(TB_NUM_PREG),
       .DISPATCH_W(W_DEF)
   ) dut_2 (
       .rst(rst),
@@ -50,7 +50,7 @@ module test_freelist;
       .ready(ready_2)
   );
 
-  // DUT 2: DISPATCH_W = 3, PREG_W = 16
+  // DUT 2: DISPATCH_W = 3, NUM_PREG = 16
   logic                   mis_3;
   br_tag_t                brtag_3;
   logic                   excp_3;
@@ -66,7 +66,7 @@ module test_freelist;
   logic                   ready_3;
 
   freelist #(
-      .PREG_W(TB_PREG_W),
+      .NUM_PREG(TB_NUM_PREG),
       .DISPATCH_W(W_3)
   ) dut_3 (
       .rst(rst),
@@ -123,20 +123,20 @@ module test_freelist;
     end
   endtask
 
-  function automatic logic [TB_PREG_W-1:1] bit_of(input int idx);
-    logic [TB_PREG_W-1:1] m;
+  function automatic logic [TB_NUM_PREG-1:1] bit_of(input int idx);
+    logic [TB_NUM_PREG-1:1] m;
     m = '0;
-    if (idx >= 1 && idx < TB_PREG_W) m[idx] = 1'b1;
+    if (idx >= 1 && idx < TB_NUM_PREG) m[idx] = 1'b1;
     return m;
   endfunction
 
   // Golden state for random stress test (DUT 1)
-  logic [TB_PREG_W-1:1] g_free_I;
-  logic [TB_PREG_W-1:1] g_free_F;
-  logic [TB_PREG_W-1:1] g_comm_free_I;
-  logic [TB_PREG_W-1:1] g_comm_free_F;
-  logic [TB_PREG_W-1:1] g_alloc_I[MAX_BR];
-  logic [TB_PREG_W-1:1] g_alloc_F[MAX_BR];
+  logic [TB_NUM_PREG-1:1] g_free_I;
+  logic [TB_NUM_PREG-1:1] g_free_F;
+  logic [TB_NUM_PREG-1:1] g_comm_free_I;
+  logic [TB_NUM_PREG-1:1] g_comm_free_F;
+  logic [TB_NUM_PREG-1:1] g_alloc_I[MAX_BR];
+  logic [TB_NUM_PREG-1:1] g_alloc_F[MAX_BR];
 
   int unsigned rng_state = 32'hcafe_babe;
   function automatic int unsigned next_rng();
@@ -149,7 +149,7 @@ module test_freelist;
   initial begin
     preg_idx_t p_jalr, p_add, p_f1, p_i2, p_old, p_new;
     preg_idx_t p3_0, p3_1, p3_2;
-    logic [TB_PREG_W-1:1] snap_free_I, snap_free_F;
+    logic [TB_NUM_PREG-1:1] snap_free_I, snap_free_F;
 
     rst = 1'b1;
     idle_2();
@@ -384,7 +384,7 @@ module test_freelist;
 
     if (dut_2.free_list_I !== (~bit_of(int'(p_new))) || dut_2.free_list_F !== '1) begin
       $fatal(1, "[excp_recov] exp I=%h F=%h, got I=%h F=%h",
-             ~bit_of(int'(p_new)), {TB_PREG_W-1{1'b1}}, dut_2.free_list_I, dut_2.free_list_F);
+             ~bit_of(int'(p_new)), {TB_NUM_PREG-1{1'b1}}, dut_2.free_list_I, dut_2.free_list_F);
     end
     checks++;
 
@@ -417,8 +417,8 @@ module test_freelist;
       int candI[W_DEF], candF[W_DEF];
       int foundI, foundF;
       int idxI, idxF;
-      logic [TB_PREG_W-1:1] aI[W_DEF], aF[W_DEF], aI_all, aF_all;
-      logic [TB_PREG_W-1:1] retI, retF, payI, payF;
+      logic [TB_NUM_PREG-1:1] aI[W_DEF], aF[W_DEF], aI_all, aF_all;
+      logic [TB_NUM_PREG-1:1] retI, retF, payI, payF;
       brmask_t clr;
 
       // Drive randomized inputs
@@ -440,10 +440,10 @@ module test_freelist;
         rtyp = int'(next_rng() % 6);
         if (rtyp == 0) begin
           req_return_2[k] = '{typ: PREG_TYPE_INT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
+                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
         end else if (rtyp == 1) begin
           req_return_2[k] = '{typ: PREG_TYPE_FLOAT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
+                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
         end else begin
           req_return_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
         end
@@ -452,10 +452,10 @@ module test_freelist;
         rtyp = int'(next_rng() % 6);
         if (rtyp == 0) begin
           com_payout_2[k] = '{typ: PREG_TYPE_INT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
+                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
         end else if (rtyp == 1) begin
           com_payout_2[k] = '{typ: PREG_TYPE_FLOAT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_PREG_W - 1)))};
+                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
         end else begin
           com_payout_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
         end
@@ -469,28 +469,28 @@ module test_freelist;
         candF[k] = 0;
       end
       if (W_DEF == 2) begin
-        for (int p = 1; p < TB_PREG_W; p++) begin
+        for (int p = 1; p < TB_NUM_PREG; p++) begin
           if (g_free_I[p]) begin
             candI[0] = p;
             foundI++;
             break;
           end
         end
-        for (int p = TB_PREG_W - 1; p >= 1; p--) begin
+        for (int p = TB_NUM_PREG - 1; p >= 1; p--) begin
           if (g_free_I[p] && (foundI == 1) && (p != candI[0])) begin
             candI[1] = p;
             foundI++;
             break;
           end
         end
-        for (int p = 1; p < TB_PREG_W; p++) begin
+        for (int p = 1; p < TB_NUM_PREG; p++) begin
           if (g_free_F[p]) begin
             candF[0] = p;
             foundF++;
             break;
           end
         end
-        for (int p = TB_PREG_W - 1; p >= 1; p--) begin
+        for (int p = TB_NUM_PREG - 1; p >= 1; p--) begin
           if (g_free_F[p] && (foundF == 1) && (p != candF[0])) begin
             candF[1] = p;
             foundF++;
@@ -498,7 +498,7 @@ module test_freelist;
           end
         end
       end else begin
-        for (int p = 1; p < TB_PREG_W; p++) begin
+        for (int p = 1; p < TB_NUM_PREG; p++) begin
           if (g_free_I[p] && foundI < W_DEF) begin
             candI[foundI] = p;
             foundI++;
@@ -589,7 +589,7 @@ module test_freelist;
           if (g_do_alloc && snap_2[k]) clr[ss_tag_2[k]] = 1'b1;
         end
         for (int t = 0; t < MAX_BR; t++) begin
-          logic [TB_PREG_W-1:1] addI, addF;
+          logic [TB_NUM_PREG-1:1] addI, addF;
           addI = '0;
           addF = '0;
           for (int k = 0; k < W_DEF; k++) begin

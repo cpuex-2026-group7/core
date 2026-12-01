@@ -9,7 +9,7 @@
 // if you want to let them be different,
 // just disable entries by assigning zeros to freelist.
 module freelist #(
-    parameter int PREG_W = 64,
+    parameter int NUM_PREG = 64,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
     input wire logic rst,
@@ -34,17 +34,17 @@ module freelist #(
     output logic ready
 );
 
-  localparam int IDX_W = (PREG_W > 1) ? $clog2(PREG_W) : 1;
+  localparam int IDX_W = (NUM_PREG > 1) ? $clog2(NUM_PREG) : 1;
 
-  logic [PREG_W-1:1] alloc_list_I;
-  logic [PREG_W-1:1] alloc_list_F;
+  logic [NUM_PREG-1:1] alloc_list_I;
+  logic [NUM_PREG-1:1] alloc_list_F;
 
   // bitvector. 1'b1 represents free slot
-  logic [PREG_W-1:1] free_list_I;
-  logic [PREG_W-1:1] free_list_F;
+  logic [NUM_PREG-1:1] free_list_I;
+  logic [NUM_PREG-1:1] free_list_F;
 
-  logic [PREG_W-1:1] comm_free_list_I;
-  logic [PREG_W-1:1] comm_free_list_F;
+  logic [NUM_PREG-1:1] comm_free_list_I;
+  logic [NUM_PREG-1:1] comm_free_list_F;
 
   logic found_I[DISPATCH_W];
   logic found_F[DISPATCH_W];
@@ -55,26 +55,26 @@ module freelist #(
   logic ready_F;
   logic do_alloc;
 
-  logic [PREG_W-1:1] alloc_preg_I[DISPATCH_W];
-  logic [PREG_W-1:1] alloc_preg_F[DISPATCH_W];
-  logic [PREG_W-1:1] alloc_preg_I_en[DISPATCH_W];
-  logic [PREG_W-1:1] alloc_preg_F_en[DISPATCH_W];
-  logic [PREG_W-1:1] alloc_preg_I_all;
-  logic [PREG_W-1:1] alloc_preg_F_all;
+  logic [NUM_PREG-1:1] alloc_preg_I[DISPATCH_W];
+  logic [NUM_PREG-1:1] alloc_preg_F[DISPATCH_W];
+  logic [NUM_PREG-1:1] alloc_preg_I_en[DISPATCH_W];
+  logic [NUM_PREG-1:1] alloc_preg_F_en[DISPATCH_W];
+  logic [NUM_PREG-1:1] alloc_preg_I_all;
+  logic [NUM_PREG-1:1] alloc_preg_F_all;
   logic snapshot_en[DISPATCH_W];
 
-  logic [PREG_W-1:0] req_return_idx_onehot[DISPATCH_W];
-  logic [PREG_W-1:1] req_return_idx_mask_I;
-  logic [PREG_W-1:1] req_return_idx_mask_F;
+  logic [NUM_PREG-1:0] req_return_idx_onehot[DISPATCH_W];
+  logic [NUM_PREG-1:1] req_return_idx_mask_I;
+  logic [NUM_PREG-1:1] req_return_idx_mask_F;
 
-  logic [PREG_W-1:0] com_payout_idx_onehot[DISPATCH_W];
-  logic [PREG_W-1:1] com_payout_mask_I;
-  logic [PREG_W-1:1] com_payout_mask_F;
+  logic [NUM_PREG-1:0] com_payout_idx_onehot[DISPATCH_W];
+  logic [NUM_PREG-1:1] com_payout_mask_I;
+  logic [NUM_PREG-1:1] com_payout_mask_F;
 
   // find_empty_slot expects bitmap: 1=used, 0=empty.
   // Bit 0 is fixed to 1'b1 so preg 0 (zero register) is never allocated.
   find_empty_slot #(
-      .SIZE(PREG_W),
+      .SIZE(NUM_PREG),
       .FIND_NUM(DISPATCH_W)
   ) u_find_empty_I (
       .bitmap({~free_list_I, 1'b1}),
@@ -83,7 +83,7 @@ module freelist #(
   );
 
   find_empty_slot #(
-      .SIZE(PREG_W),
+      .SIZE(NUM_PREG),
       .FIND_NUM(DISPATCH_W)
   ) u_find_empty_F (
       .bitmap({~free_list_F, 1'b1}),
@@ -109,7 +109,7 @@ module freelist #(
   end
 
   alloclist #(
-      .PREG_W(PREG_W),
+      .NUM_PREG(NUM_PREG),
       .DISPATCH_W(DISPATCH_W)
   ) u_alloc_list (
       .clk(clk),
@@ -127,8 +127,8 @@ module freelist #(
   always_comb begin : assign_alloc
     int idx_I;
     int idx_F;
-    logic [PREG_W-1:0] alloc_mask_I;
-    logic [PREG_W-1:0] alloc_mask_F;
+    logic [NUM_PREG-1:0] alloc_mask_I;
+    logic [NUM_PREG-1:0] alloc_mask_F;
 
     idx_I = 0;
     idx_F = 0;
@@ -163,8 +163,8 @@ module freelist #(
 `endif
         end
       endcase
-      alloc_preg_I[i] = alloc_mask_I[PREG_W-1:1];
-      alloc_preg_F[i] = alloc_mask_F[PREG_W-1:1];
+      alloc_preg_I[i] = alloc_mask_I[NUM_PREG-1:1];
+      alloc_preg_F[i] = alloc_mask_F[NUM_PREG-1:1];
     end
   end
 
@@ -172,13 +172,13 @@ module freelist #(
   generate
     for (genvar i = 0; i < DISPATCH_W; ++i) begin : gen_one_hot_dec
       one_hot_dec #(
-          .SIZE(PREG_W)
+          .SIZE(NUM_PREG)
       ) u_one_hot_dec (
           .num(req_return[i].idx[IDX_W-1:0]),
           .onehot(req_return_idx_onehot[i])
       );
       one_hot_dec #(
-          .SIZE(PREG_W)
+          .SIZE(NUM_PREG)
       ) u_payout_one_hot_dec (
           .num(com_payout[i].idx[IDX_W-1:0]),
           .onehot(com_payout_idx_onehot[i])
@@ -192,10 +192,10 @@ module freelist #(
     for (int i = 0; i < DISPATCH_W; ++i) begin
       unique case (req_return[i].typ)
         ooo_types::PREG_TYPE_INT: begin
-          req_return_idx_mask_I |= req_return_idx_onehot[i][PREG_W-1:1];
+          req_return_idx_mask_I |= req_return_idx_onehot[i][NUM_PREG-1:1];
         end
         ooo_types::PREG_TYPE_FLOAT: begin
-          req_return_idx_mask_F |= req_return_idx_onehot[i][PREG_W-1:1];
+          req_return_idx_mask_F |= req_return_idx_onehot[i][NUM_PREG-1:1];
         end
         ooo_types::PREG_TYPE_NONE: ;
         default: ;
@@ -209,10 +209,10 @@ module freelist #(
     for (int i = 0; i < DISPATCH_W; ++i) begin
       unique case (com_payout[i].typ)
         ooo_types::PREG_TYPE_INT: begin
-          com_payout_mask_I |= com_payout_idx_onehot[i][PREG_W-1:1];
+          com_payout_mask_I |= com_payout_idx_onehot[i][NUM_PREG-1:1];
         end
         ooo_types::PREG_TYPE_FLOAT: begin
-          com_payout_mask_F |= com_payout_idx_onehot[i][PREG_W-1:1];
+          com_payout_mask_F |= com_payout_idx_onehot[i][NUM_PREG-1:1];
         end
         ooo_types::PREG_TYPE_NONE: ;
         default: ;

@@ -2,7 +2,7 @@
 `default_nettype none
 
 module br_decoder #(
-    parameter int RA = 1
+    parameter int RA = 2
 ) (
     input wire isa::instr_t instr[frontend_pkg::FETCH_W],
     input wire types::pc_t pcs[frontend_pkg::FETCH_W],

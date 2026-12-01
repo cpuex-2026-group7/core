@@ -68,7 +68,7 @@ module rename_top #(
     output logic [DISPATCH_W-1:0] disp_valid,
     output types::rf_idx_t disp_ldst[DISPATCH_W],
 
-    // from where? (rob or backend)
+    // from ROB (commit)
     input wire ooo_types::preg_t req_return[DISPATCH_W],
 
     input wire types::rf_idx_t rmt_comm_key_reqw[DISPATCH_W],
@@ -222,7 +222,7 @@ module rename_top #(
   end
 
   freelist #(
-      .PREG_W(NUM_PHYS_REGS),
+      .NUM_PREG(NUM_PHYS_REGS),
       .DISPATCH_W(DISPATCH_W)
   ) u_freelist (
       .rst(rst),

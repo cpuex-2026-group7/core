@@ -9,9 +9,7 @@ module test_br_decoder;
   frontend_pkg::brdec_resp_t brdec_resp;
   int checks = 0;
 
-  br_decoder #(
-      .RA(1)
-  ) dut (
+  br_decoder dut (
       .instr(instr),
       .pcs(pcs),
       .brdec_resp(brdec_resp)
@@ -72,23 +70,25 @@ module test_br_decoder;
       // JAL immediates combine rs1, rs2 and rest (20-bit signed truncated to 16-bit pc_t).
       check_lane(lane, {5'b00101, 2'b00, 5'd0, 20'h00010},
                  16'h1000, frontend_pkg::BR_JAL, 16'h1010, 1'b0, 1'b0);
-      check_lane(lane, {5'b00101, 2'b00, 5'd1, 20'hfffff},
-                 16'h0000, frontend_pkg::BR_JAL, 16'hffff, 1'b1, 1'b0);
+      check_lane(lane, {5'b00101, 2'b00, 5'd1, 20'h00010},
+                 16'h1000, frontend_pkg::BR_JAL, 16'h1010, 1'b0, 1'b0);  // x1=sp is not RA
+      check_lane(lane, {5'b00101, 2'b00, 5'd2, 20'hfffff},
+                 16'h0000, frontend_pkg::BR_JAL, 16'hffff, 1'b1, 1'b0);  // x2=ra -> call
 
       // JALR: only id=00 is BR_JALR; id!=00 (ADDI/LW) must NOT set call/ret.
-      check_lane(lane, {5'b00110, 2'b00, 5'd1, 5'd2, 15'd0},
-                 16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b1, 1'b0);
-      check_lane(lane, {5'b00110, 2'b00, 5'd0, 5'd1, 15'd0},
-                 16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b0, 1'b1);
-      check_lane(lane, {5'b00110, 2'b00, 5'd1, 5'd1, 15'd0},
-                 16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b1, 1'b0);
       check_lane(lane, {5'b00110, 2'b00, 5'd2, 5'd3, 15'd0},
+                 16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b1, 1'b0);
+      check_lane(lane, {5'b00110, 2'b00, 5'd0, 5'd2, 15'd0},
+                 16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b0, 1'b1);
+      check_lane(lane, {5'b00110, 2'b00, 5'd2, 5'd2, 15'd0},
+                 16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b1, 1'b0);
+      check_lane(lane, {5'b00110, 2'b00, 5'd1, 5'd3, 15'd0},
                  16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b0, 1'b0);
 
       for (int id = 1; id < 4; id++) begin
-        check_lane(lane, {5'b00110, 2'(id), 5'd1, 5'd2, 15'd0},
+        check_lane(lane, {5'b00110, 2'(id), 5'd2, 5'd3, 15'd0},
                    16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
-        check_lane(lane, {5'b00110, 2'(id), 5'd0, 5'd1, 15'd0},
+        check_lane(lane, {5'b00110, 2'(id), 5'd0, 5'd2, 15'd0},
                    16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
       end
 
@@ -109,9 +109,9 @@ module test_br_decoder;
     end
 
     // Simultaneous decode across both lanes.
-    instr[0] = isa::instr_t'({5'b00101, 2'b00, 5'd1, 20'd16});   // JAL call (+16)
+    instr[0] = isa::instr_t'({5'b00101, 2'b00, 5'd2, 20'd16});   // JAL call (+16, rd=x2=ra)
     pcs[0]   = 16'h0100;
-    instr[1] = isa::instr_t'({5'b00110, 2'b00, 5'd0, 5'd1, 15'd0}); // JALR ret
+    instr[1] = isa::instr_t'({5'b00110, 2'b00, 5'd0, 5'd2, 15'd0}); // JALR ret (rs1=x2=ra)
     pcs[1]   = 16'h0101;
     #1;
     if (brdec_resp.branch_types[0] !== frontend_pkg::BR_JAL ||

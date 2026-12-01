@@ -5,7 +5,8 @@ module frontend_top #(
     parameter int RAS_SIZE = 8,
     parameter int GHR_ENTRY = 16,
     parameter int FETCHQ_IDX_WIDTH = 5,
-    parameter types::pc_t RESET_PC = '0
+    parameter types::pc_t RESET_PC = '0,
+    parameter int RA = 2
 ) (
     input wire logic clk,
     input wire logic rst,
@@ -203,7 +204,7 @@ module frontend_top #(
   frontend_pkg::brdec_resp_t brdec_resp;
 
   br_decoder #(
-      .RA(1)
+      .RA(RA)
   ) u_br_decoder (
       .instr(instrs),
       .pcs(pcs_F1),
