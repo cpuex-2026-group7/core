@@ -11,25 +11,57 @@ module test_decoder;
   localparam int W_DEF = ooo_types::DISPATCH_W;
   localparam int W_3   = 3;
 
-  fetchq_entry_t fetchq_def[W_DEF];
-  dec_uop_t      dec_def[W_DEF];
+  logic clk;
+  initial clk = 1'b0;
+  always #5 clk = ~clk;
 
-  fetchq_entry_t fetchq_3[W_3];
-  dec_uop_t      dec_3[W_3];
+  logic rst;
+  logic flush;
+  logic stall;
+  brmask_t resolve_mask;
+
+  logic [W_DEF-1:0] fetchq_valid_def;
+  fetchq_entry_t    fetchq_def[W_DEF];
+  logic [W_DEF-1:0] dec_valid_def;
+  dec_uop_t         dec_def[W_DEF];
+
+  logic [W_3-1:0]   fetchq_valid_3;
+  fetchq_entry_t    fetchq_3[W_3];
+  logic [W_3-1:0]   dec_valid_3;
+  dec_uop_t         dec_3[W_3];
 
   int checks = 0;
 
   decoder dut_def (
+      .clk(clk),
+      .rst(rst),
+      .flush(flush),
+      .stall(stall),
+      .resolve_mask(resolve_mask),
+      .fetchq_valid(fetchq_valid_def),
       .fetchq_out(fetchq_def),
+      .dec_valid(dec_valid_def),
       .dec_uop(dec_def)
   );
 
   decoder #(
       .DISPATCH_W(W_3)
   ) dut_3 (
+      .clk(clk),
+      .rst(rst),
+      .flush(flush),
+      .stall(stall),
+      .resolve_mask(resolve_mask),
+      .fetchq_valid(fetchq_valid_3),
       .fetchq_out(fetchq_3),
+      .dec_valid(dec_valid_3),
       .dec_uop(dec_3)
   );
+
+  task automatic tick();
+    @(posedge clk);
+    #1;
+  endtask
 
   // Matches ex_top.sv extend_imm
   function automatic word_t extend_imm(input imm_t imm_type, input imm_raw_t imm);
@@ -151,8 +183,12 @@ module test_decoder;
           br_tag_t'(3'd1 + lane[2:0])
       );
       fetchq_def[lane] = e;
-      #1;
+      fetchq_valid_def = '1;
+      tick();
 
+      if (dec_valid_def !== '1) begin
+        $fatal(1, "[%s lane%0d] expected dec_valid_def='1, got=%b", name, lane, dec_valid_def);
+      end
       check_uop(
           $sformatf("%s lane%0d", name, lane),
           e,
@@ -168,8 +204,26 @@ module test_decoder;
   endtask
 
   initial begin
+    dec_uop_t prev_def[W_DEF];
+
+    rst              = 1'b1;
+    flush            = 1'b0;
+    stall            = 1'b0;
+    resolve_mask     = '0;
+    fetchq_valid_def = '0;
+    fetchq_valid_3   = '0;
     for (int i = 0; i < W_DEF; i++) fetchq_def[i] = '0;
     for (int i = 0; i < W_3; i++)   fetchq_3[i]   = '0;
+
+    tick();
+    if (dec_valid_def !== '0 || dec_valid_3 !== '0) begin
+      $fatal(1, "[reset] expected dec_valid=0, got def=%b w3=%b", dec_valid_def, dec_valid_3);
+    end
+    for (int i = 0; i < W_DEF; i++) begin
+      if (dec_def[i] !== '0) $fatal(1, "[reset] expected dec_def[%0d]=0", i);
+    end
+    checks++;
+    rst = 1'b0;
 
     // -------------------------------------------------------------------------
     // Exhaustive check of all 30 ISA v2.3 instructions on all lanes
@@ -259,20 +313,82 @@ module test_decoder;
     // -------------------------------------------------------------------------
     // Simultaneous multi-lane decode with non-default DISPATCH_W = 3
     // -------------------------------------------------------------------------
+    fetchq_valid_3 = 3'b111;
     fetchq_3[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd3, 5'd4, 5'b00000, 10'd42),
                            16'h0100, 16'h0101, 5'd1, 8'h01, 3'd0);  // addi
     fetchq_3[1] = mk_entry(mk_instr(7'b0_11_11_01, 5'b00010, 5'd1, 5'd5, 10'd7),
                            16'h0101, 16'h0102, 5'd2, 8'h03, 3'd1);  // fsw
     fetchq_3[2] = mk_entry(mk_instr(7'b1_10_10_10, 5'd8, 5'd9, 5'd0, 10'd0),
                            16'h0102, 16'h0103, 5'd3, 8'h07, 3'd2);  // fsqrt
-    #1;
+    tick();
 
+    if (dec_valid_3 !== 3'b111) begin
+      $fatal(1, "[w3] expected dec_valid_3=3'b111, got=%b", dec_valid_3);
+    end
     check_uop("w3 lane0 addi", fetchq_3[0], dec_3[0],
               IMM_C, 20'h0002a, 32'h0000_002a, 1'b0, ROUTE_ADDI, 4'b1001);
     check_uop("w3 lane1 fsw",  fetchq_3[1], dec_3[1],
               IMM_D, 20'h00807, 32'h0000_0807, 1'b1, ROUTE_FSW,  4'b1101);
     check_uop("w3 lane2 fsqrt", fetchq_3[2], dec_3[2],
               IMM_C, 20'h00000, 32'h0000_0000, 1'b0, ROUTE_FSQRT, 4'b1010);
+
+    // -------------------------------------------------------------------------
+    // FF stage control checks: registered timing, valid mask, stall, resolve, flush
+    // -------------------------------------------------------------------------
+
+    // 1. Registered output: changing inputs before posedge must not change outputs
+    for (int i = 0; i < W_DEF; i++) prev_def[i] = dec_def[i];
+    fetchq_valid_def = 2'b01;
+    fetchq_def[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd1, 5'd2, 5'b00000, 10'd99),
+                             16'h0500, 16'h0501, 5'd4, 8'h0f, 3'd2);
+    fetchq_def[1] = mk_entry(mk_instr(7'b0_11_11_00, 5'd3, 5'd4, 5'd5, 10'd11),
+                             16'h0501, 16'h0502, 5'd5, 8'h1f, 3'd3);
+    #1;
+    for (int i = 0; i < W_DEF; i++) begin
+      if (dec_def[i] !== prev_def[i]) begin
+        $fatal(1, "[ff_timing] dec_def[%0d] changed before posedge clk", i);
+      end
+    end
+    checks++;
+
+    // 2. Partial valid + resolve_mask on latch
+    resolve_mask = 8'h03;
+    tick();
+    if (dec_valid_def !== 2'b01) begin
+      $fatal(1, "[partial_valid] expected dec_valid_def=2'b01, got=%b", dec_valid_def);
+    end
+    if (dec_def[0].pc !== 16'h0500 || dec_def[0].brmask !== 8'h0c || dec_def[1] !== '0) begin
+      $fatal(1, "[partial_valid] got lane0 pc=%h brmask=%h, lane1=%h",
+             dec_def[0].pc, dec_def[0].brmask, dec_def[1]);
+    end
+    checks++;
+
+    // 3. Stall holds dec_valid & dec_uop while still clearing resolve_mask bits
+    stall = 1'b1;
+    resolve_mask = 8'h04;
+    fetchq_valid_def = 2'b11;
+    fetchq_def[0] = mk_entry(mk_instr(7'b1_10_11_11, 5'd7, 5'd8, 5'd9, 10'd0),
+                             16'h0600, 16'h0601, 5'd6, 8'hff, 3'd4);
+    fetchq_def[1] = mk_entry(mk_instr(7'b1_10_11_11, 5'd7, 5'd8, 5'd9, 10'd0),
+                             16'h0601, 16'h0602, 5'd7, 8'hff, 3'd5);
+    tick();
+    if (dec_valid_def !== 2'b01 || dec_def[0].pc !== 16'h0500 ||
+        dec_def[0].brmask !== 8'h08 || dec_def[1] !== '0) begin
+      $fatal(1, "[stall_resolve] got valid=%b lane0 pc=%h brmask=%h lane1=%h",
+             dec_valid_def, dec_def[0].pc, dec_def[0].brmask, dec_def[1]);
+    end
+    checks++;
+
+    // 4. Flush overrides stall and clears dec_valid & dec_uop
+    flush = 1'b1;
+    resolve_mask = '0;
+    tick();
+    if (dec_valid_def !== '0 || dec_def[0] !== '0 || dec_def[1] !== '0) begin
+      $fatal(1, "[flush_over_stall] expected cleared outputs, got valid=%b", dec_valid_def);
+    end
+    checks++;
+    flush = 1'b0;
+    stall = 1'b0;
 
     $display("PASS: test_decoder (%0d checks)", checks);
     $finish;

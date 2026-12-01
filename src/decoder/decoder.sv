@@ -5,7 +5,16 @@
 module decoder #(
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
+    input wire logic clk,
+    input wire logic rst,
+    input wire logic flush,
+    input wire logic stall,
+    input wire ooo_types::brmask_t resolve_mask,
+
+    input wire logic [DISPATCH_W-1:0] fetchq_valid,
     input wire frontend_pkg::fetchq_entry_t fetchq_out[DISPATCH_W],
+
+    output logic [DISPATCH_W-1:0] dec_valid,
     output uop_types::dec_uop_t dec_uop[DISPATCH_W]
 );
 
@@ -34,38 +43,40 @@ module decoder #(
   // - ldq_idx (assigned in LSU and applied in dispatch)
   // - stq_idx (assigned in LSU and applied in dispatch)
 
+  uop_types::dec_uop_t dec_uop_comb[DISPATCH_W];
+
   for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_lane
     always_comb begin : decode_lane
       isa::instr_t           instr;
       logic [6:0]            op_bits;
       uop_types::uop_route_t route;
 
-      dec_uop[i] = '0;
-      instr      = fetchq_out[i].instr;
-      op_bits    = instr.op;
+      dec_uop_comb[i] = '0;
+      instr           = fetchq_out[i].instr;
+      op_bits         = instr.op;
 
       // fetchqからの引き継ぎ情報
-      dec_uop[i].pc         = fetchq_out[i].pc;
-      dec_uop[i].predict_pc = fetchq_out[i].predict_pc;
-      dec_uop[i].ftq_idx    = fetchq_out[i].ftq_idx;
-      dec_uop[i].brmask     = fetchq_out[i].brmask;
-      dec_uop[i].br_tag     = fetchq_out[i].brtag;
+      dec_uop_comb[i].pc         = fetchq_out[i].pc;
+      dec_uop_comb[i].predict_pc = fetchq_out[i].predict_pc;
+      dec_uop_comb[i].ftq_idx    = fetchq_out[i].ftq_idx;
+      dec_uop_comb[i].brmask     = fetchq_out[i].brmask & ~resolve_mask;
+      dec_uop_comb[i].br_tag     = fetchq_out[i].brtag;
 
       // 即値
-      dec_uop[i].imm_type = instr.op.imm;
+      dec_uop_comb[i].imm_type = instr.op.imm;
       case (instr.op.imm)
         isa::IMM_A,
-        isa::IMM_B: dec_uop[i].imm = {instr.rs1, instr.rs2, instr.rest};
-        isa::IMM_C: dec_uop[i].imm = {5'd0, instr.rs2, instr.rest};
-        isa::IMM_D: dec_uop[i].imm = {5'd0, instr.rd, instr.rest};
-        default:    dec_uop[i].imm = '0;
+        isa::IMM_B: dec_uop_comb[i].imm = {instr.rs1, instr.rs2, instr.rest};
+        isa::IMM_C: dec_uop_comb[i].imm = {5'd0, instr.rs2, instr.rest};
+        isa::IMM_D: dec_uop_comb[i].imm = {5'd0, instr.rd, instr.rest};
+        default:    dec_uop_comb[i].imm = '0;
       endcase
 
       // store判定 (haltのeff == EFF_MEMを除外するためunit == UNIT_ALUも確認)
-      dec_uop[i].is_store = (instr.op.unit == isa::UNIT_ALU) && (instr.op.eff == isa::EFF_MEM);
+      dec_uop_comb[i].is_store = (instr.op.unit == isa::UNIT_ALU) && (instr.op.eff == isa::EFF_MEM);
 
       // FU内演算種別 (op[28:25])
-      dec_uop[i].fu_op = {instr.op.imm, instr.op.id};
+      dec_uop_comb[i].fu_op = {instr.op.imm, instr.op.id};
 
       // EU / FUルーティング
       case (op_bits)
@@ -106,8 +117,26 @@ module decoder #(
         default:       route = '0;
       endcase
 
-      dec_uop[i].dest_eu = route.dest_eu;
-      dec_uop[i].dest_fu = route.dest_fu;
+      dec_uop_comb[i].dest_eu = route.dest_eu;
+      dec_uop_comb[i].dest_fu = route.dest_fu;
+    end
+  end
+
+  always_ff @(posedge clk) begin : update_dec_ff
+    if (rst || flush) begin
+      dec_valid <= '0;
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        dec_uop[i] <= '0;
+      end
+    end else if (stall) begin
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        dec_uop[i].brmask <= dec_uop[i].brmask & ~resolve_mask;
+      end
+    end else begin
+      dec_valid <= fetchq_valid;
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        dec_uop[i] <= fetchq_valid[i] ? dec_uop_comb[i] : '0;
+      end
     end
   end
 

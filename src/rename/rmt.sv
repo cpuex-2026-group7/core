@@ -12,8 +12,8 @@ module rmt #(
     input wire logic mispredict,
     input wire ooo_types::br_tag_t mis_brtag,
 
-    input wire logic snapshot,
-    input wire ooo_types::br_tag_t ss_brtag,
+    input wire logic snapshot[DISPATCH_W],
+    input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
 
     input wire types::rf_idx_t rd_reqr [DISPATCH_W],
     input wire types::rf_idx_t rs1_reqr[DISPATCH_W],
@@ -46,11 +46,11 @@ module rmt #(
     if (rst) begin
       // initialize all mapping to zeroreg
       for (int i = 0; i < LREG_COUNT_I; i++) begin
-        rmt_entry[i].typ <= ooo_types::PREG_TYPE_I;
+        rmt_entry[i].typ <= ooo_types::PREG_TYPE_INT;
         rmt_entry[i].idx <= '0;
       end
       for (int i = LREG_COUNT_I; i < LREG_COUNT; i++) begin
-        rmt_entry[i].typ <= ooo_types::PREG_TYPE_F;
+        rmt_entry[i].typ <= ooo_types::PREG_TYPE_FLOAT;
         rmt_entry[i].idx <= '0;
       end
     end else if (mispredict) begin
@@ -60,11 +60,11 @@ module rmt #(
     end else begin
       for (int i = 0; i < DISPATCH_W; i++) begin
         if (valid_reqw[i]) rmt_entry[key_reqw[i]] <= value_reqw[i];
+        if (snapshot[i]) begin
+          for (int j = 0; j < LREG_COUNT; j++) rmt_snapshot[ss_brtag[i]][j] <= rmt_entry[j];
+        end
       end
     end
-
-    if (~rst && snapshot)
-      for (int i = 0; i < LREG_COUNT; i++) rmt_snapshot[ss_brtag][i] <= rmt_entry[i];
   end
 
 endmodule

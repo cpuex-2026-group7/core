@@ -3,13 +3,12 @@
 
 module rename_top #(
     parameter int NUM_PHYS_REGS = 64,
-    parameter int NUM_LOGIC_REGS = 32,
-    parameter int NUM_ROB_ENTRIES = 32,
+    parameter int NUM_LOGIC_REGS = 64,
     parameter int DISPATCH_W = 2,
     parameter int MAX_BR = 8,
-    parameter int DISPATCH_W_I = 1,
-    parameter int DISPATCH_W_MEM = 1,
-    parameter int DISPATCH_W_F = 1
+    parameter int DISPATCH_W_I = 2,
+    parameter int DISPATCH_W_MEM = 2,
+    parameter int DISPATCH_W_F = 2
 ) (
     input wire logic clk,
     input wire logic rst,
@@ -21,9 +20,14 @@ module rename_top #(
     input wire logic excp,
 
     // from decode
-    input wire types::rf_idx_t rd_reqr [DISPATCH_W],
+    input wire types::rf_idx_t rd_reqr[DISPATCH_W],
     input wire types::rf_idx_t rs1_reqr[DISPATCH_W],
     input wire types::rf_idx_t rs2_reqr[DISPATCH_W],
+    input wire logic br_alive[MAX_BR],
+    input wire logic snapshot[DISPATCH_W],
+    input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
+    input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
+    input wire uop_types::dec_uop_t dec_uop_after_FF[DISPATCH_W],
 
     // from/to iq_top
     output logic disp_valid_i[DISPATCH_W_I],
@@ -36,7 +40,13 @@ module rename_top #(
 
     output logic disp_valid_f[DISPATCH_W_F],
     output uop_types::disp_uop_t disp_uop_f[DISPATCH_W_F],
-    input wire logic disp_full_f
+    input wire logic disp_full_f,
+
+    // from where?
+    input wire ooo_types::preg_t req_return[DISPATCH_W],
+    input wire types::rf_idx_t rmt_key_reqw[DISPATCH_W],
+    input wire ooo_types::preg_t rmt_value_reqw[DISPATCH_W],
+    input wire logic rmt_valid_reqw[DISPATCH_W]
 );
 
 
@@ -98,8 +108,8 @@ module rename_top #(
       .mispredict(mispredict),
       .mis_brtag (mis_brtag),
 
-      .snapshot(),
-      .ss_brtag(),
+      .snapshot(snapshot),
+      .ss_brtag(ss_brtag),
 
       .rd_reqr (rd_reqr),
       .rs1_reqr(rs1_reqr),
@@ -109,9 +119,9 @@ module rename_top #(
       .rs1_respr(rmt_rs1_respr),
       .rs2_respr(rmt_rs2_respr),
 
-      .key_reqw  (),
-      .value_reqw(),
-      .valid_reqw()
+      .key_reqw  (rmt_key_reqw),
+      .value_reqw(rmt_value_reqw),
+      .valid_reqw(rmt_valid_reqw)
   );
 
   freelist #(
@@ -122,20 +132,85 @@ module rename_top #(
       .rst(rst),
       .clk(clk),
 
-      .mispredict(),
-      .brtag(),
+      .mispredict(mispredict),
+      .brtag(mis_brtag),
 
-      .br_alive(),
+      .br_alive(br_alive),
 
       .alloc_en  (!stall),
-      .req_alloc (),
-      .resp_alloc(),
-      .resp_valid(),
+      .req_alloc (req_alloc),
+      .resp_alloc(freelist_resp_alloc),
+      .resp_valid(freelist_resp_valid),
 
-      .req_return(),
+      .req_return(req_return),
 
       .ready(freelist_ready)
   );
+
+  // これはdecoderにやらせてもいいかもしれないが、いまのところ、decoderの情報を
+  // renameに渡して、renameがdispatchする形にしている。
+  always_comb begin : calc_disp_valid
+    for (int i = 0; i < DISPATCH_W_I; i++) begin
+      disp_valid_i[i] = !stall && dec_uop_after_FF[i].dest_eu == uop_types::EU_I;
+    end
+    for (int i = 0; i < DISPATCH_W_MEM; i++) begin
+      disp_valid_mem[i] = !stall && dec_uop_after_FF[i].dest_eu == uop_types::EU_MEM;
+    end
+    for (int i = 0; i < DISPATCH_W_F; i++) begin
+      disp_valid_f[i] = !stall && dec_uop_after_FF[i].dest_eu >= uop_types::EU_F_1;
+    end
+  end
+
+  always_comb begin : assign_disp_uop
+    for (int i = 0; i < DISPATCH_W_I; i++) begin
+      disp_uop_i[i].rd = rename_pipeline_reg[i].rd;
+      disp_uop_i[i].rs1 = rename_pipeline_reg[i].rs1;
+      disp_uop_i[i].rs2 = rename_pipeline_reg[i].rs2;
+      disp_uop_i[i].pc = dec_uop_after_FF[i].pc;
+      disp_uop_i[i].predict_pc = dec_uop_after_FF[i].predict_pc;
+      disp_uop_i[i].ftq_idx = dec_uop_after_FF[i].ftq_idx;
+      disp_uop_i[i].brmask = dec_uop_after_FF[i].brmask;
+      disp_uop_i[i].br_tag = dec_uop_after_FF[i].br_tag;
+      disp_uop_i[i].imm_type = dec_uop_after_FF[i].imm_type;
+      disp_uop_i[i].imm = dec_uop_after_FF[i].imm;
+      disp_uop_i[i].is_store = dec_uop_after_FF[i].is_store;
+      disp_uop_i[i].dest_eu = dec_uop_after_FF[i].dest_eu;
+      disp_uop_i[i].dest_fu = dec_uop_after_FF[i].dest_fu;
+      disp_uop_i[i].fu_op = dec_uop_after_FF[i].fu_op;
+    end
+    for (int i = 0; i < DISPATCH_W_MEM; i++) begin
+      disp_uop_mem[i].rd = rename_pipeline_reg[i].rd;
+      disp_uop_mem[i].rs1 = rename_pipeline_reg[i].rs1;
+      disp_uop_mem[i].rs2 = rename_pipeline_reg[i].rs2;
+      disp_uop_mem[i].pc = dec_uop_after_FF[i].pc;
+      disp_uop_mem[i].predict_pc = dec_uop_after_FF[i].predict_pc;
+      disp_uop_mem[i].ftq_idx = dec_uop_after_FF[i].ftq_idx;
+      disp_uop_mem[i].brmask = dec_uop_after_FF[i].brmask;
+      disp_uop_mem[i].br_tag = dec_uop_after_FF[i].br_tag;
+      disp_uop_mem[i].imm_type = dec_uop_after_FF[i].imm_type;
+      disp_uop_mem[i].imm = dec_uop_after_FF[i].imm;
+      disp_uop_mem[i].is_store = dec_uop_after_FF[i].is_store;
+      disp_uop_mem[i].dest_eu = dec_uop_after_FF[i].dest_eu;
+      disp_uop_mem[i].dest_fu = dec_uop_after_FF[i].dest_fu;
+      disp_uop_mem[i].fu_op = dec_uop_after_FF[i].fu_op;
+    end
+    for (int i = 0; i < DISPATCH_W_F; i++) begin
+      disp_uop_f[i].rd = rename_pipeline_reg[i].rd;
+      disp_uop_f[i].rs1 = rename_pipeline_reg[i].rs1;
+      disp_uop_f[i].rs2 = rename_pipeline_reg[i].rs2;
+      disp_uop_f[i].pc = dec_uop_after_FF[i].pc;
+      disp_uop_f[i].predict_pc = dec_uop_after_FF[i].predict_pc;
+      disp_uop_f[i].ftq_idx = dec_uop_after_FF[i].ftq_idx;
+      disp_uop_f[i].brmask = dec_uop_after_FF[i].brmask;
+      disp_uop_f[i].br_tag = dec_uop_after_FF[i].br_tag;
+      disp_uop_f[i].imm_type = dec_uop_after_FF[i].imm_type;
+      disp_uop_f[i].imm = dec_uop_after_FF[i].imm;
+      disp_uop_f[i].is_store = dec_uop_after_FF[i].is_store;
+      disp_uop_f[i].dest_eu = dec_uop_after_FF[i].dest_eu;
+      disp_uop_f[i].dest_fu = dec_uop_after_FF[i].dest_fu;
+      disp_uop_f[i].fu_op = dec_uop_after_FF[i].fu_op;
+    end
+  end
 
 endmodule
 `default_nettype wire
