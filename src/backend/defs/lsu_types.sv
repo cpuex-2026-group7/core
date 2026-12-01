@@ -15,6 +15,9 @@ package lsu_types;
     stq_idx_t stq_idx;
   } stq_ptr_t;
 
+  localparam int LDQ_CNT_W = $clog2(LDQ_SIZE + 1);
+  typedef logic [LDQ_CNT_W-1:0] ldq_cnt_t;
+
   localparam int STQ_CNT_W = $clog2(STQ_SIZE + 1);
   typedef logic [STQ_CNT_W-1:0] stq_cnt_t;
 
@@ -40,6 +43,15 @@ package lsu_types;
 
   function automatic logic ldq_ptr_full(input ldq_ptr_t head, input ldq_ptr_t tail);
     ldq_ptr_full = head.ldq_idx == tail.ldq_idx && head.wrap != tail.wrap;
+  endfunction
+
+  // fromからtoまでの個数
+  function automatic ldq_cnt_t ldq_ptr_dist(input ldq_ptr_t from, input ldq_ptr_t to);
+    if (from.wrap == to.wrap) begin
+      ldq_ptr_dist = ldq_cnt_t'(to.ldq_idx) - ldq_cnt_t'(from.ldq_idx);
+    end else begin
+      ldq_ptr_dist = ldq_cnt_t'(to.ldq_idx) + ldq_cnt_t'(LDQ_SIZE) - ldq_cnt_t'(from.ldq_idx);
+    end
   endfunction
 
   function automatic stq_ptr_t stq_ptr_inc(input stq_ptr_t p);

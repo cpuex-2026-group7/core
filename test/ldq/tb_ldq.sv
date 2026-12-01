@@ -60,6 +60,7 @@ module tb_ldq
   disp_ldq_t           disp_ld          [  DISP_W];
   ldq_idx_t            disp_ldq_idx     [  DISP_W];
   logic                disp_full        [  DISP_W];
+  logic                disp_full_all;
   logic                disp_br_valid    [  DISP_W];
   br_tag_t             disp_br_tag      [  DISP_W];
   older_st_t           older_st         [  DISP_W];

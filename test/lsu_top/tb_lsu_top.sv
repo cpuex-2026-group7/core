@@ -73,9 +73,11 @@ module tb_lsu_top
   disp_ldq_t                    disp_ld               [  DISP_W];
   ldq_idx_t                     disp_ldq_idx          [  DISP_W];
   logic                         disp_ld_full          [  DISP_W];
+  logic                         disp_ld_full_all;
   disp_stq_t                    disp_st               [  DISP_W];
   stq_idx_t                     disp_stq_idx          [  DISP_W];
   logic                         disp_st_full          [  DISP_W];
+  logic                         disp_st_full_all;
   logic                         disp_br_valid         [  DISP_W];
   br_tag_t                      disp_br_tag           [  DISP_W];
   ex_lsu_t                      ex_lsu                [       1];

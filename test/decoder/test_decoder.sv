@@ -18,6 +18,7 @@ module test_decoder;
   logic rst;
   logic flush;
   logic stall;
+  logic bubble;
   brmask_t resolve_mask;
 
   logic [W_DEF-1:0] fetchq_valid_def;
@@ -53,6 +54,7 @@ module test_decoder;
       .rst(rst),
       .flush(flush),
       .stall(stall),
+      .bubble(bubble),
       .resolve_mask(resolve_mask),
       .fetchq_valid(fetchq_valid_def),
       .fetchq_out(fetchq_def),
@@ -75,6 +77,7 @@ module test_decoder;
       .rst(rst),
       .flush(flush),
       .stall(stall),
+      .bubble(bubble),
       .resolve_mask(resolve_mask),
       .fetchq_valid(fetchq_valid_3),
       .fetchq_out(fetchq_3),
@@ -274,6 +277,7 @@ module test_decoder;
     rst              = 1'b1;
     flush            = 1'b0;
     stall            = 1'b0;
+    bubble           = 1'b0;
     resolve_mask     = '0;
     fetchq_valid_def = '0;
     fetchq_valid_3   = '0;
@@ -491,8 +495,9 @@ module test_decoder;
     end
     checks++;
 
-    // 3. Stall holds dec_valid & dec_uop while still clearing resolve_mask bits
+    // 3. Stall holds dec_valid & dec_uop (even if bubble=1) while still clearing resolve_mask bits
     stall = 1'b1;
+    bubble = 1'b1;
     resolve_mask = 8'h04;
     fetchq_valid_def = 2'b11;
     fetchq_def[0] = mk_entry(mk_instr(7'b1_10_11_11, 5'd7, 5'd8, 5'd9, 10'd0),
@@ -501,17 +506,36 @@ module test_decoder;
                              16'h0601, 16'h0602, 5'd7, 8'hff, 3'd5);
     tick();
     if (dec_valid_def !== 2'b01 || dec_def[0].pc !== 16'h0500 ||
-        dec_def[0].brmask !== 8'h08 || dec_def[1] !== '0) begin
-      $fatal(1, "[stall_resolve] got valid=%b lane0 pc=%h brmask=%h lane1=%h",
-             dec_valid_def, dec_def[0].pc, dec_def[0].brmask, dec_def[1]);
+        dec_def[0].brmask !== 8'h08 || dec_def[1] !== '0 || ldst_def[0] !== 6'd1) begin
+      $fatal(1, "[stall_resolve] got valid=%b lane0 pc=%h brmask=%h ldst=%0d lane1=%h",
+             dec_valid_def, dec_def[0].pc, dec_def[0].brmask, ldst_def[0], dec_def[1]);
     end
     checks++;
 
+    // 3b. Bubble (stall=0, bubble=1) clears FF outputs even when fetchq_valid='1
+    stall = 1'b0;
+    bubble = 1'b1;
+    resolve_mask = '0;
+    tick();
+    if (dec_valid_def !== '0 || dec_def[0] !== '0 || dec_def[1] !== '0 ||
+        ldst_def[0] !== '0 || ldst_def[1] !== '0) begin
+      $fatal(1, "[bubble] expected cleared outputs, got valid=%b ldst=%0d/%0d",
+             dec_valid_def, ldst_def[0], ldst_def[1]);
+    end
+    checks++;
+    bubble = 1'b0;
+
     // 4. Flush overrides stall and clears dec_valid & dec_uop
+    tick();  // latch valid entries from fetchq_def
+    if (dec_valid_def !== 2'b11) begin
+      $fatal(1, "[pre_flush] expected valid=11, got %b", dec_valid_def);
+    end
+    stall = 1'b1;
     flush = 1'b1;
     resolve_mask = '0;
     tick();
-    if (dec_valid_def !== '0 || dec_def[0] !== '0 || dec_def[1] !== '0) begin
+    if (dec_valid_def !== '0 || dec_def[0] !== '0 || dec_def[1] !== '0 ||
+        ldst_def[0] !== '0 || ldst_def[1] !== '0) begin
       $fatal(1, "[flush_over_stall] expected cleared outputs, got valid=%b", dec_valid_def);
     end
     checks++;

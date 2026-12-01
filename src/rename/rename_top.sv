@@ -30,6 +30,11 @@ module rename_top #(
     input wire uop_types::dec_uop_t dec_uop_after_FF[DISPATCH_W],
     input wire types::rf_idx_t ldst_after_FF[DISPATCH_W],
 
+    // to decode / frontend (stall control)
+    output logic dispatch_stall,  // Stage 2 stall -> decoder.stall
+    output logic freelist_stall,  // Stage 1 only stall -> decoder.bubble
+    output logic rename_stall,    // Stage 1 stall -> fetchq_pop = !rename_stall
+
     // from/to iq_top
     output logic disp_valid_i[DISPATCH_W_I],
     output uop_types::disp_uop_t disp_uop_i[DISPATCH_W_I],
@@ -43,7 +48,12 @@ module rename_top #(
     output uop_types::disp_uop_t disp_uop_f[DISPATCH_W_F],
     input wire logic disp_full_f,
 
-    // to ROB
+    // from LSU (input-independent conservative full: free_slots < DISPATCH_W)
+    input wire logic disp_ld_full,
+    input wire logic disp_st_full,
+
+    // from/to ROB
+    input wire logic rob_ready,
     output ooo_types::preg_t disp_stale[DISPATCH_W],
     output uop_types::disp_uop_t disp_uops[DISPATCH_W],
     output logic [DISPATCH_W-1:0] disp_valid,
@@ -66,8 +76,15 @@ module rename_top #(
 
   logic freelist_ready;
 
-  logic stall;
-  assign stall = disp_full_i || disp_full_mem || disp_full_f || !freelist_ready;
+  // Stage 2 (Dispatch -> IQ / ROB / LSU): Stage 2 が空なら後段満杯でも保持不要
+  logic backend_full;
+  assign backend_full =
+      !rob_ready || disp_full_i || disp_full_mem || disp_full_f || disp_ld_full || disp_st_full;
+  assign dispatch_stall = (|dec_valid_after_FF) && backend_full;
+
+  // Stage 1 (Decode / Rename -> Stage 1-2 FF)
+  assign freelist_stall = !freelist_ready;
+  assign rename_stall   = dispatch_stall || freelist_stall;
 
   ooo_types::preg_t rmt_rd_respr[DISPATCH_W];
   ooo_types::preg_t rmt_rs1_respr[DISPATCH_W];
@@ -93,20 +110,30 @@ module rename_top #(
         rename_pipeline_reg[i].rs2   <= PREG_NONE;
         rename_pipeline_reg[i].stale <= PREG_NONE;
       end
-    end else if (!stall) begin
-      for (int i = 0; i < DISPATCH_W; i++) begin
-        rename_pipeline_reg[i].rd    <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : PREG_NONE;
-        rename_pipeline_reg[i].rs1   <= (rs1_reqr[i][4:0] != 5'd0) ? rmt_rs1_respr[i] : PREG_NONE;
-        rename_pipeline_reg[i].rs2   <= (rs2_reqr[i][4:0] != 5'd0) ? rmt_rs2_respr[i] : PREG_NONE;
-        rename_pipeline_reg[i].stale <= freelist_resp_valid[i] ? rmt_rd_respr[i] : PREG_NONE;
-        for (int j = 0; j < i; j++) begin
-          if (freelist_resp_valid[j]) begin
-            if (freelist_resp_valid[i] && (rd_reqr[j] == rd_reqr[i]))
-              rename_pipeline_reg[i].stale <= freelist_resp_alloc[j];
-            if ((rs1_reqr[i][4:0] != 5'd0) && (rd_reqr[j] == rs1_reqr[i]))
-              rename_pipeline_reg[i].rs1 <= freelist_resp_alloc[j];
-            if ((rs2_reqr[i][4:0] != 5'd0) && (rd_reqr[j] == rs2_reqr[i]))
-              rename_pipeline_reg[i].rs2 <= freelist_resp_alloc[j];
+    end else if (!dispatch_stall) begin
+      if (freelist_stall) begin
+        // Stage 2 はディスパッチして空になり、Stage 1 は freelist 不足で止まるためバブル挿入
+        for (int i = 0; i < DISPATCH_W; i++) begin
+          rename_pipeline_reg[i].rd    <= PREG_NONE;
+          rename_pipeline_reg[i].rs1   <= PREG_NONE;
+          rename_pipeline_reg[i].rs2   <= PREG_NONE;
+          rename_pipeline_reg[i].stale <= PREG_NONE;
+        end
+      end else begin
+        for (int i = 0; i < DISPATCH_W; i++) begin
+          rename_pipeline_reg[i].rd    <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : PREG_NONE;
+          rename_pipeline_reg[i].rs1   <= (rs1_reqr[i][4:0] != 5'd0) ? rmt_rs1_respr[i] : PREG_NONE;
+          rename_pipeline_reg[i].rs2   <= (rs2_reqr[i][4:0] != 5'd0) ? rmt_rs2_respr[i] : PREG_NONE;
+          rename_pipeline_reg[i].stale <= freelist_resp_valid[i] ? rmt_rd_respr[i] : PREG_NONE;
+          for (int j = 0; j < i; j++) begin
+            if (freelist_resp_valid[j]) begin
+              if (freelist_resp_valid[i] && (rd_reqr[j] == rd_reqr[i]))
+                rename_pipeline_reg[i].stale <= freelist_resp_alloc[j];
+              if ((rs1_reqr[i][4:0] != 5'd0) && (rd_reqr[j] == rs1_reqr[i]))
+                rename_pipeline_reg[i].rs1 <= freelist_resp_alloc[j];
+              if ((rs2_reqr[i][4:0] != 5'd0) && (rd_reqr[j] == rs2_reqr[i]))
+                rename_pipeline_reg[i].rs2 <= freelist_resp_alloc[j];
+            end
           end
         end
       end
@@ -124,7 +151,7 @@ module rename_top #(
       .mispredict(mispredict),
       .mis_brtag(mis_brtag),
       .excp(excp),
-      .stall(stall),
+      .stall(rename_stall),
 
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),
@@ -168,7 +195,7 @@ module rename_top #(
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),
 
-      .alloc_en  (!stall),
+      .alloc_en  (!rename_stall),
       .req_alloc (req_alloc),
       .resp_alloc(freelist_resp_alloc),
       .resp_valid(freelist_resp_valid),
@@ -181,7 +208,7 @@ module rename_top #(
 
   always_comb begin : calc_disp_valid
     for (int i = 0; i < DISPATCH_W; i++) begin
-      disp_valid[i] = dec_valid_after_FF[i] && !stall && !flush;
+      disp_valid[i] = dec_valid_after_FF[i] && !dispatch_stall && !flush;
     end
   end
 

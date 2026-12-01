@@ -21,10 +21,12 @@ module lsu_top
   input wire disp_ldq_t disp_ld[DISP_W],
   output ldq_idx_t disp_ldq_idx[DISP_W],
   output logic disp_ld_full[DISP_W],
+  output logic disp_ld_full_all,
   // store
   input wire disp_stq_t disp_st[DISP_W],
   output stq_idx_t disp_stq_idx[DISP_W],
   output logic disp_st_full[DISP_W],
+  output logic disp_st_full_all,
   // branch(tail snapshotをLSU内で取らせる)
   input wire logic disp_br_valid[DISP_W],
   input wire br_tag_t disp_br_tag[DISP_W],
@@ -124,6 +126,7 @@ module lsu_top
     .disp_ld(disp_ld),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_full(disp_ld_full),
+    .disp_full_all(disp_ld_full_all),
     .older_st(older_st),
     .stq_release_mask(stq_release_mask),
     .stq_data_valid_ff(stq_data_valid),
@@ -154,6 +157,7 @@ module lsu_top
     .disp_st(disp_st),
     .disp_stq_idx(disp_stq_idx),
     .disp_full(disp_st_full),
+    .disp_full_all(disp_st_full_all),
     .older_st(older_st),
     .stq_release_mask(stq_release_mask),
     .disp_br_valid(disp_br_valid),

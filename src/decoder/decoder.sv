@@ -7,7 +7,8 @@ module decoder #(
     input wire logic clk,
     input wire logic rst,
     input wire logic flush,
-    input wire logic stall,
+    input wire logic stall,   // Stage 2 stall: FF保持 (resolve_maskのみ適用)
+    input wire logic bubble,  // Stage 1のみstall時: FFにバブル挿入
     input wire ooo_types::brmask_t resolve_mask,
 
     input wire logic [DISPATCH_W-1:0] fetchq_valid,
@@ -296,6 +297,12 @@ module decoder #(
     end else if (stall) begin
       for (int i = 0; i < DISPATCH_W; i++) begin
         dec_uop[i].brmask <= dec_uop[i].brmask & ~resolve_mask;
+      end
+    end else if (bubble) begin
+      dec_valid <= '0;
+      for (int i = 0; i < DISPATCH_W; i++) begin
+        dec_uop[i] <= '0;
+        ldst[i] <= '0;
       end
     end else begin
       dec_valid <= fetchq_valid;
