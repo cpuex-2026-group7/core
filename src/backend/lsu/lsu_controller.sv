@@ -119,8 +119,8 @@ module lsu_controller
     ldq_mask_t fwd_cand, fwd_cand_half, fwd_grant;
     fwd_req = '0;
     for (int i = 0; i < LDQ_SIZE; i++) begin
-      // 今のサイクルのkillとflush当てる
-      fwd_cand[i] = ldq[i].fwd_ready && !br_kill_check(ldq[i].brmask, br_update_ff) && !flush;
+      // 今のサイクルのkillとflushは当てずにWBに回すがまあok
+      fwd_cand[i] = ldq[i].fwd_ready;
       fwd_cand_half[i] = fwd_cand[i] && ldq_idx_t'(i) >= ldq_head_idx;
     end
 

@@ -13,7 +13,7 @@ module iq_core
   parameter int ISSUE_W = 1,
   parameter dest_eu_t EU_BASE = '0,  // EU=EU_BASE+port
   parameter logic [ISSUE_W-1:0][FU_PER_EU-1:0] SLOW_WAKEUP_FU = '0,
-  parameter logic [ISSUE_W-1:0][FU_PER_EU-1:0] BLOCKING_FU = '0,
+  parameter wakeup_delay_t [ISSUE_W-1:0][FU_PER_EU-1:0] WAKEUP_DELAY = '0,
   parameter int WAKEUP_W_INT = 3,
   parameter int WAKEUP_W_FLOAT = 4,
   parameter bit RS1_INT = 1'b1,  // rs1/rs2がintとfloatのどちらになりえるか
@@ -37,12 +37,12 @@ module iq_core
   // wakeup bus
   input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
   input wire wakeup_t coming_wakeup_float[WAKEUP_W_FLOAT],
-  output wakeup_t sending_wakeup[ISSUE_W],
+  output delayed_wakeup_t sending_wakeup[ISSUE_W],
 
   // ex_topのFFから
   input wire br_update_t br_update_ff,
 
-  // FU (fdiv,fsqrtのブロック用)
+  // FUごとにissueを止める用
   input wire logic [ISSUE_W-1:0][FU_PER_EU-1:0] dest_fu_blocked,
 
   // to RR
@@ -100,11 +100,6 @@ module iq_core
 
   logic rs1_ready_ff[SIZE];
   logic rs2_ready_ff[SIZE];
-
-  // issueしてからFUがblockedを出すまで止めておく
-  // killはうまみがあまりない...
-  localparam int ISSUE_TO_FU = 2;  // issueからFUまでのレイテンシ
-  logic [(ISSUE_TO_FU>0 ? ISSUE_TO_FU : 1)-1:0] busy_memo[ISSUE_W][FU_PER_EU];
 
   // 分岐ミスで消されたやつを抜いたbitmap
   logic [SIZE-1:0] killed_bitmaps[ISSUE_W];
@@ -172,20 +167,13 @@ module iq_core
     end
   end
 
-  logic [FU_PER_EU-1:0] fu_blocked[ISSUE_W];
-  always_comb begin
-    for (int i = 0; i < ISSUE_W; i++) begin
-      for (int f = 0; f < FU_PER_EU; f++) fu_blocked[i][f] = dest_fu_blocked[i][f] || |busy_memo[i][f];
-    end
-  end
-
   // ポートごとのreq 自分のFUが止まってるエントリは出さない
   logic [SIZE-1:0] req[ISSUE_W];
   always_comb begin
     for (int i = 0; i < ISSUE_W; i++) begin
       for (int j = 0; j < SIZE; j++) begin
         // reqはkill前のbitmapで作って、rr_ff[i].validで落とす
-        req[i][j] = bitmaps[i][j] && ready[j] && !fu_blocked[i][iq_ff[j].dest_fu];
+        req[i][j] = bitmaps[i][j] && ready[j] && !dest_fu_blocked[i][iq_ff[j].dest_fu];
       end
     end
   end
@@ -224,6 +212,7 @@ module iq_core
       for (int j = 0; j < SIZE; j++) begin
         if (grant[i][j]) begin
           sending_wakeup[i].preg |= iq_ff[j].rd;
+          sending_wakeup[i].delay |= WAKEUP_DELAY[i][iq_ff[j].dest_fu];
           sending_wakeup[i].valid |= (!SLOW_WAKEUP_FU[i][iq_ff[j].dest_fu] && iq_ff[j].rd.typ != PREG_TYPE_NONE);
         end
       end
@@ -298,18 +287,6 @@ module iq_core
     end
   end
 
-  logic [(ISSUE_TO_FU>0 ? ISSUE_TO_FU : 1)-1:0] n_busy_memo[ISSUE_W][FU_PER_EU];
-  always_comb begin
-    for (int i = 0; i < ISSUE_W; i++) begin
-      for (int f = 0; f < FU_PER_EU; f++) begin
-        n_busy_memo[i][f] = (ISSUE_TO_FU)'({busy_memo[i][f][ISSUE_TO_FU-1:0], 1'b0});
-        for (int j = 0; j < SIZE; j++) begin
-          n_busy_memo[i][f][0] |= grant[i][j] && iq_ff[j].dest_fu == dest_fu_t'(f) && BLOCKING_FU[i][f];
-        end
-      end
-    end
-  end
-
   iq_rr_t n_rr_ff[ISSUE_W];
   always_comb begin
     for (int i = 0; i < ISSUE_W; i++) begin
@@ -354,20 +331,6 @@ module iq_core
       for (int i = 0; i < SIZE; i++) begin
         rs1_ready_ff[i] <= n_iq_ff[i].rs1.ready;
         rs2_ready_ff[i] <= n_iq_ff[i].rs2.ready;
-      end
-    end
-  end
-
-  always_ff @(posedge clk) begin
-    if (rst || flush) begin
-      for (int i = 0; i < ISSUE_W; i++) begin
-        for (int f = 0; f < FU_PER_EU; f++) busy_memo[i][f] <= '0;
-      end
-    end else begin
-      for (int i = 0; i < ISSUE_W; i++) begin
-        for (int f = 0; f < FU_PER_EU; f++) begin
-          busy_memo[i][f] <= n_busy_memo[i][f];
-        end
       end
     end
   end

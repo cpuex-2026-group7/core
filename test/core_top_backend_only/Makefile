@@ -8,7 +8,7 @@
 #   make clean                    ビルド結果を消す
 #
 # RTL はこの Makefile の 2 つ上（リポジトリ直下）の src/ から読む。memory は src/memory/memory_repository/rtl/（MEM_DIR で変えられる）。
-# FPU 担当の演算器は test/eu_2_top/models/、test/eu_3_top/models/、test/eu_4_top/models/ の代わりを、
+# FPU 担当の演算器は test/eu_2_top/models/、test/eu_3_top/models/ の代わりを、
 # Vivado の IP（clk_wiz_core / fifo_generator_0・1 / mig_7series_0）は models/ip_stubs.sv の代わりを使う。
 # backend_top は src/ のものをモジュール名だけ backend_top_real に変えて obj_dir/ に書き出し、
 # models/backend_top_shim.sv の backend_top がそれを包む（core_top がまだ繋いでいない dispatch / ROB のポートをテストベンチから入れる）。
@@ -60,8 +60,7 @@ MODS := core_top async_to_sync \
         eu_0_top eu_0_fu_0_top eu_0_fu_1_top add sub sra beq blt pc_plus_1_eu_0 br_target \
         eu_1_top eu_1_fu_0_top agu \
         eu_2_top eu_2_fu_0_top eu_2_fu_1_top eu_2_fu_2_top fbeq fblt fbr_target fcsign flhi fli pc_plus_1_eu_2 \
-        eu_3_top eu_3_fu_0_top eu_3_fu_1_top \
-        eu_4_top eu_4_fu_0_top \
+        eu_3_top eu_3_fu_0_top eu_3_fu_1_top eu_3_fu_2_top \
         lsu_top ldq stq lsu_controller lsu_searcher
 MEM_MODS := mem_top recv_loader send_loader imem router d_cache dram_buf dram_controller uart_rx uart_tx
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' --exclude-dir=memory_repository $(RTL_DIR) /dev/null)
@@ -79,8 +78,7 @@ endif
 BACKEND_REAL := $(TEST_DIR)/obj_dir/backend_top_real.sv
 
 MODELS := $(addprefix $(TEST_DIR)/../eu_2_top/models/,eu_2_model_pkg.sv fmul.sv ftoi.sv) \
-          $(addprefix $(TEST_DIR)/../eu_3_top/models/,eu_3_model_pkg.sv itof.sv fadd.sv fsqrt.sv) \
-          $(addprefix $(TEST_DIR)/../eu_4_top/models/,eu_4_model_pkg.sv fdiv.sv) \
+          $(addprefix $(TEST_DIR)/../eu_3_top/models/,eu_3_model_pkg.sv itof.sv fadd.sv fsqrt.sv fdiv.sv) \
           $(TEST_DIR)/models/ip_stubs.sv $(TEST_DIR)/models/backend_top_shim.sv
 ifneq ($(words $(wildcard $(MODELS))),$(words $(MODELS)))
   $(error 演算器か IP の代わりが見つからない)

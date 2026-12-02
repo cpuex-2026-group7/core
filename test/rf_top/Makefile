@@ -18,7 +18,7 @@ SEED   ?= 1
 CXXOPT ?= -Os
 
 # 構成: BR_UPDATE_W NONE_F23（物理レジスタの数は ooo_types の PREG_NUM_INT / PREG_NUM_FLOAT で決まる）
-# none_f23 は F2 / F3 の WB に rd が NONE（f0 に書く命令）のものを混ぜる
+# none_f23 は F2 の WB に rd が NONE（f0 に書く命令）のものを混ぜる
 CFG_base     := 1 0
 CFG_br2      := 2 0
 CFG_wide     := 3 0
