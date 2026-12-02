@@ -4,10 +4,12 @@
 package frontend_pkg;
 
   localparam int FETCH_W = 2;
+  localparam int FETCH_LANE_W = (FETCH_W > 1) ? $clog2(FETCH_W) : 1;
   localparam int BTB_ENTRY_SIZE = 128;
   localparam int BTB_TAG_WIDTH = 9;
   localparam int GSHARE_ENTRY_SIZE = 128;
 
+  typedef logic [FETCH_LANE_W-1:0] fetch_lane_t;
   typedef logic [BTB_TAG_WIDTH-1:0] btb_tag_t;
   typedef logic [$clog2(BTB_ENTRY_SIZE)-1:0] btb_idx_t;
   typedef logic [$clog2(GSHARE_ENTRY_SIZE)-1:0] gshare_idx_t;
@@ -25,6 +27,7 @@ package frontend_pkg;
 
   typedef struct packed {
     types::pc_t   pc;
+    fetch_lane_t  last_br_lane;
     ftq_bp_data_t bp_data;
   } ftq_data_t;
 

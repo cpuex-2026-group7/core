@@ -19,7 +19,8 @@ module ftq (
     output logic full,
 
     input wire logic restore_en,
-    input wire ooo_types::ftq_idx_t restore_idx
+    input wire ooo_types::ftq_idx_t restore_idx,
+    input wire frontend_pkg::fetch_lane_t restore_pc_lsb
 );
 
   localparam int IDX_WIDTH = ooo_types::FTQ_IDX_WIDTH;
@@ -59,6 +60,8 @@ module ftq (
       end
       if (restore_en) begin
         ptr_tail <= restore_idx + ooo_types::ftq_idx_t'(1);
+        data[restore_idx].last_br_lane <=
+            restore_pc_lsb - data[restore_idx].pc[frontend_pkg::FETCH_LANE_W-1:0];
       end
     end
   end
