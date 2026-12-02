@@ -20,6 +20,7 @@ module stq
   input wire disp_stq_t disp_st[DISP_W],
   output stq_idx_t disp_stq_idx[DISP_W],
   output logic disp_full[DISP_W],
+  output logic disp_full_all,  // 入力非依存の保守的full (空き < DISP_W)
   // dispatch(branch)
   input wire logic disp_br_valid[DISP_W],
   input wire br_tag_t disp_br_tag[DISP_W],
@@ -75,6 +76,7 @@ module stq
   assign stq_controller.data = stq_ff[stq_exec_head.stq_idx].data;
 
   assign stq_cnt = stq_ptr_dist(stq_head, stq_tail);
+  assign disp_full_all = (stq_cnt_t'(STQ_SIZE) - stq_cnt) < stq_cnt_t'(DISP_W);
 
   assign stq_empty = stq_head == stq_tail;
 

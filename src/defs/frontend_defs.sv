@@ -45,6 +45,15 @@ package frontend_pkg;
   } fetch_packet_t;
 
   typedef struct packed {
+    isa::instr_t         instr;
+    types::pc_t          pc;
+    types::pc_t          predict_pc;
+    ooo_types::ftq_idx_t ftq_idx;
+    ooo_types::brmask_t  brmask;
+    ooo_types::br_tag_t  brtag;
+  } fetchq_entry_t;
+
+  typedef struct packed {
     btb_tag_t tag;
     logic valid;
     types::pc_t target;

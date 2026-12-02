@@ -60,6 +60,7 @@ module tb_ldq
   disp_ldq_t           disp_ld          [  DISP_W];
   ldq_idx_t            disp_ldq_idx     [  DISP_W];
   logic                disp_full        [  DISP_W];
+  logic                disp_full_all;
   logic                disp_br_valid    [  DISP_W];
   br_tag_t             disp_br_tag      [  DISP_W];
   older_st_t           older_st         [  DISP_W];
@@ -549,6 +550,9 @@ module tb_ldq
       if (disp_full[i] != exp_full[i])
         err($sformatf("disp_full[%0d] = %0b、期待値 %0b", i, disp_full[i], exp_full[i]));
     end
+    if (disp_full_all != ((N - (tail_pos - head_pos)) < DISP_W))
+      err($sformatf("disp_full_all = %0b、期待値 %0b (cnt=%0d)", disp_full_all,
+                    ((N - (tail_pos - head_pos)) < DISP_W), tail_pos - head_pos));
     if (int'(ldq_head_idx) != head_pos % N)
       err($sformatf("ldq_head_idx = %0d、期待値 %0d", ldq_head_idx, head_pos % N));
     check_entries();
