@@ -51,6 +51,7 @@ module tb_stq
   disp_stq_t           disp_st         [  DISP_W];
   stq_idx_t            disp_stq_idx    [  DISP_W];
   logic                disp_full       [  DISP_W];
+  logic                disp_full_all;
   logic                disp_br_valid   [  DISP_W];
   br_tag_t             disp_br_tag     [  DISP_W];
   older_st_t           older_st        [  DISP_W];
@@ -406,6 +407,9 @@ module tb_stq
       err($sformatf("stq_empty = %0b、期待値 %0b", stq_empty, head_pos == tail_pos));
     if (int'(stq_cnt) != tail_pos - head_pos)
       err($sformatf("stq_cnt = %0d、期待値 %0d", stq_cnt, tail_pos - head_pos));
+    if (disp_full_all != ((N - (tail_pos - head_pos)) < DISP_W))
+      err($sformatf("disp_full_all = %0b、期待値 %0b (cnt=%0d)", disp_full_all,
+                    ((N - (tail_pos - head_pos)) < DISP_W), tail_pos - head_pos));
 
     if (stq_controller.valid != exp_ctrl_valid)
       err($sformatf("stq_controller.valid = %0b、期待値 %0b", stq_controller.valid, exp_ctrl_valid));

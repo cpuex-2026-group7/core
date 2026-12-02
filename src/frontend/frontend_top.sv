@@ -5,7 +5,8 @@ module frontend_top #(
     parameter int RAS_SIZE = 8,
     parameter int GHR_ENTRY = 16,
     parameter int FETCHQ_IDX_WIDTH = 5,
-    parameter types::pc_t RESET_PC = '0
+    parameter types::pc_t RESET_PC = '0,
+    parameter int RA = 2
 ) (
     input wire logic clk,
     input wire logic rst,
@@ -19,11 +20,13 @@ module frontend_top #(
     // backend redirect以外でstallする場合、frontend_stallを1にする
     input wire logic req_stall,
 
-    output frontend_pkg::fetch_packet_t fetchq_dout,
+    output frontend_pkg::fetchq_entry_t fetchq_dout[ooo_types::DISPATCH_W],
     input wire logic fetchq_pop,
-    output logic fetchq_valid,
+    output logic [ooo_types::DISPATCH_W-1:0] fetchq_valid,
 
     input wire logic ftq_pop,
+    output frontend_pkg::fetch_lane_t ftq_head_pc_lsb,
+    output frontend_pkg::fetch_lane_t ftq_head_last_br_lane,
 
     input wire frontend_pkg::ghr_push_t ghr_push_comm,
 
@@ -203,7 +206,7 @@ module frontend_top #(
   frontend_pkg::brdec_resp_t brdec_resp;
 
   br_decoder #(
-      .RA(1)
+      .RA(RA)
   ) u_br_decoder (
       .instr(instrs),
       .pcs(pcs_F1),
@@ -287,7 +290,16 @@ module frontend_top #(
   always_comb begin : calc_ftq_din
     ftq_din.pc = pcs_F1[0];
     ftq_din.bp_data.gshare_idx = bpd_resp.gshare_idx;
+    ftq_din.last_br_lane = '0;
+    for (int i = 0; i < FETCH_W; i++) begin
+      if (alive_branch_mask[i]) begin
+        ftq_din.last_br_lane = frontend_pkg::fetch_lane_t'(i);
+      end
+    end
   end
+
+  assign ftq_head_pc_lsb = ftq_head_dout.pc[frontend_pkg::FETCH_LANE_W-1:0];
+  assign ftq_head_last_br_lane = ftq_head_dout.last_br_lane;
 
   ftq u_ftq (
       .clk(clk),
@@ -301,7 +313,8 @@ module frontend_top #(
       .pop(ftq_pop),
       .full(ftq_full),
       .restore_en(!excp && ber),
-      .restore_idx(br_update.ftq_idx)
+      .restore_idx(br_update.ftq_idx),
+      .restore_pc_lsb(br_update.pc[frontend_pkg::FETCH_LANE_W-1:0])
   );
 
 endmodule

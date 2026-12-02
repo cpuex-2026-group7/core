@@ -20,6 +20,7 @@ module ldq
   input wire disp_ldq_t disp_ld[DISP_W],
   output ldq_idx_t disp_ldq_idx[DISP_W],
   output logic disp_full[DISP_W],
+  output logic disp_full_all,  // 入力非依存の保守的full (空き < DISP_W)
   // dispatch(branch)
   input wire logic disp_br_valid[DISP_W],
   input wire br_tag_t disp_br_tag[DISP_W],
@@ -62,6 +63,10 @@ module ldq
   ldq_entry_t ldq_ff[LDQ_SIZE];
 
   assign ldq_head_idx = ldq_head.ldq_idx;
+
+  ldq_cnt_t ldq_cnt;
+  assign ldq_cnt = ldq_ptr_dist(ldq_head, ldq_tail);
+  assign disp_full_all = (ldq_cnt_t'(LDQ_SIZE) - ldq_cnt) < ldq_cnt_t'(DISP_W);
 
   // ldq_ffからcontroller,searcherへ
   always_comb begin

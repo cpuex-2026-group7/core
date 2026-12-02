@@ -2,7 +2,7 @@
 `default_nettype none
 
 module br_decoder #(
-    parameter int RA = 1
+    parameter int RA = 2
 ) (
     input wire isa::instr_t instr[frontend_pkg::FETCH_W],
     input wire types::pc_t pcs[frontend_pkg::FETCH_W],
@@ -21,7 +21,8 @@ module br_decoder #(
       case ({
         instr[i].op.unit, instr[i].op.eff, instr[i].op.imm
       })
-        isa::BRANCH_OP5: begin
+        isa::BRANCH_OP5,
+        isa::FBRANCH_OP5: begin
           brdec_resp.branch_types[i] = frontend_pkg::BR_BRANCH;
           brdec_resp.target_pcs[i]   = pcs[i] + types::pc_t'({{17{instr[i].rd[4]}}, instr[i].rd, instr[i].rest});
         end

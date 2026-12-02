@@ -16,7 +16,7 @@
 | 分岐デコーダ | [`br_decoder.sv`](br_decoder.sv) | F1 の `FETCH_W` 命令に対する分岐種別・直接分岐先・`call`/`ret` 判定（整数分岐のみ、FP 分岐なし） |
 | 分岐検査 | [`br_checker.sv`](br_checker.sv) | 最古の taken レーン選択、有効レーンマスク、`target_pc`・レーン別 `predict_pcs`・各種マスク生成 |
 | 分岐タグ管理 | [`brtag_mng.sv`](brtag_mng.sv) | 条件分岐・`JALR` 向けの `br_tag` 割当、`brmask` 生成、解決・誤予測時の回収（`JAL` には割当しない） |
-| Fetch Queue | [`fetchq.sv`](fetchq.sv) | `fetch_packet_t` を保持する FIFO。滞留・投入・出力パケットへ `resolve_mask` を反映 |
+| Fetch Queue | [`fetchq.sv`](fetchq.sv) | `fetch_packet_t` の無効レーンを切り詰めて 1 命令単位（`fetchq_entry_t`）で保持し、先頭から最大 `DISPATCH_W` 命令を出力する FIFO。滞留・投入・出力エントリへ `resolve_mask` を反映 |
 | FTQ | [`ftq.sv`](ftq.sv) | 分岐を含むパケットの `pc_head` と `gshare_idx` を commit まで保持（redirect 読出し・head 読出し・tail 復元） |
 | 共通定義 | [`../defs/frontend_defs.sv`](../defs/frontend_defs.sv) | `frontend_pkg`（`FETCH_W`・BTB/GShare サイズおよび構造体型定義） |
 
@@ -25,7 +25,7 @@
 - 命令は `isa::instr_t`（32 bit）、PC はワードアドレッシングの `types::pc_t`（16 bit）。逐次加算は `+1`（パケット単位は `+FETCH_W`）。
 - 構造体幅を決める定数は package を単一ソースとする：
   - `frontend_pkg`: `FETCH_W = 2`, `BTB_ENTRY_SIZE = 128`, `BTB_TAG_WIDTH = 9`, `GSHARE_ENTRY_SIZE = 128`
-  - `ooo_types`: `MAX_BR = 8`, `FTQ_IDX_WIDTH = 5`
+  - `ooo_types`: `MAX_BR = 8`, `FTQ_IDX_WIDTH = 5`, `DISPATCH_W = 2`
 - モジュール側で変更可能なパラメータ（`frontend_top`）：
   - `RAS_SIZE = 8`, `GHR_ENTRY = 16`, `FETCHQ_IDX_WIDTH = 5`, `RESET_PC = '0`
 
@@ -41,7 +41,7 @@
 | `instrs[FETCH_W]` | 入力・`isa::instr_t[]` | `fetch_pcs` に対して 1 サイクル同期読み出しで返る F1 命令配列 |
 | `br_update` | 入力・`ooo_types::br_update_t` | EX からの分岐解決（`resolve_mask`, `kill_mask`, `mispredict`, `ftq_idx`, `tag`, `taken`, `target`） |
 | `req_stall` | 入力・1 bit | 外部要因（I-cache ミス等）によるストール要求 |
-| `fetchq_dout` / `fetchq_valid` / `fetchq_pop` | 出力 / 出力 / 入力 | Fetch Queue 読み出し I/F（`fetch_packet_t`）。`ber`/`excp` エッジで全破棄 |
+| `fetchq_dout[DISPATCH_W]` / `fetchq_valid[DISPATCH_W-1:0]` / `fetchq_pop` | 出力 / 出力 / 入力 | Fetch Queue 読み出し I/F（1 命令単位 `fetchq_entry_t` × `DISPATCH_W`、`fetchq_valid` は下位連続マスク、`fetchq_pop=1` で表示中の全有効命令を一括消費）。`ber`/`excp` エッジで全破棄 |
 | `ftq_pop` | 入力・1 bit | commit 時に最古の FTQ エントリを解放 |
 | `ghr_push_comm` | 入力・`frontend_pkg::ghr_push_t` | commit 時の確定条件分岐履歴（`size`, `taken`） |
 | `excp`, `excp_pc` | 入力・1 bit / `types::pc_t` | ROB 先頭の load violation による全フラッシュと復帰先 PC |
@@ -64,4 +64,4 @@
 - **GShare / GHR**: 条件分岐（`BR_BRANCH`）のみ GHR へ記録・GShare 学習する。`gshare_idx` は FTQ に保存し、commit 時に `ftq_head_dout.bp_data.gshare_idx` から読み出して更新する。
 - **RAS**: `call`（`JAL`/`JALR` で `rd == x1`）で `pcs_F1[i] + 1` を push、`ret`（`JALR` で `rd != x1 && rs1 == x1`）で pop。`br_tag` ごとにフルスタックスナップショットを保持して `ber` 時に復元する。
 - **`br_tag` / `brmask`**: `BR_BRANCH` と `BR_JALR` のみ割当対象（`BR_JAL` は backend で解決しないため割当しない）。空きタグ不足は `brtag_ready = !(|(alive_branch_mask & ~brtag_resp_valid))` で複数分岐同時要求を含めて検出する。
-- **Fetch Queue**: 滞留中・投入・出力パケットの `brmask` へ `br_update.resolve_mask` を適用する。`ber` / `excp` サイクルの旧出力を消費しないよう後段でも `!ber && !excp` を確認すること。
+- **Fetch Queue**: 投入パケットの有効レーンのみを左詰め圧縮して 1 命令単位（個別 `pc`・`ftq_idx` 付き `fetchq_entry_t`）でリングバッファへ格納し、先頭から最大 `DISPATCH_W` 命令を出力する（`free_slots >= FETCH_W` で `ready`、非バイパス）。滞留中・投入・出力エントリの `brmask` へ `br_update.resolve_mask` を適用する。`ber` / `excp` サイクルの旧出力を消費しないよう後段でも `!ber && !excp` を確認すること。
