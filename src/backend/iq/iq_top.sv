@@ -46,17 +46,17 @@ module iq_top
   output mem_payload_t rr_payload_mem_ff[1],
   output logic [1:0] rr_issue_part_mem_ff[1],
 
-  output iq_rr_t rr_f_ff[3],
-  output f_payload_t rr_payload_f_ff[3]
+  output iq_rr_t rr_f_ff[2],
+  output f_payload_t rr_payload_f_ff[2]
 );
 
   // MEMはissue時にwakeupを出さない(slow_wakeupで来る)
   wakeup_t iq_i_wakeup[1];
-  wakeup_t iq_f_wakeup[3];  // {F1, F2, F3}
+  wakeup_t iq_f_wakeup[2];  // {F1, F2}
 
-  // Iはintにしかならないのでそのまま入れる。F1はintかfloatかなし、F2とF3はfloatかなし
+  // Iはintにしかならないのでそのまま入れる。F1はintかfloatかなし、F2はfloatかなし
   localparam int WAKEUP_W_INT   = 3;
-  localparam int WAKEUP_W_FLOAT = 4;
+  localparam int WAKEUP_W_FLOAT = 3;
   wakeup_t wakeup_int[WAKEUP_W_INT];
   wakeup_t wakeup_float[WAKEUP_W_FLOAT];
 
@@ -66,11 +66,6 @@ module iq_top
   logic disp_rs2_ready_mem[DISPATCH_W_MEM];
   logic disp_rs1_ready_f[DISPATCH_W_F];
   logic disp_rs2_ready_f[DISPATCH_W_F];
-
-  localparam int WAKEUP_DELAY_1 = 1;
-  localparam int WAKEUP_DELAY_2 = 2;
-  wakeup_t f_2_wakeup_ff[WAKEUP_DELAY_1];
-  wakeup_t f_3_wakeup_ff[WAKEUP_DELAY_2];
 
   logic preg_ready_int[PREG_NUM_INT];
   logic preg_ready_float[PREG_NUM_FLOAT];
@@ -181,8 +176,7 @@ module iq_top
 
     wakeup_float[0] = type_check(slow_wakeup_mem, PREG_TYPE_FLOAT);
     wakeup_float[1] = type_check(iq_f_wakeup[0], PREG_TYPE_FLOAT);
-    wakeup_float[2] = f_2_wakeup_ff[WAKEUP_DELAY_1-1];
-    wakeup_float[3] = f_3_wakeup_ff[WAKEUP_DELAY_2-1];
+    wakeup_float[2] = iq_f_wakeup[1];
   end
 
   function automatic logic get_preg_ready(input preg_t preg);
@@ -266,17 +260,6 @@ module iq_top
         if (disp_valid_f[j] && disp_uop_f[j].rd.typ == PREG_TYPE_FLOAT && disp_uop_f[j].rd.idx == preg_idx_t'(i))
           n_preg_ready_float[i] = 1'b0;
       end
-    end
-  end
-
-  always_ff @(posedge clk) begin
-    f_2_wakeup_ff[0] <= iq_f_wakeup[1];
-    for (int i = 1; i < WAKEUP_DELAY_1; i++) f_2_wakeup_ff[i] <= f_2_wakeup_ff[i-1];
-    f_3_wakeup_ff[0] <= iq_f_wakeup[2];
-    for (int i = 1; i < WAKEUP_DELAY_2; i++) f_3_wakeup_ff[i] <= f_3_wakeup_ff[i-1];
-    if (rst || flush) begin
-      for (int i = 0; i < WAKEUP_DELAY_1; i++) f_2_wakeup_ff[i].valid <= 1'b0;
-      for (int i = 0; i < WAKEUP_DELAY_2; i++) f_3_wakeup_ff[i].valid <= 1'b0;
     end
   end
 

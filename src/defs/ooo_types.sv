@@ -12,7 +12,7 @@ package ooo_types;
   localparam int ROB_SIZE = 32;
   localparam int MAX_BR = 8;
   localparam int BR_TAG_W = (MAX_BR > 1) ? $clog2(MAX_BR) : 1;
-  localparam int LDQ_SIZE = 8;
+  localparam int LDQ_SIZE = 16;
   localparam int STQ_SIZE = 8;
   localparam int FTQ_IDX_WIDTH = 5;
   localparam int DISPATCH_W = 2;

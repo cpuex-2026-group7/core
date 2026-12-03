@@ -11,24 +11,28 @@
 //   +log=PATH  進捗をこのファイルに追記する（テストの開始・結果、ランダムの進み具合）。1 行ごとに flush
 //
 // 参照モデルは busy table も IQ のソースも「何サイクル目から使えるか」を絶対時刻で持ち、wakeup のバスは
-// RTL と同じ段で組み立てる（F2 / F3 の wakeup を遅らせる FF もモデルに持つ）。
+// RTL と同じ段で組み立てる（F2 の wakeup を遅らせる FF もモデルに持つ）。
 // 毎サイクル次のものを独立に計算して DUT と突き合わせる
 //   - disp_full_*（組み合わせ出力）、各 IQ 内部の grant / issued_slot の dest_fu
-//   - 各 IQ の issue 時の wakeup（sending_wakeup）と、遅らせた F2 / F3 の wakeup（wakeup_float[2] / [3]）
+//   - 各 IQ の issue 時の wakeup（iq_core の sending_wakeup、F は delay も）と、遅らせた F2 の wakeup（wakeup_float[2]）
 //   - 次のサイクルの rr_*_ff / rr_payload_*_ff / rr_issue_part_mem_ff
 //
 // テストの前提にしている仕様
 //   - IQ は I（port 1 つ、FU は FU_IBR / FU_IARITH）、MEM（FU 1 つ、slow wakeup）、F（port0 = F1（FU_FBR / FU_FSHORT /
-//     FU_FTOI）、port1 = F2（FU_ITOF / FU_FADD）、port2 = F3（FU_FDIV））。F には slow も blocking も無い
-//   - FU はテストの中では TF_*（I / MEM は 0、F は port の番号）で持ち、put で uop の dest_eu と、その EU の中の
-//     dest_fu（でたらめに選ぶ）に直す
+//     FU_FTOI）、port1 = F2（FU_ITOF / FU_FADD と FU_FDIV））。F には slow wakeup は無い
+//   - FU はテストの中では TF_*（I / MEM は 0、F は TF_F1 / TF_F2（itof・fadd）/ TF_FDIV）で持ち、put で uop の
+//     dest_eu と、その EU の中の dest_fu（TF_F1 / TF_F2 はでたらめに選ぶ）に直す
+//   - F2 の port で fdiv を issue したら、次のサイクルはその port の TF_F2（itof / fadd）を出さない
+//     （fdiv は出してよい。issue のサイクルが rst か flush か、issue と同じサイクルに kill されたら止めない）
+//     止めなかったときは、kill された fdiv の遅らせた wakeup と次の itof / fadd の wakeup が同じ段に入り、
+//     itof / fadd の方が残る（kill された fdiv の wakeup は出ない）
 //   - MEM は rs1 側（STA / LDA）と rs2 側（STD）を別々に出す。put で rd が NONE かつ rs2 がレジスタなら store
 //     （is_store=1、出す側 2'b11）、そうでなければ load（is_store=0、出す側 2'b01）にする
 //   - 外からの wakeup は slow_wakeup_mem だけ（I か F）。wakeup に latency は無く、サイクル t にバスに出たら t+1 から使える
-//   - バスに出るサイクル：I と F1 は issue のサイクル（F1 は rd の種類で I か F のバス）、F2 は issue の 1 サイクル後、
-//     F3 は 2 サイクル後。遅らせている間に rst / flush があれば消える。分岐の kill は当てない。
-//     flush のサイクルは issue 時の wakeup を出さない
-//     モデルのバスは [0, WAKEUP_W) が外から、WAKEUP_W が I、+1 が MEM（使わない）、+2〜+4 が F の port0〜2（遅らせた後）
+//   - バスに出るサイクル：I と F1 は issue のサイクル（F1 は rd の種類で I か F のバス）、F2 の itof / fadd は issue の
+//     1 サイクル後、fdiv は 2 サイクル後（どちらも F2 の port の 1 本で出る）。遅らせている間に rst / flush があれば
+//     消える。分岐の kill は当てない。flush のサイクルは issue 時の wakeup を出さない
+//     モデルのバスは [0, WAKEUP_W) が外から、WAKEUP_W が I、+1 が MEM（使わない）、+2 / +3 が F の port0 / 1（遅らせた後）
 //   - ソースの種類は IQ ごとに決まっている（I は I、MEM は rs1 が I で rs2 が I か F、F は rs1 が I か F で rs2 が F）。
 //     DUT は読まない種類の wakeup を見ないので、テストもそれ以外の uop を入れない
 //   - busy table
@@ -68,34 +72,33 @@ module tb_iq_top
   localparam int MAXS = (SIZE_INT > SIZE_MEM) ? ((SIZE_INT > SIZE_FPU) ? SIZE_INT : SIZE_FPU)
                                               : ((SIZE_MEM > SIZE_FPU) ? SIZE_MEM : SIZE_FPU);
   localparam int MAXDW = (DW_INT > DW_MEM) ? ((DW_INT > DW_FPU) ? DW_INT : DW_FPU) : ((DW_MEM > DW_FPU) ? DW_MEM : DW_FPU);
-  localparam int MAXP = 3;
+  localparam int MAXP = 2;
   localparam int MAXF = 4;
   localparam int NPREG = PREG_NUM_INT;
   localparam int WAKEUP_W = 1;
   localparam int EXT_MEM = 0;
-  localparam int BUS_W = WAKEUP_W + 5;
-  localparam int ISSUE_TO_FU = 2;
+  localparam int BUS_W = WAKEUP_W + 4;
   localparam int MAX_ERRORS = 30;
 
   typedef logic [63:0] cyc_t;
 
-  // テストの中の F の FU 番号（= port の番号）
+  // テストの中の F の FU 番号（TF_F2 は itof / fadd、TF_FDIV は fdiv。どちらも F2 の port）
   localparam int TF_F1 = 0;
   localparam int TF_F2 = 1;
-  localparam int TF_F3 = 2;
+  localparam int TF_FDIV = 2;
 
   function automatic dest_eu_t eu_of(int q, int f);
     if (q == QI) return EU_I;
     if (q == QM) return EU_MEM;
-    return (f == TF_F1) ? EU_F_1 : (f == TF_F2) ? EU_F_2 : EU_F_3;
+    return (f == TF_F1) ? EU_F_1 : EU_F_2;
   endfunction
 
-  // uop の dest_eu からテストの中の FU 番号に戻す
+  // uop の dest_eu / dest_fu からテストの中の FU 番号に戻す
   function automatic int gfu(int q, disp_uop_t u);
     if (q != QF) return 0;
     if (u.dest_eu == EU_F_1) return TF_F1;
-    if (u.dest_eu == EU_F_2) return TF_F2;
-    return TF_F3;
+    if (u.dest_fu == FU_FDIV) return TF_FDIV;
+    return TF_F2;
   endfunction
 
   function automatic int q_size(int q);
@@ -107,20 +110,21 @@ module tb_iq_top
   endfunction
 
   function automatic int q_ports(int q);
-    return (q == QF) ? 3 : 1;
+    return (q == QF) ? 2 : 1;
   endfunction
 
   function automatic int fu_port(int q, int f);
-    return (q == QF) ? f : 0;
+    return (q == QF && f != TF_F1) ? 1 : 0;
   endfunction
 
   function automatic logic fu_slow(int q, int f);
     return q == QM;
   endfunction
 
-  // issue からバスに出るまでのサイクル数（F2 / F3 は iq_top が FF で遅らせる）
-  function automatic int port_delay(int q, int p);
-    return (q == QF) ? p : 0;
+  // issue からバスに出るまでのサイクル数（F2 の port は iq_f が FF で遅らせる）
+  function automatic int fu_delay(int q, int f);
+    if (q != QF || f == TF_F1) return 0;
+    return (f == TF_FDIV) ? 2 : 1;
   endfunction
 
   function automatic int bus_idx(int q, int p);
@@ -201,11 +205,11 @@ module tb_iq_top
   logic full_int, full_mem, full_fpu;
   iq_rr_t rr_int[1];
   iq_rr_t rr_mem[1];
-  iq_rr_t rr_fpu[3];
+  iq_rr_t rr_fpu[2];
   i_payload_t pl_int[1];
   mem_payload_t pl_mem[1];
   logic [1:0] part_mem[1];
-  f_payload_t pl_fpu[3];
+  f_payload_t pl_fpu[2];
 
   iq_top #(
     .SIZE_I(SIZE_INT),
@@ -252,14 +256,17 @@ module tb_iq_top
            (q == QM) ? dut.u_iq_mem.u_iq_core_mem.iq_ff[dut.u_iq_mem.u_iq_core_mem.issued_slot[0]].dest_fu : dut.u_iq_f.u_iq_core_f.iq_ff[dut.u_iq_f.u_iq_core_f.issued_slot[p]].dest_fu;
   endfunction
 
-  function automatic wakeup_t o_send(int q, int p);
-    return (q == QI) ? dut.u_iq_i.sending_wakeup[0] :
-           (q == QM) ? dut.u_iq_mem.sending_wakeup[0] : dut.u_iq_f.sending_wakeup[p];
+  // issue 時の wakeup（F は iq_core が出す delay 付きのもの）
+  function automatic delayed_wakeup_t o_send(int q, int p);
+    if (q == QI) return '{valid: dut.u_iq_i.sending_wakeup[0].valid, preg: dut.u_iq_i.sending_wakeup[0].preg, delay: '0};
+    if (q == QM)
+      return '{valid: dut.u_iq_mem.sending_wakeup[0].valid, preg: dut.u_iq_mem.sending_wakeup[0].preg, delay: '0};
+    return dut.u_iq_f.delayed_wakeup[p];
   endfunction
 
-  // 遅らせた後の F2 / F3 の wakeup（F のバスの [2] と [3]）
-  function automatic wakeup_t o_delayed(int p);
-    return (p == 1) ? dut.wakeup_float[2] : dut.wakeup_float[3];
+  // 遅らせた後の F2 の wakeup（F のバスの [2]）
+  function automatic wakeup_t o_delayed();
+    return dut.wakeup_float[2];
   endfunction
 
   function automatic iq_rr_t o_rr(int q, int p);
@@ -341,13 +348,17 @@ module tb_iq_top
   } ment_t;
 
   ment_t m[NQ][MAXS];
-  // F2 / F3 の遅らせている wakeup（[0] が F2、[1] が F3。段の番号は issue からのサイクル数 - 1）
+  // F2 の port の遅らせている wakeup。[1] がこのサイクルにバスに出るもの、[0] がその次に出るもの
   typedef struct packed {
     logic valid;
+    logic is_fdiv;
+    logic dead;  // issue と同じサイクルに kill された
     preg_t preg;
     brmask_t bm;  // 生産者の brmask（テストが消費者を作るときに引き継ぐ）
   } dly_t;
-  dly_t dly[2][2];
+  dly_t dly[2];
+  // 前のサイクルに F2 の port で fdiv を出した
+  logic fdiv_prev;
   // 詰まったときの調査用：uop ごとの行き先と、レジスタを最後に結果待ちにした uop
   string fate[int];
   int mark_id[2][NPREG];
@@ -398,7 +409,9 @@ module tb_iq_top
   longint st_tbl_wake;
   longint st_tbl_ignore;
   longint st_mark_wake;
-  longint st_dly_wake[2];  // 遅らせた wakeup が busy table に当たった（F2 / F3）
+  longint st_dly_wake[2];  // 遅らせた wakeup が busy table に当たった（itof・fadd / fdiv）
+  longint st_fdiv_block;  // fdiv の次のサイクルに止めた itof / fadd
+  longint st_dly_over;  // kill された fdiv の遅らせた wakeup を itof / fadd が上書きした
   longint st_flush;
   longint st_rst;
   longint st_resolve;
@@ -474,6 +487,10 @@ module tb_iq_top
           f = gfu(q, e.u);
           if (fu_port(q, f) != p) continue;
           if (ready_part(q, e) == 2'b00) continue;
+          if (q == QF && f == TF_F2 && fdiv_prev) begin
+            st_fdiv_block++;
+            continue;
+          end
           if (exp_idx[q][p] < 0 || e.seq < m[q][exp_idx[q][p]].seq) exp_idx[q][p] = k;
         end
         if (exp_idx[q][p] >= 0) exp_part[q][p] = ready_part(q, m[q][exp_idx[q][p]]);
@@ -485,7 +502,8 @@ module tb_iq_top
     ment_t e;
     logic xv;
     logic xf;
-    wakeup_t bw;
+    delayed_wakeup_t bw;
+    wakeup_t dw;
     if (!checking) return;
     for (int q = 0; q < NQ; q++) begin
       xf = model_full(q);
@@ -522,17 +540,18 @@ module tb_iq_top
           fail($sformatf("%s port%0d の wakeup valid=%0b 期待=%0b（id %0d）", q_name(q), p, bw.valid, xv, e.id));
         else if (xv && bw.preg !== e.u.rd)
           fail($sformatf("%s port%0d の wakeup preg=%h 期待 preg=%h", q_name(q), p, bw.preg, e.u.rd));
+        else if (xv && bw.delay !== wakeup_delay_t'(fu_delay(q, gfu(q, e.u))))
+          fail($sformatf("%s port%0d の wakeup delay=%0d 期待 %0d（id %0d）", q_name(q), p, bw.delay,
+                         fu_delay(q, gfu(q, e.u)), e.id));
       end
     end
-    // 遅らせた F2 / F3 の wakeup
+    // 遅らせた F2 の wakeup
     if (rst) return;
-    for (int p = 1; p <= 2; p++) begin
-      checks++;
-      bw = o_delayed(p);
-      if (bw.valid !== dly[p-1][p-1].valid || (bw.valid && bw.preg !== dly[p-1][p-1].preg))
-        fail($sformatf("F%0d の遅らせた wakeup valid=%0b preg=%h 期待 valid=%0b preg=%h", p + 1, bw.valid, bw.preg,
-                       dly[p-1][p-1].valid, dly[p-1][p-1].preg));
-    end
+    checks++;
+    dw = o_delayed();
+    if (dw.valid !== dly[1].valid || (dw.valid && dw.preg !== dly[1].preg))
+      fail($sformatf("F2 の遅らせた wakeup valid=%0b preg=%h 期待 valid=%0b preg=%h", dw.valid, dw.preg, dly[1].valid,
+                     dly[1].preg));
   endtask
 
   // エントリ m[q][e] のソースに wakeup を当てる（まだ起きていないものだけ、複数当たったら後のもの）。当たった数を返す
@@ -599,7 +618,7 @@ module tb_iq_top
 
   // 生産者の wakeup が遅らせる FF の中にいるか
   function automatic logic in_delay(preg_t s);
-    for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) if (dly[a][b].valid && dly[a][b].preg == s) return 1'b1;
+    for (int a = 0; a < 2; a++) if (dly[a].valid && dly[a].preg == s) return 1'b1;
     return 1'b0;
   endfunction
 
@@ -623,17 +642,17 @@ module tb_iq_top
       cwv[k] = ext_w[k].valid;
       cwp[k] = ext_w[k].preg;
     end
-    // F2 / F3 は遅らせた後のものがバスに出る
-    for (int pp = 1; pp <= 2; pp++) begin
-      cwv[bus_idx(QF, pp)] = dly[pp-1][pp-1].valid;
-      cwp[bus_idx(QF, pp)] = dly[pp-1][pp-1].preg;
-      if (dly[pp-1][pp-1].valid && is_reg(dly[pp-1][pp-1].preg) && tbl_pend[ti(dly[pp-1][pp-1].preg)][dly[pp-1][pp-1].preg.idx])
-        st_dly_wake[pp-1]++;
-    end
+    // F2 は遅らせた後のものがバスに出る
+    cwv[bus_idx(QF, 1)] = dly[1].valid;
+    cwp[bus_idx(QF, 1)] = dly[1].preg;
+    if (dly[1].valid && is_reg(dly[1].preg) && tbl_pend[ti(dly[1].preg)][dly[1].preg.idx])
+      st_dly_wake[dly[1].is_fdiv]++;
     // 遅らせる FF を 1 段進める（このサイクルに issue したものは後で入れる）
-    dly[1][1] = dly[1][0];
-    dly[1][0] = '0;
-    dly[0][0] = '0;
+    dly[1] = dly[0];
+    dly[0] = '0;
+    // fdiv を出したか（次のサイクルの select で使う）
+    fdiv_prev = !rst && !flush && exp_idx[QF][1] >= 0 && gfu(QF, m[QF][exp_idx[QF][1]].u) == TF_FDIV &&
+                !killed_by(m[QF][exp_idx[QF][1]].bm);
     for (int q = 0; q < NQ; q++) begin
       for (int pp = 0; pp < MAXP; pp++) begin
         idx = exp_idx[q][pp];
@@ -646,20 +665,28 @@ module tb_iq_top
         f = gfu(q, m[q][idx].u);
         if (!fu_slow(q, f) && m[q][idx].u.rd.typ != PREG_TYPE_NONE) begin
           // flush のサイクルは出さない（rst のサイクルは出ても、受け側が全部リセットされる）
-          if (port_delay(q, pp) == 0) begin
+          if (fu_delay(q, f) == 0) begin
             cwv[bus_idx(q, pp)] = !flush;
             cwp[bus_idx(q, pp)] = m[q][idx].u.rd;
           end else begin
-            dly[pp-1][0].valid = 1'b1;
-            dly[pp-1][0].preg = m[q][idx].u.rd;
-            dly[pp-1][0].bm = m[q][idx].bm;
+            // fdiv は [0]、itof / fadd は [1] に入れる（同じ段に 2 つ入ったらテストの誤り）
+            j = (fu_delay(q, f) == 2) ? 0 : 1;
+            if (dly[j].valid) begin
+              if (dly[j].dead) st_dly_over++;
+              else fail("遅らせる FF の同じ段に 2 つ入った（テストの誤り）");
+            end
+            dly[j].valid = 1'b1;
+            dly[j].is_fdiv = f == TF_FDIV;
+            dly[j].dead = killed_by(m[q][idx].bm);
+            dly[j].preg = m[q][idx].u.rd;
+            dly[j].bm = m[q][idx].bm;
           end
         end
       end
     end
 
     if (rst || flush) begin
-      for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) dly[a][b] = '0;
+      for (int a = 0; a < 2; a++) dly[a] = '0;
       for (int q = 0; q < NQ; q++) begin
         for (int k = 0; k < MAXS; k++) m[q][k].valid = 1'b0;
         for (int pp = 0; pp < MAXP; pp++) exp_rr_v[q][pp] = 1'b0;
@@ -904,8 +931,7 @@ module tb_iq_top
     case (u.dest_eu)
       EU_I: u.dest_fu = (rnd(2) == 0) ? FU_IBR : FU_IARITH;
       EU_F_1: u.dest_fu = (rnd(3) == 0) ? FU_FBR : (rnd(2) == 0) ? FU_FSHORT : FU_FTOI;
-      EU_F_2: u.dest_fu = (rnd(2) == 0) ? FU_ITOF : FU_FADD;
-      EU_F_3: u.dest_fu = FU_FDIV;
+      EU_F_2: u.dest_fu = (f == TF_FDIV) ? FU_FDIV : (rnd(2) == 0) ? FU_ITOF : FU_FADD;
       default: u.dest_fu = FU_MEM;
     endcase
     if (q == QM) u.is_store = u.rd.typ == PREG_TYPE_NONE && is_reg(u.rs2);
@@ -1033,7 +1059,7 @@ module tb_iq_top
     cycle();
     t2 = cyc;
     clear_inputs();
-    put(QF, 0, mk_uop(TF_F3, pf(14), pf(26), pf(27), '0, e));
+    put(QF, 0, mk_uop(TF_FDIV, pf(14), pf(26), pf(27), '0, e));
     cycle();
     t3 = cyc;
     clear_inputs();
@@ -1045,7 +1071,8 @@ module tb_iq_top
     expect_at(c, t0 + 1);
     expect_at(d, t1 + 1);
     expect_at(e, t2 + 1);
-    expect_at(g, t3 + 1);
+    // g は t3+1 に ready だが、その前のサイクルに e（fdiv）を出したので 1 サイクル待つ
+    expect_at(g, t3 + 2);
     end_test();
   endtask
 
@@ -1064,7 +1091,7 @@ module tb_iq_top
     which = which_in;
     if (!src_ok(cq, which, p)) which = 3 - which;
     if (!src_ok(cq, which, p)) return;
-    lat = port_delay(pq, fu_port(pq, pfu));
+    lat = fu_delay(pq, pfu);
     quiet();
     a  = nid();
     c  = nid();
@@ -1093,7 +1120,7 @@ module tb_iq_top
     preg_t pp[5];
     int cq[5];
     int cf[5];
-    begin_test("生産側の port（F2 / F3 は wakeup が 1 / 2 サイクル遅れる）と消費側を dispatch するタイミングの全組み合わせ");
+    begin_test("生産側の FU（F2 の itof・fadd / fdiv は wakeup が 1 / 2 サイクル遅れる）と消費側を dispatch するタイミングの全組み合わせ");
     pq[0] = QI;
     pfu[0] = 0;
     pp[0] = pi(30);
@@ -1107,7 +1134,7 @@ module tb_iq_top
     pfu[3] = TF_F2;
     pp[3] = pf(32);
     pq[4] = QF;
-    pfu[4] = TF_F3;
+    pfu[4] = TF_FDIV;
     pp[4] = pf(33);
     cq[0] = QI;
     cf[0] = 0;
@@ -1118,7 +1145,7 @@ module tb_iq_top
     cq[3] = QF;
     cf[3] = TF_F2;
     cq[4] = QF;
-    cf[4] = TF_F3;
+    cf[4] = TF_FDIV;
     for (int i = 0; i < 5; i++)
       for (int k = 0; k < 5; k++)
         for (int o = -1; o <= 4; o++) lat_case(pq[i], pfu[i], pp[i], cq[k], cf[k], 1 + (i + k + o + 1) % 2, o);
@@ -1194,7 +1221,7 @@ module tb_iq_top
       z  = nid();
       t4 = cyc;
       clear_inputs();
-      put(QF, 0, mk_uop(TF_F3, pf(14), pn(), pn(), '0, y));
+      put(QF, 0, mk_uop(TF_FDIV, pf(14), pn(), pn(), '0, y));
       put(QF, 1, mk_uop(TF_F1, pf(15), pf(14), pf(14), '0, z));
       cycle();
       run_idle(6);
@@ -1353,13 +1380,13 @@ module tb_iq_top
     end_test();
   endtask
 
-  // F2 / F3 の遅らせた wakeup は rst / flush で消え、分岐の kill では消えない
+  // F2 の遅らせた wakeup は rst / flush で消え、分岐の kill では消えない
   task automatic t_delay();
     int a, l, c, d;
     cyc_t t0, tw, tx;
-    begin_test("F2 / F3 の遅らせた wakeup は flush で消え、kill では消えない");
-    // F3：issue の次のサイクルに flush。消えていなければ 2 サイクル後にバスに出て、同じサイクルに dispatch した c を起こす
-    // F2：issue のサイクルに flush
+    begin_test("F2 の遅らせた wakeup は flush で消え、kill では消えない");
+    // fdiv：issue の次のサイクルに flush。消えていなければ 2 サイクル後にバスに出て、同じサイクルに dispatch した c を起こす
+    // itof / fadd：issue のサイクルに flush
     for (int v = 0; v < 2; v++) begin
       quiet();
       a = nid();
@@ -1368,7 +1395,7 @@ module tb_iq_top
       t0 = cyc;
       tw = t0 + 1;
       clear_inputs();
-      put(QF, 0, mk_uop((v == 0) ? TF_F3 : TF_F2, pf(61), pn(), pn(), '0, a));
+      put(QF, 0, mk_uop((v == 0) ? TF_FDIV : TF_F2, pf(61), pn(), pn(), '0, a));
       cycle();
       clear_inputs();
       if (v == 1) flush = 1'b1;
@@ -1395,7 +1422,7 @@ module tb_iq_top
       expect_at(c, tx + 1);
     end
 
-    // F3 の生産者が issue した後（v=0）か issue のサイクル（v=1）に kill されても、wakeup は 2 サイクル後に出る
+    // fdiv の生産者が issue した後（v=0）か issue のサイクル（v=1）に kill されても、wakeup は 2 サイクル後に出る
     for (int v = 0; v < 2; v++) begin
       quiet();
       a = nid();
@@ -1404,7 +1431,7 @@ module tb_iq_top
       t0 = cyc;
       tw = t0 + 1;
       clear_inputs();
-      put(QF, 0, mk_uop(TF_F3, pf(63), pn(), pn(), bit_of(3), a));
+      put(QF, 0, mk_uop(TF_FDIV, pf(63), pn(), pn(), bit_of(3), a));
       cycle();
       clear_inputs();
       if (v == 1) mispredict(0, 3);
@@ -1429,11 +1456,60 @@ module tb_iq_top
     end_test();
   endtask
 
+  task automatic t_fdiv_block();
+    int a, b, c, d, e, g, h;
+    cyc_t t0, t1;
+    begin_test("F2 の port で fdiv を出した次のサイクルは itof / fadd を出さない（fdiv と F1 は出す）");
+    quiet();
+    a  = nid();
+    b  = nid();
+    c  = nid();
+    d  = nid();
+    t0 = cyc;
+    clear_inputs();
+    put(QF, 0, mk_uop(TF_FDIV, pf(70), pn(), pn(), '0, a));
+    cycle();
+    clear_inputs();
+    put(QF, 0, mk_uop(TF_F2, pf(71), pn(), pn(), '0, b));
+    if (DW_FPU >= 2) put(QF, 1, mk_uop(TF_F1, pf(72), pn(), pn(), '0, d));
+    cycle();
+    clear_inputs();
+    put(QF, 0, mk_uop(TF_FDIV, pf(73), pn(), pn(), '0, c));
+    cycle();
+    run_idle(5);
+    expect_at(a, t0 + 1);
+    // b は t0+2 に ready だが a の次のサイクルなので t0+3。c（fdiv）は t0+3 に ready で、b の方が古いので t0+4
+    expect_at(b, t0 + 3);
+    expect_at(c, t0 + 4);
+    if (DW_FPU >= 2) expect_at(d, t0 + 2);
+
+    // fdiv が続いても止めない。続いた 2 つ目の fdiv の次のサイクルは止める
+    quiet();
+    e  = nid();
+    g  = nid();
+    h  = nid();
+    t1 = cyc;
+    clear_inputs();
+    put(QF, 0, mk_uop(TF_FDIV, pf(74), pn(), pn(), '0, e));
+    cycle();
+    clear_inputs();
+    put(QF, 0, mk_uop(TF_FDIV, pf(75), pn(), pn(), '0, g));
+    cycle();
+    clear_inputs();
+    put(QF, 0, mk_uop(TF_F2, pf(76), pn(), pn(), '0, h));
+    cycle();
+    run_idle(5);
+    expect_at(e, t1 + 1);
+    expect_at(g, t1 + 2);
+    expect_at(h, t1 + 4);
+    end_test();
+  endtask
+
   task automatic t_all_ports();
     int l, s, g, v, mm, x, c1, c2, c3, c4;
     cyc_t tw;
     if (SIZE_FPU < 5 || SIZE_INT < 2 || SIZE_MEM < 2) return;
-    begin_test("5 ポートが同じサイクルに issue し、その結果が別の IQ を起こす（F2 / F3 は遅れて）");
+    begin_test("4 ポートが同じサイクルに issue し、その結果が別の IQ を起こす（F2 は遅れて。同じ port の fdiv は次のサイクル）");
     quiet();
     l  = nid();
     s  = nid();
@@ -1457,7 +1533,7 @@ module tb_iq_top
     put(QM, 0, mk_uop(0, pn(), pi(3), pf(41), '0, c1));
     cycle();
     clear_inputs();
-    put(QF, 0, mk_uop(TF_F3, pf(43), pf(40), pf(40), '0, v));
+    put(QF, 0, mk_uop(TF_FDIV, pf(43), pf(40), pf(40), '0, v));
     cycle();
     clear_inputs();
     put(QF, 0, mk_uop(TF_F1, pi(47), pf(42), pn(), '0, c2));
@@ -1475,12 +1551,13 @@ module tb_iq_top
     run_idle(8);
     expect_at(s, tw + 1);
     expect_at(g, tw + 1);
-    expect_at(v, tw + 1);
+    // v（fdiv）は g と同じ port で g より新しいので次のサイクル
+    expect_at(v, tw + 2);
     expect_at(mm, tw + 1);
     expect_at(x, tw + 1);
     expect_at(c1, tw + 2);
     expect_at(c2, tw + 3);
-    expect_at(c3, tw + 4);
+    expect_at(c3, tw + 5);
     expect_at(c4, tw + 4);
     end_test();
   endtask
@@ -1718,11 +1795,10 @@ module tb_iq_top
         if_bm = pend[k].bm;
       end
     for (int a = 0; a < 2; a++)
-      for (int b = 0; b < 2; b++)
-        if (!found && dly[a][b].valid && dly[a][b].preg == s) begin
-          found = 1'b1;
-          if_bm = dly[a][b].bm;
-        end
+      if (!found && dly[a].valid && dly[a].preg == s) begin
+        found = 1'b1;
+        if_bm = dly[a].bm;
+      end
     return found;
   endfunction
 
@@ -1801,13 +1877,12 @@ module tb_iq_top
     end else if (r < 80) begin
       // 生産者の wakeup が遅らせる FF の中にいるもの
       for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 2; b++)
-          if (dly[a][b].valid && dly[a][b].preg.typ == t) begin
-            cand.push_back(dly[a][b].preg);
-          end
+        if (dly[a].valid && dly[a].preg.typ == t) begin
+          cand.push_back(dly[a].preg);
+        end
       if (cand.size() > 0) begin
         s = cand[rnd(cand.size())];
-        for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) if (dly[a][b].valid && dly[a][b].preg == s) gen_bm |= dly[a][b].bm;
+        for (int a = 0; a < 2; a++) if (dly[a].valid && dly[a].preg == s) gen_bm |= dly[a].bm;
         pick_how = "遅らせた wakeup 待ち";
         return s;
       end
@@ -1863,7 +1938,7 @@ module tb_iq_top
         endcase
       end
       default: begin
-        f = (r < 45) ? TF_F1 : (r < 80) ? TF_F2 : TF_F3;
+        f = (r < 45) ? TF_F1 : (r < 80) ? TF_F2 : TF_FDIV;
         case (f)
           TF_F1: begin
             // fb* / fli / flhi / fcsign / fmul / ftoi
@@ -2051,6 +2126,8 @@ module tb_iq_top
     st_mark_wake = 0;
     st_dly_wake[0] = 0;
     st_dly_wake[1] = 0;
+    st_fdiv_block = 0;
+    st_dly_over = 0;
     st_flush = 0;
     st_rst = 0;
     st_resolve = 0;
@@ -2092,8 +2169,10 @@ module tb_iq_top
              st_kind[K_NONE], st_kind[K_BYP_SAME], st_kind[K_BYP_CROSS], st_kind[K_PEND], st_kind[K_DLY], st_kind[K_READY]);
     $display("  dispatch と同じサイクルの wakeup %0d, 二重 wakeup %0d, busy table が拾った wakeup %0d / 無視 %0d",
              st_disp_wake, st_rewake, st_tbl_wake, st_tbl_ignore);
-    $display("  wakeup と同じサイクルの割り当て直し %0d, 遅らせた wakeup が busy table に当たった F2 %0d / F3 %0d", st_mark_wake,
-             st_dly_wake[0], st_dly_wake[1]);
+    $display("  wakeup と同じサイクルの割り当て直し %0d, 遅らせた wakeup が busy table に当たった itof・fadd %0d / fdiv %0d",
+             st_mark_wake, st_dly_wake[0], st_dly_wake[1]);
+    $display("  fdiv の次のサイクルに止めた itof・fadd %0d、kill された fdiv の wakeup を上書きした %0d", st_fdiv_block,
+             st_dly_over);
     $display("  MEM の store: 片側だけ先に出した %0d, 1 回で出した %0d", st_mem_partial, st_mem_both);
     for (int q = 0; q < NQ; q++) begin
       $display("  %s: kill %0d, dispatch で kill %0d, 満杯 %0d サイクル", q_name(q), st_kill[q], st_drop_kill[q], st_full[q]);
@@ -2114,6 +2193,7 @@ module tb_iq_top
     expect_true(st_kind[K_PEND] > 0, "結果待ちのソースの dispatch が起きていない");
     expect_true(st_kind[K_DLY] > 0, "遅らせた wakeup 待ちのソースの dispatch が起きていない");
     expect_true(st_dly_wake[0] > 0 && st_dly_wake[1] > 0, "遅らせた wakeup が busy table に当たる状況が起きていない");
+    expect_true(st_fdiv_block > 0, "fdiv の次のサイクルに itof・fadd を止める状況が起きていない");
     expect_true(st_kind[K_READY] > 0, "ready なソースの dispatch が起きていない");
     expect_true(st_disp_wake > 0, "dispatch と同じサイクルの wakeup が起きていない");
     expect_true(st_tbl_ignore > 0, "busy table が wakeup を無視する状況が起きていない");
@@ -2153,7 +2233,8 @@ module tb_iq_top
     for (int q = 0; q < NQ; q++) begin
       for (int k = 0; k < MAXS; k++) m[q][k] = '0;
     end
-    for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) dly[a][b] = '0;
+    for (int a = 0; a < 2; a++) dly[a] = '0;
+    fdiv_prev = 1'b0;
     for (int t = 0; t < 2; t++) begin
       for (int i = 0; i < NPREG; i++) begin
         tbl_pend[t][i] = 1'b0;
@@ -2179,6 +2260,7 @@ module tb_iq_top
     t_ignore_wakeup();
     t_ext_lanes();
     t_delay();
+    t_fdiv_block();
     t_all_ports();
     t_branch();
     t_flush_rst();

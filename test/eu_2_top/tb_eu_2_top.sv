@@ -20,8 +20,9 @@
 //   - rr_ex は RR で今の br_update と flush を当てた後のものなので、brmask は今の kill_mask / resolve_mask と
 //     重ねず、flush のサイクルの rr_ex.valid は 0
 //   - fu_op は命令の [28:25]。dest_fu は fb* が FU_FBR、fli / flhi / fcsign / fmul が FU_FSHORT、ftoi が FU_FTOI
-//   - 書き込みは rd が I なら to_wb_int、そうでなければ（F か NONE）to_wb_float に出る（どちらか一方だけ valid）
-//     rd / rob_idx は前の rr_ex のもの。value は uop ごと（rd が NONE のものは見ない）
+//   - to_wb_float と to_wb_int の両方に同じ valid / rd / rob_idx を出す（どちらの PRF に書くかは rf_top が
+//     rd の種類で決める）。value は rd が I なら to_wb_int、F なら to_wb_float を見る（NONE のものは見ない）
+//     rd / rob_idx は前の rr_ex のもの。value は uop ごと
 //       FLI：imm（A 形式で拡張済みの {instr[19:0], 12'b0}）
 //       FLHI：imm の下位 5bit を index にした定数表（.claude/isa.md の表）。14〜31 は 0
 //       FCSIGN：imm の下位 2bit で 00 そのまま / 01 符号反転 / 10 符号を 0 / 11 符号を 1
@@ -361,14 +362,16 @@ module tb_eu_2_top
     if (errors <= MAX_ERRORS) $display("[cycle %0d] NG: %s", cyc, msg);
   endtask
 
-  task automatic check_wb(string name, ex_wb_t w, logic exp_v, rr_ex_f_t p, op_t op, word_t im, string tag);
+  // chk_val が 0 なら値は見ない（rd の種類と違う方の出口）
+  task automatic check_wb(string name, ex_wb_t w, logic exp_v, rr_ex_f_t p, op_t op, word_t im, string tag,
+                          logic chk_val);
     word_t exp_value;
     if (w.valid !== exp_v) fail($sformatf("%s.valid=%b 期待 %b（%s）", name, w.valid, exp_v, tag));
     if (!exp_v) return;
     if (w.rd !== p.common.rd) fail($sformatf("%s.rd=%h 期待 %h（%s）", name, w.rd, p.common.rd, tag));
     if (w.rob_idx !== p.payload.rob_idx)
       fail($sformatf("%s.rob_idx=%h 期待 %h（%s）", name, w.rob_idx, p.payload.rob_idx, tag));
-    if (p.common.rd.typ == PREG_TYPE_NONE) return;
+    if (!chk_val || p.common.rd.typ == PREG_TYPE_NONE) return;
     exp_value = ref_value(op, p, im);
     if (w.value !== exp_value) fail($sformatf("%s.value=%h 期待 %h（%s）", name, w.value, exp_value, tag));
   endtask
@@ -399,8 +402,8 @@ module tb_eu_2_top
       else if (|(p.common.brmask & cur.upd.kill_mask)) n_exit_kill++;
     end
 
-    check_wb("to_wb_float", to_wb_float, exp_valid && !rd_int, p, op, prev.imm, tag);
-    check_wb("to_wb_int", to_wb_int, exp_valid && rd_int, p, op, prev.imm, tag);
+    check_wb("to_wb_float", to_wb_float, exp_valid, p, op, prev.imm, tag, !rd_int);
+    check_wb("to_wb_int", to_wb_int, exp_valid, p, op, prev.imm, tag, rd_int);
     if (br_result.valid !== exp_br) fail($sformatf("br_result.valid=%b 期待 %b（%s）", br_result.valid, exp_br, tag));
     if (!exp_valid) return;
 

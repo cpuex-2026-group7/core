@@ -68,13 +68,16 @@ module iq_i
   logic [PAYLOAD_W-1:0] rr_payload_raw[1];
   assign rr_payload_ff[0] = i_payload_t'(rr_payload_raw[0]);
 
+  // delayは全部0
+  delayed_wakeup_t core_wakeup[1];
+  assign sending_wakeup[0] = '{valid: core_wakeup[0].valid, preg: core_wakeup[0].preg};
+
   iq_core #(
     .SIZE(SIZE),
     .DISP_W(DISP_W),
     .ISSUE_W(1),
     .EU_BASE(EU_I),
     .SLOW_WAKEUP_FU(4'b0000),
-    .BLOCKING_FU(4'b0000),
     .WAKEUP_W_INT(WAKEUP_W_INT),
     .WAKEUP_W_FLOAT(WAKEUP_W_FLOAT),
     .RS1_INT(1'b1),
@@ -94,7 +97,7 @@ module iq_i
     .disp_full(disp_full),
     .coming_wakeup_int(coming_wakeup_int),
     .coming_wakeup_float(coming_wakeup_float),
-    .sending_wakeup(sending_wakeup),
+    .sending_wakeup(core_wakeup),
     .br_update_ff(br_update_ff),
     .dest_fu_blocked(4'b0000),
 

@@ -24,7 +24,9 @@
 //   - wakeup のバスは int / float の 2 本で、比べるのは idx だけ。テストは種類の違うものの valid を落として渡す
 //   - 既に wakeup 済みのソースに来た wakeup は何もしない
 //   - ポートごとに、受け付ける FU の ready なものから一番古いものを出す（同じサイクルの dispatch はレーン番号の小さい方が古い）
-//   - BLOCKING_FU には issue してから ISSUE_TO_FU(=2) サイクル出さない。dest_fu_blocked が立っている FU にも出さない
+//   - dest_fu_blocked が立っている FU には出さない
+//   - sending_wakeup の delay は issue した FU の WAKEUP_DELAY（遅らせるのは wrapper なので、テストは
+//     自分が出した wakeup を delay に関係なく同じサイクルに戻す）
 //   - SLOW_WAKEUP_FU と rd が NONE の命令は issue 時に wakeup を出さない
 //   - mispredict した分岐に依存するものは、そのサイクルに消える。dispatch 中のものも入らない
 //     select は kill 前の中身で行うので、そのサイクルに選ばれることはある（issued と wakeup は出て、rr_ff.valid は 0）
@@ -50,7 +52,7 @@ module tb_iq_core
   parameter int DEST_FU_NUM = 1,
   parameter logic [DEST_FU_NUM-1:0][ISSUE_W-1:0] FU_LISTEN_PORT = '1,
   parameter logic [DEST_FU_NUM-1:0] SLOW_WAKEUP_FU = '0,
-  parameter logic [DEST_FU_NUM-1:0] BLOCKING_FU = '0,
+  parameter logic [DEST_FU_NUM-1:0][1:0] WAKEUP_DELAY = '0,
   parameter int EU_BASE = 0,
   parameter bit ALLOW_SPLIT_ISSUE = 1'b0
 );
@@ -58,7 +60,6 @@ module tb_iq_core
   localparam int EXT_W = 3;  // テストから流す wakeup のレーン数
   localparam int WAKEUP_W = ISSUE_W + EXT_W;
   localparam int PAYLOAD_W = 64;
-  localparam int ISSUE_TO_FU = 2;
   localparam int MAX_ERRORS = 30;
 
   typedef logic [63:0] cyc_t;
@@ -90,7 +91,14 @@ module tb_iq_core
   endfunction
 
   localparam logic [ISSUE_W-1:0][FU_PER_EU-1:0] DUT_SLOW = to_port_fu(SLOW_WAKEUP_FU);
-  localparam logic [ISSUE_W-1:0][FU_PER_EU-1:0] DUT_BLOCKING = to_port_fu(BLOCKING_FU);
+
+  function automatic wakeup_delay_t [ISSUE_W-1:0][FU_PER_EU-1:0] to_port_delay(logic [DEST_FU_NUM-1:0][1:0] v);
+    wakeup_delay_t [ISSUE_W-1:0][FU_PER_EU-1:0] r = '0;
+    for (int f = 0; f < DEST_FU_NUM; f++) r[port_of(f)][local_fu(f)] = v[f];
+    return r;
+  endfunction
+
+  localparam wakeup_delay_t [ISSUE_W-1:0][FU_PER_EU-1:0] DUT_DELAY = to_port_delay(WAKEUP_DELAY);
 
   logic clk = 1'b0;
   always #5 clk = ~clk;
@@ -103,7 +111,7 @@ module tb_iq_core
   logic [1:0] disp_part[DISPATCH_W];
   logic disp_full;
   wakeup_t coming_wakeup[WAKEUP_W];
-  wakeup_t sending_wakeup[ISSUE_W];
+  delayed_wakeup_t sending_wakeup[ISSUE_W];
   wakeup_t ext_wakeup[EXT_W];
   // テストでは分岐の結果を1本ずつ持ち、DUTにはmaskにして渡す
   typedef struct packed {
@@ -154,7 +162,7 @@ module tb_iq_core
 
   // 自分が出した wakeup は自分にも戻す
   always_comb begin
-    for (int p = 0; p < ISSUE_W; p++) coming_wakeup[p] = sending_wakeup[p];
+    for (int p = 0; p < ISSUE_W; p++) coming_wakeup[p] = '{valid: sending_wakeup[p].valid, preg: sending_wakeup[p].preg};
     for (int x = 0; x < EXT_W; x++) coming_wakeup[ISSUE_W+x] = d_ext_wakeup[x];
   end
 
@@ -179,7 +187,7 @@ module tb_iq_core
     .ISSUE_W(ISSUE_W),
     .EU_BASE(dest_eu_t'(EU_BASE)),
     .SLOW_WAKEUP_FU(DUT_SLOW),
-    .BLOCKING_FU(DUT_BLOCKING),
+    .WAKEUP_DELAY(DUT_DELAY),
     .WAKEUP_W_INT(WAKEUP_W),
     .WAKEUP_W_FLOAT(WAKEUP_W),
     .PAYLOAD_W(PAYLOAD_W),
@@ -295,7 +303,7 @@ module tb_iq_core
     logic w2;
     cyc_t r1;  // このサイクルから使える
     cyc_t r2;
-    dest_fu_t fu;  // 通し番号（DUT の dest_fu とは別物）
+    logic [3:0] fu;  // 通し番号（DUT の dest_fu とは別物。FU が 4 個を超えることがあるので幅を広げてある）
     brmask_t brmask;
     logic [1:0] pend;  // まだ出していない側（split でなければ 2'b11 のまま）
     logic [PAYLOAD_W-1:0] payload;
@@ -303,8 +311,6 @@ module tb_iq_core
 
   ment_t m[SIZE];
   cyc_t next_seq;
-  logic memo_v[DEST_FU_NUM];
-  cyc_t memo_at[DEST_FU_NUM];
 
   cyc_t cyc;
   int exp_idx[ISSUE_W];
@@ -337,7 +343,7 @@ module tb_iq_core
   longint st_full_cycles;
   longint st_alloc_wake;
   longint st_rewake;
-  longint st_memo_block;
+  longint st_delay[4];  // delay ごとの issue 時の wakeup
   longint st_input_block;
   longint st_flush;
   longint st_resolve;
@@ -361,10 +367,6 @@ module tb_iq_core
     brmask_t r = bm;
     if (br_update[0].valid && !br_update[0].mispredict) r[br_update[0].tag] = 1'b0;
     return r;
-  endfunction
-
-  function automatic logic memo_blocked(int f);
-    return memo_v[f] && (cyc - memo_at[f] <= cyc_t'(ISSUE_TO_FU));
   endfunction
 
   function automatic int occupancy();
@@ -394,10 +396,6 @@ module tb_iq_core
         if (ready_part(m[e]) == 2'b00) continue;
         if (dest_fu_blocked[m[e].fu]) begin
           st_input_block++;
-          continue;
-        end
-        if (memo_blocked(int'(m[e].fu))) begin
-          st_memo_block++;
           continue;
         end
         if (exp_idx[p] < 0 || m[e].seq < m[exp_idx[p]].seq) exp_idx[p] = e;
@@ -442,6 +440,10 @@ module tb_iq_core
              "port%0d sending_wakeup.valid=%0b 期待=%0b（id %0d）", p, sending_wakeup[p].valid, exp_wv, e.id));
       else if (exp_wv && sending_wakeup[p].preg !== e.rd)
         fail($sformatf("port%0d sending_wakeup preg=%h 期待 preg=%h", p, sending_wakeup[p].preg, e.rd));
+      else if (exp_wv && sending_wakeup[p].delay !== wakeup_delay_t'(WAKEUP_DELAY[e.fu]))
+        fail($sformatf("port%0d sending_wakeup delay=%0d 期待 %0d（FU%0d）", p, sending_wakeup[p].delay,
+                       WAKEUP_DELAY[e.fu], e.fu));
+      if (exp_wv) st_delay[WAKEUP_DELAY[e.fu]]++;
     end
   endtask
 
@@ -496,7 +498,6 @@ module tb_iq_core
 
     if (rst || flush) begin
       for (int e = 0; e < SIZE; e++) m[e].valid = 1'b0;
-      for (int f = 0; f < DEST_FU_NUM; f++) memo_v[f] = 1'b0;
       for (int p = 0; p < ISSUE_W; p++) exp_rr_valid[p] = 1'b0;
       if (flush) st_flush++;
       return;
@@ -507,10 +508,6 @@ module tb_iq_core
     for (int p = 0; p < ISSUE_W; p++) begin
       idx = exp_idx[p];
       if (idx < 0) continue;
-      if (BLOCKING_FU[m[idx].fu]) begin
-        memo_v[m[idx].fu]  = 1'b1;
-        memo_at[m[idx].fu] = cyc;
-      end
       // kill されたものは rr_ff に出ない（下で消える）
       if (killed_by(m[idx].brmask)) begin
         st_kill_sel++;
@@ -580,7 +577,7 @@ module tb_iq_core
       m[j].w2 = disp_entry[i].rs2.ready;
       m[j].r1 = cyc + 1;
       m[j].r2 = cyc + 1;
-      m[j].fu = dest_fu_t'(glob_fu(disp_entry[i].dest_eu, disp_entry[i].dest_fu));
+      m[j].fu = 4'(glob_fu(disp_entry[i].dest_eu, disp_entry[i].dest_fu));
       m[j].brmask = resolve_mask(disp_entry[i].brmask);
       m[j].pend = ALLOW_SPLIT_ISSUE ? disp_part[i] : 2'b11;
       m[j].payload = disp_payload[i];
@@ -719,10 +716,8 @@ module tb_iq_core
 
   // ---------------- 決め打ちのテスト ----------------
 
-  int fu_fast;  // slow でも blocking でもない FU
+  int fu_fast;  // slow でない FU
   int fu_slow;
-  int fu_blk;
-  int fu_blk2;  // fu_blk と同じポートの別の blocking FU
   int fu_any;
   int err_base;
 
@@ -985,46 +980,36 @@ module tb_iq_core
     end_test();
   endtask
 
-  task automatic t_blocking();
-    int a, b, c, d, e;
-    cyc_t t0, t1;
-    if (fu_blk < 0) return;
-    begin_test("BLOCKING_FU は issue 後 ISSUE_TO_FU サイクルと dest_fu_blocked の間は出さない");
+  task automatic t_fu_blocked_other();
+    int a, b, fa, fb;
+    cyc_t t0;
+    begin_test("dest_fu_blocked は立っている FU だけ止め、同じポートの他の FU は出す");
+    fa = -1;
+    fb = -1;
+    for (int f = 0; f < DEST_FU_NUM && fb < 0; f++)
+      for (int g = f + 1; g < DEST_FU_NUM; g++)
+        if (fb < 0 && port_of(f) == port_of(g) && !SLOW_WAKEUP_FU[f] && !SLOW_WAKEUP_FU[g]) begin
+          fa = f;
+          fb = g;
+        end
+    if (fb < 0) return;
     a  = nid();
     b  = nid();
-    c  = nid();
     t0 = cyc;
+    // a（古い）と b を入れて、a の FU だけ止める。b が先に出る
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), a);
+    put(0, ent(pi(40), s_none(), s_none(), fa, '0), a);
     cycle();
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), b);
-    cycle();
-    // a は t0+1 に出て、t0+2, t0+3 は IQ 側で止める。t0+4〜t0+6 は FU が blocked を出す
-    for (int k = 2; k <= 10; k++) begin
-      clear_inputs();
-      if (k == 2 && fu_blk2 >= 0) put(0, ent(pn(), s_none(), s_none(), fu_blk2, '0), c);
-      if (cyc >= t0 + 4 && cyc <= t0 + 6) dest_fu_blocked[fu_blk] = 1'b1;
-      cycle();
-    end
-    expect_at(a, t0 + 1);
-    expect_at(b, t0 + 7);
-    // 同じポートの別の blocking FU は止まらない
-    if (fu_blk2 >= 0) expect_at(c, t0 + 3);
-
-    // dest_fu_blocked が無ければ ISSUE_TO_FU サイクルだけ止まる
-    d  = nid();
-    e  = nid();
-    t1 = cyc;
-    clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), d);
+    put(0, ent(pi(41), s_none(), s_none(), fb, '0), b);
+    dest_fu_blocked[fa] = 1'b1;
     cycle();
     clear_inputs();
-    put(0, ent(pn(), s_none(), s_none(), fu_blk, '0), e);
+    dest_fu_blocked[fa] = 1'b1;
     cycle();
-    run_idle(5);
-    expect_at(d, t1 + 1);
-    expect_at(e, t1 + 2 + ISSUE_TO_FU);
+    run_idle(3);
+    expect_at(a, t0 + 3);
+    expect_at(b, t0 + 2);
     end_test();
   endtask
 
@@ -1533,9 +1518,6 @@ module tb_iq_core
   } pend_t;
 
   pend_t pend[$];  // これから流す書き込み時の wakeup
-  logic blk_v[DEST_FU_NUM];
-  cyc_t blk_from[DEST_FU_NUM];
-  cyc_t blk_to[DEST_FU_NUM];
 
   function automatic preg_t rand_preg(int base, int n);
     return rnd(2) ? pi(base + rnd(n)) : pf(base + rnd(n));
@@ -1606,7 +1588,7 @@ module tb_iq_core
     if (rnd(100) < 50) ext(EXT_W - 1, rand_preg(0, 4));
 
     for (int f = 0; f < DEST_FU_NUM; f++)
-      dest_fu_blocked[f] = (blk_v[f] && cyc >= blk_from[f] && cyc <= blk_to[f]) || (rnd(100) < 2);
+      dest_fu_blocked[f] = rnd(100) < 5;
 
     nchosen = 0;
     for (int lane = 0; lane < DISPATCH_W; lane++) begin
@@ -1642,27 +1624,14 @@ module tb_iq_core
     end
   endtask
 
-  // issue されたものに合わせて、FU の busy と書き込み時の wakeup を用意する
+  // issue されたものに合わせて、書き込み時の wakeup を用意する
   task automatic after_random_cycle(cyc_t t);
     int f;
-    int d;
     pend_t pe;
     for (int p = 0; p < ISSUE_W; p++) begin
       if (!exp_rr_valid[p]) continue;
       f = int'(exp_rr[p].fu);
-      if (BLOCKING_FU[f]) begin
-        if (blk_v[f] && t <= blk_to[f]) fail($sformatf("FU%0d が busy 中なのに issue した", f));
-        // FU は t+2 に受け取り、t+3 から d サイクル blocked を出す
-        d = 1 + rnd(8);
-        blk_v[f] = 1'b1;
-        blk_from[f] = t + 3;
-        blk_to[f] = t + 2 + cyc_t'(d);
-        if (SLOW_WAKEUP_FU[f] && exp_rr[p].rd.typ != PREG_TYPE_NONE) begin
-          pe.at   = t + 3 + cyc_t'(d);
-          pe.preg = exp_rr[p].rd;
-          pend.push_back(pe);
-        end
-      end else if (SLOW_WAKEUP_FU[f] && exp_rr[p].rd.typ != PREG_TYPE_NONE) begin
+      if (SLOW_WAKEUP_FU[f] && exp_rr[p].rd.typ != PREG_TYPE_NONE) begin
         pe.at   = t + 2 + cyc_t'(rnd(10));
         pe.preg = exp_rr[p].rd;
         pend.push_back(pe);
@@ -1673,7 +1642,6 @@ module tb_iq_core
   task automatic random_test(int n);
     cyc_t t;
     begin_test("ランダム");
-    for (int f = 0; f < DEST_FU_NUM; f++) blk_v[f] = 1'b0;
     pend.delete();
     st_kill = 0;
     st_kill_sel = 0;
@@ -1682,7 +1650,7 @@ module tb_iq_core
     st_full_cycles = 0;
     st_alloc_wake = 0;
     st_rewake = 0;
-    st_memo_block = 0;
+    for (int k = 0; k < 4; k++) st_delay[k] = 0;
     st_input_block = 0;
     st_flush = 0;
     st_resolve = 0;
@@ -1701,8 +1669,10 @@ module tb_iq_core
       "  ランダム %0d サイクル: kill %0d（うち選ばれた %0d）, dispatch で kill %0d, 満杯で捨てた %0d, 満杯サイクル %0d",
       n, st_kill, st_kill_sel, st_drop_kill, st_drop_full, st_full_cycles);
     $display(
-      "  dispatch と同時の wakeup %0d, 二重 wakeup %0d, ISSUE_TO_FU で止めた %0d, dest_fu_blocked で止めた %0d",
-      st_alloc_wake, st_rewake, st_memo_block, st_input_block);
+      "  dispatch と同時の wakeup %0d, 二重 wakeup %0d, dest_fu_blocked で止めた %0d",
+      st_alloc_wake, st_rewake, st_input_block);
+    $display("  issue 時の wakeup の delay 0/1/2/3: %0d / %0d / %0d / %0d", st_delay[0], st_delay[1], st_delay[2],
+             st_delay[3]);
     $display("  flush %0d, resolve %0d", st_flush, st_resolve);
     if (ALLOW_SPLIT_ISSUE) $display("  split: 片側だけ %0d, 両側まとめて %0d", st_partial, st_both);
     for (int p = 0; p < ISSUE_W; p++) $display("  port%0d issue %0d", p, st_issue[p]);
@@ -1717,7 +1687,10 @@ module tb_iq_core
     expect_true(st_rewake > 0, "二重 wakeup が起きていない");
     expect_true(st_flush > 0, "flush が起きていない");
     expect_true(st_resolve > 0, "resolve が起きていない");
-    if (BLOCKING_FU != '0) expect_true(st_memo_block > 0, "ISSUE_TO_FU で止める状況が起きていない");
+    expect_true(st_input_block > 0, "dest_fu_blocked で止める状況が起きていない");
+    for (int f = 0; f < DEST_FU_NUM; f++)
+      if (!SLOW_WAKEUP_FU[f])
+        expect_true(st_delay[WAKEUP_DELAY[f]] > 0, $sformatf("delay %0d の wakeup が出ていない", WAKEUP_DELAY[f]));
     if (ALLOW_SPLIT_ISSUE) begin
       expect_true(st_partial > 0, "split で片側だけ出す状況が起きていない");
       expect_true(st_both > 0, "split で両側をまとめて出す状況が起きていない");
@@ -1745,28 +1718,18 @@ module tb_iq_core
     next_id = 1;
     test_name = "リセット";
     for (int e = 0; e < SIZE; e++) m[e] = '0;
-    for (int f = 0; f < DEST_FU_NUM; f++) begin
-      memo_v[f]  = 1'b0;
-      memo_at[f] = '0;
-    end
 
     fu_fast = -1;
     fu_slow = -1;
-    fu_blk  = -1;
-    fu_blk2 = -1;
     for (int f = DEST_FU_NUM - 1; f >= 0; f--) begin
-      if (!SLOW_WAKEUP_FU[f] && !BLOCKING_FU[f]) fu_fast = f;
+      if (!SLOW_WAKEUP_FU[f]) fu_fast = f;
       if (SLOW_WAKEUP_FU[f]) fu_slow = f;
-      if (BLOCKING_FU[f]) fu_blk = f;
     end
-    if (fu_blk >= 0)
-      for (int f = 0; f < DEST_FU_NUM; f++)
-      if (f != fu_blk && BLOCKING_FU[f] && port_of(f) == port_of(fu_blk)) fu_blk2 = f;
     fu_any = (fu_fast >= 0) ? fu_fast : 0;
 
     $display(
-      "iq_core: SIZE=%0d DISPATCH_W=%0d ISSUE_W=%0d DEST_FU_NUM=%0d FU_LISTEN_PORT=%b SLOW=%b BLOCKING=%b EU_BASE=%0d SPLIT=%0d seed=%0d",
-      SIZE, DISPATCH_W, ISSUE_W, DEST_FU_NUM, FU_LISTEN_PORT, SLOW_WAKEUP_FU, BLOCKING_FU, EU_BASE, ALLOW_SPLIT_ISSUE,
+      "iq_core: SIZE=%0d DISPATCH_W=%0d ISSUE_W=%0d DEST_FU_NUM=%0d FU_LISTEN_PORT=%b SLOW=%b DELAY=%b EU_BASE=%0d SPLIT=%0d seed=%0d",
+      SIZE, DISPATCH_W, ISSUE_W, DEST_FU_NUM, FU_LISTEN_PORT, SLOW_WAKEUP_FU, WAKEUP_DELAY, EU_BASE, ALLOW_SPLIT_ISSUE,
       seed);
 
     clear_inputs();
@@ -1783,8 +1746,8 @@ module tb_iq_core
       t_disp_ready();
       t_age();
       t_slow();
-      t_blocking();
       t_fu_blocked_input();
+      t_fu_blocked_other();
       t_kill();
       t_resolve();
       t_full();

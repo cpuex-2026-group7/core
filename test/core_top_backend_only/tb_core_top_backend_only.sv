@@ -19,15 +19,16 @@
 //    - load の期待値は「commit 順に書いたメモリ」に生きている古い store を重ねたもの。メモリの初期値は boot 直後の DRAM
 //    - D$ が accept した store は commit したものと一致すること、load の返事は accept した順に書いたメモリの値であること、
 //      返事の tag が要求の tag と同じであることを毎サイクル見る
-//    - TX の store は accept の順番と中身が commit 順と一致し、UART から 4 バイト（little-endian）で出ること
+//    - TX の store は accept の順番と中身が commit 順と一致し、UART から下位 1 バイトが出ること（memory の send_loader の
+//      BYTES_PER_WORD = 1。2026-11-29 の memory 2490da4 で 4 から変わった）
 //    - 最後に STQ が空になってから、D$（valid なライン）と DRAM の中身を「commit 順に書いたメモリ」と比べる
 //
 // アドレスは 0〜1023（と TX）だけ使う。sim の DRAM は 256 ライン（1024 ワード）で上のビットを見ないので、
 // それより上を使うと D$ では別のライン、DRAM では同じラインになって比べられない。
-// D$ は 2-way × 256 セット（2048 ワード）なので、追い出し（write back）はこのテストでは起きない。
+// D$ は 2-way × 2048 セット（16384 ワード）なので、追い出し（write back）はこのテストでは起きない。
 //
-// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/、
-// test/eu_4_top/models/ の代わり（段数は本物と同じ）を使う。
+// FPU 担当の演算器（fmul / ftoi / itof / fadd / fsqrt / fdiv）は test/eu_2_top/models/、test/eu_3_top/models/
+// の代わり（段数は本物と同じ）を使う。
 // negedge で次のサイクルの入力を入れ、1ns 待ってから出力を見る。
 // テストの前提にしている仕様（WB のポートや定型テストの間隔など）は test/backend_top/tb_backend_top.sv の頭を参照。
 
@@ -46,7 +47,6 @@ module tb_core_top_backend_only
   import lsu_types::*;
   import eu_2_model_pkg::*;
   import eu_3_model_pkg::*;
-  import eu_4_model_pkg::*;
 ();
 
   localparam int MAX_ERRORS = 30;
@@ -77,8 +77,7 @@ module tb_core_top_backend_only
   localparam int L_ALU = 0;
   localparam int L_MEM = 1;
   localparam int L_FS  = 2;  // F1
-  localparam int L_FL  = 3;  // F2
-  localparam int L_FVL = 4;  // F3
+  localparam int L_FL  = 3;  // F2（fdiv も）
 
   // fu_op（命令の [28:25]）
   localparam fu_op_t OP_ADD    = 4'b1100;
@@ -239,7 +238,7 @@ module tb_core_top_backend_only
   end
 
   br_update_t      br_update_ff;
-  complete_t       complete_idx[5];
+  complete_t       complete_idx[4];
   complete_t       complete_st;
   logic            stq_empty;
   load_violation_t load_violation[COMMIT_W];
@@ -394,8 +393,7 @@ module tb_core_top_backend_only
       K_ADD, K_ADDI, K_SUB, K_SRA, K_JAL, K_JALR, K_BR: return L_ALU;
       K_LW, K_SW: return L_MEM;
       K_FLI, K_FLHI, K_FCSIGN, K_FBR, K_FMUL, K_FTOI: return L_FS;
-      K_ITOF, K_FADD, K_FSUB, K_FSQRT: return L_FL;
-      default: return L_FVL;  // K_FDIV
+      default: return L_FL;  // K_ITOF, K_FADD, K_FSUB, K_FSQRT, K_FDIV
     endcase
   endfunction
 
@@ -777,13 +775,16 @@ module tb_core_top_backend_only
   endtask
 
   // 消える命令の後始末
+  // mispredict で消した命令の物理レジスタは k+3 から使う（test/backend_top と同じ。実機の前提に合わせる）
+  int kill_preg_delay = 1;
+
   task automatic kill_ins(int id);
     ins_t e;
     e = tbl[id];
     // 書き込み済みでも空ける。順序違反の load に依存した命令は間違った値を書いているので、残すと後の命令が読む
     if (e.rd.typ != PREG_TYPE_NONE && pst[typ_i(e.rd)][e.rd.idx] != P_FREE && pwriter[typ_i(e.rd)][e.rd.idx] == id) begin
       pst[typ_i(e.rd)][e.rd.idx] = P_FREE;
-      pfree_at[typ_i(e.rd)][e.rd.idx] = cyc + 1;
+      pfree_at[typ_i(e.rd)][e.rd.idx] = cyc + kill_preg_delay;
     end
     release_srcs(e);
     rob_owner[e.rob] = -1;
@@ -810,7 +811,9 @@ module tb_core_top_backend_only
   task automatic kill_younger(int a);
     kill_q.delete();
     foreach (tbl[k]) if (k > a) kill_q.push_back(k);
+    kill_preg_delay = 3;
     foreach (kill_q[i]) kill_ins(kill_q[i]);
+    kill_preg_delay = 1;
   endtask
 
   // commit する。値はここで確かめる
@@ -1117,8 +1120,7 @@ module tb_core_top_backend_only
       L_ALU: u.dest_eu = EU_I;
       L_MEM: u.dest_eu = EU_MEM;
       L_FS:  u.dest_eu = EU_F_1;
-      L_FL:  u.dest_eu = EU_F_2;
-      default: u.dest_eu = EU_F_3;
+      default: u.dest_eu = EU_F_2;  // L_FL
     endcase
 
     // 分岐の予測
@@ -1534,7 +1536,7 @@ module tb_core_top_backend_only
             void'(tx_exp.pop_front());
             n_tx_out++;
           end
-          for (int i = 0; i < 4; i++) uart_exp.push_back(dut.dc_req_wdata_ff[8*i+:8]);
+          uart_exp.push_back(dut.dc_req_wdata_ff[7:0]);
         end else begin
           dc_mem[dut.dc_req_addr_ff] = dut.dc_req_wdata_ff;
         end
@@ -1582,15 +1584,14 @@ module tb_core_top_backend_only
     #1;
     check_wb_lane(L_ALU, complete_idx[0], `BE.wb_i_int[0]);
     check_wb_lane(L_MEM, complete_idx[1], `BE.wb_mem[0]);
-    // F1 は rd が I なら wb_f_int、そうでなければ wb_f_float[0]。両方が同じサイクルに出ることは無い
-    if (`BE.wb_f_float[0].valid && `BE.wb_f_int.valid) fail("wb_f_float[0] と wb_f_int が同じサイクルに出た");
-    if (`BE.wb_f_int.valid && `BE.wb_f_int.rd.typ != PREG_TYPE_INT)
-      fail($sformatf("wb_f_int の rd=%h が I でない", `BE.wb_f_int.rd));
-    if (`BE.wb_f_float[0].valid && `BE.wb_f_float[0].rd.typ == PREG_TYPE_INT)
-      fail($sformatf("wb_f_float[0] の rd=%h が I", `BE.wb_f_float[0].rd));
-    check_wb_lane(L_FS, complete_idx[2], `BE.wb_f_int.valid ? `BE.wb_f_int : `BE.wb_f_float[0]);
+    // F1 は 2 本に同じ valid / rd / rob_idx を出す。値は rd が I なら wb_f_int、そうでなければ wb_f_float[0] を見る
+    if (`BE.wb_f_float[0].valid !== `BE.wb_f_int.valid ||
+        (`BE.wb_f_int.valid && (`BE.wb_f_float[0].rd !== `BE.wb_f_int.rd || `BE.wb_f_float[0].rob_idx !== `BE.wb_f_int.rob_idx)))
+      fail($sformatf("F1 の 2 本が違う wb_f_float[0]={%b,%h,%0d} wb_f_int={%b,%h,%0d}", `BE.wb_f_float[0].valid,
+                     `BE.wb_f_float[0].rd, `BE.wb_f_float[0].rob_idx, `BE.wb_f_int.valid, `BE.wb_f_int.rd,
+                     `BE.wb_f_int.rob_idx));
+    check_wb_lane(L_FS, complete_idx[2], (`BE.wb_f_int.rd.typ == PREG_TYPE_INT) ? `BE.wb_f_int : `BE.wb_f_float[0]);
     check_wb_lane(L_FL, complete_idx[3], `BE.wb_f_float[1]);
-    check_wb_lane(L_FVL, complete_idx[4], `BE.wb_f_float[2]);
     check_lsu();
     dc_monitor();
     if (cyc % 64 == 0) check_stuck();
@@ -1876,15 +1877,22 @@ module tb_core_top_backend_only
   // ---------------- 最後の照合 ----------------
 
   // 今のメモリの中身（D$ に valid なラインがあればそれ、無ければ DRAM）
+  // D$ は 2-way × 2048 セット。meta_ram は {valid, dirty, tag}（tag は 19bit、全部で 21bit）
+  localparam int DC_META_W = 21;
+  localparam int DC_TAG_BITS = 19;
+
   function automatic word_t real_mem(int a);
     int idx, ofs;
     logic [127:0] line;
-    idx = (a >> 2) & 8'hff;
+    logic [DC_META_W-1:0] m0, m1;
+    idx = (a >> 2) & 11'h7ff;
     ofs = a & 3;
+    m0 = dut.u_mem_top.d_cache_inst.meta_ram_0[idx];
+    m1 = dut.u_mem_top.d_cache_inst.meta_ram_1[idx];
     // アドレスは 1024 未満なので D$ のタグは 0
-    if (dut.u_mem_top.d_cache_inst.valid_0[idx] && dut.u_mem_top.d_cache_inst.tag_ram_0[idx] == '0)
+    if (m0[DC_META_W-1] && m0[DC_TAG_BITS-1:0] == '0)
       line = dut.u_mem_top.d_cache_inst.data_ram_0[idx];
-    else if (dut.u_mem_top.d_cache_inst.valid_1[idx] && dut.u_mem_top.d_cache_inst.tag_ram_1[idx] == '0)
+    else if (m1[DC_META_W-1] && m1[DC_TAG_BITS-1:0] == '0)
       line = dut.u_mem_top.d_cache_inst.data_ram_1[idx];
     else line = dut.u_mem_top.gen_sim_dram.sim_dram[a >> 2];
     return line[32*ofs+:32];

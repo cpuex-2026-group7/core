@@ -18,7 +18,6 @@ package uop_types;
   localparam dest_eu_t EU_MEM    = 3'd1;
   localparam dest_eu_t EU_F_1    = 3'd2;
   localparam dest_eu_t EU_F_2    = 3'd3;
-  localparam dest_eu_t EU_F_3    = 3'd4;
   localparam dest_eu_t EU_NONE   = 3'd7;
 
   // I
@@ -33,8 +32,7 @@ package uop_types;
   // F2
   localparam dest_fu_t FU_ITOF   = 2'd0;
   localparam dest_fu_t FU_FADD   = 2'd1;                   // fadd, fsub, fsqrt
-  // F3
-  localparam dest_fu_t FU_FDIV   = 2'd0;
+  localparam dest_fu_t FU_FDIV   = 2'd2;
   // NONE (IQ に入らず ROB のみ)
   localparam dest_fu_t FU_NOP    = 2'd0;
   localparam dest_fu_t FU_HALT   = 2'd1;
@@ -79,8 +77,7 @@ package uop_types;
   localparam uop_route_t ROUTE_FSQRT  = '{dest_eu: EU_F_2, dest_fu: FU_FADD};
   localparam uop_route_t ROUTE_FADD   = '{dest_eu: EU_F_2, dest_fu: FU_FADD};
   localparam uop_route_t ROUTE_FSUB   = '{dest_eu: EU_F_2, dest_fu: FU_FADD};
-  // F3
-  localparam uop_route_t ROUTE_FDIV   = '{dest_eu: EU_F_3, dest_fu: FU_FDIV};
+  localparam uop_route_t ROUTE_FDIV   = '{dest_eu: EU_F_2, dest_fu: FU_FDIV};
   // NONE
   localparam uop_route_t ROUTE_NOP    = '{dest_eu: EU_NONE, dest_fu: FU_NOP};
   localparam uop_route_t ROUTE_HALT   = '{dest_eu: EU_NONE, dest_fu: FU_HALT};

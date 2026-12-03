@@ -18,20 +18,20 @@
 // テストの前提にしている仕様
 //   - PRF の書き込みは立ち上がりで反映。初期値は 0。物理レジスタの数は ooo_types の PREG_NUM_INT / PREG_NUM_FLOAT
 //   - 書き込みポート（テストの中の番号）：0 wb_i_int→I、1 wb_mem→I/F、2 wb_f_float[0]→F、3 wb_f_int→I、
-//     4 wb_f_float[1]→F、5 wb_f_float[2]→F。I は 3W、F は 4W。
+//     4 wb_f_float[1]→F。I は 3W、F は 3W。
 //     valid=0、rd.typ が NONE は書かない（分岐や sw は rd が NONE で valid の WB を出す）。
 //     ポートに無い方の typ（wb_i_int の F など）は EU が出さないので作らない。
 //     2 と 3 は F1 の EU の 2 本の出口で、同じ命令の rd / rob_idx を出し、rd が I なら 3、そうでなければ 2 だけが valid。
-//     4 / 5（F2 / F3）で rd が NONE（f0 に書く命令）のものは NONE_F23=1 のときだけ作る
-//   - 読み出し：I は 5R、F は 7R。I の rs1/rs2 と MEM の rs1 は I。MEM の rs2 と F2 の rs1 は typ が F なら F、
-//     そうでなければ I（MEM の rs2 は sw なら I、fsw なら F）。それ以外（F1 / F2 の rs2 / F3）は F
+//     4（F2）で rd が NONE（f0 に書く命令）のものは NONE_F23=1 のときだけ作る
+//   - 読み出し：I は 5R、F は 5R。I の rs1/rs2 と MEM の rs1 は I。MEM の rs2 と F2 の rs1 は typ が F なら F、
+//     そうでなければ I（MEM の rs2 は sw なら I、fsw なら F）。それ以外（F1 / F2 の rs2）は F
 //   - ソースの値：typ が NONE なら 0。同じサイクルの WB で、読む側の PRF に書くもの（valid で idx が一致）が
 //     あればその値、無ければ PRF。同じ PRF の同じ idx に同じサイクルに 2 本書くことは無い（テストでも作らない）
 //   - valid = !flush && rr.valid && mispredict した分岐に依存していない（rst は見ない。EU が meta で落とす）
 //   - brmask は当たった分岐（valid && !mispredict）のビットを落とす
 //   - rd / rs1 / rs2 / dest_fu / payload / MEM の issue_part はそのまま出る
-//   - complete_idx は [0] wb_i_int、[1] wb_mem、[2] F1（2 か 3 の valid、rob_idx は共通）、[3] wb_f_float[1]、
-//     [4] wb_f_float[2] の valid と rob_idx（rob_idx は valid のときだけ見る）
+//   - complete_idx は [0] wb_i_int、[1] wb_mem、[2] F1（2 か 3 の valid、rob_idx は共通）、[3] wb_f_float[1]
+//     の valid と rob_idx（rob_idx は valid のときだけ見る）
 
 module tb_rf_top
   import types::*;
@@ -44,14 +44,14 @@ module tb_rf_top
   import rob_types::*;
 #(
   parameter int BR_UPDATE_W = 1,
-  parameter bit NONE_F23 = 1'b0  // F2 / F3 の WB に rd が NONE のもの（f0 に書く命令）を混ぜる
+  parameter bit NONE_F23 = 1'b0  // F2 の WB に rd が NONE のもの（f0 に書く命令）を混ぜる
 );
 
   localparam int I_PREG_NUM = PREG_NUM_INT;
   localparam int F_PREG_NUM = PREG_NUM_FLOAT;
-  localparam int NL = 5;  // レーン：0 I, 1 MEM, 2 F1, 3 F2, 4 F3
-  localparam int NW = 6;  // WB：0 wb_i_int, 1 wb_mem, 2 wb_f_float[0], 3 wb_f_int, 4 wb_f_float[1], 5 wb_f_float[2]
-  localparam int NC = 5;  // complete_idx
+  localparam int NL = 4;  // レーン：0 I, 1 MEM, 2 F1, 3 F2
+  localparam int NW = 5;  // WB：0 wb_i_int, 1 wb_mem, 2 wb_f_float[0], 3 wb_f_int, 4 wb_f_float[1]
+  localparam int NC = 4;  // complete_idx
   localparam int RI = 0;
   localparam int RF = 1;
   localparam int NPREG = 64;
@@ -64,8 +64,7 @@ module tb_rf_top
       0: return "I";
       1: return "MEM";
       2: return "F1";
-      3: return "F2";
-      default: return "F3";
+      default: return "F2";
     endcase
   endfunction
 
@@ -75,8 +74,7 @@ module tb_rf_top
       1: return "wb_mem";
       2: return "wb_f_float[0]";
       3: return "wb_f_int";
-      4: return "wb_f_float[1]";
-      default: return "wb_f_float[2]";
+      default: return "wb_f_float[1]";
     endcase
   endfunction
 
@@ -94,7 +92,7 @@ module tb_rf_top
   i_payload_t pl_int;
   mem_payload_t pl_mem;
   logic [1:0] part_mem;
-  f_payload_t pl_fpu[3];
+  f_payload_t pl_fpu[2];
   ex_wb_t wb[NW];
   // テストでは分岐の結果を1本ずつ持ち、DUTにはmaskにして渡す
   typedef struct packed {
@@ -119,14 +117,14 @@ module tb_rf_top
   logic d_flush;
   iq_rr_t d_rr_int[1];
   iq_rr_t d_rr_mem[1];
-  iq_rr_t d_rr_fpu[3];
+  iq_rr_t d_rr_fpu[2];
   i_payload_t d_pl_int[1];
   mem_payload_t d_pl_mem[1];
   logic [1:0] d_part_mem[1];
-  f_payload_t d_pl_fpu[3];
+  f_payload_t d_pl_fpu[2];
   ex_wb_t d_wb_i_int[1];
   ex_wb_t d_wb_mem[1];
-  ex_wb_t d_wb_f_float[3];
+  ex_wb_t d_wb_f_float[2];
   ex_wb_t d_wb_f_int;
   br_update_t d_br;
 
@@ -137,7 +135,6 @@ module tb_rf_top
     d_rr_mem[0] <= rr[1];
     d_rr_fpu[0] <= rr[2];
     d_rr_fpu[1] <= rr[3];
-    d_rr_fpu[2] <= rr[4];
     d_pl_int[0] <= pl_int;
     d_pl_mem[0] <= pl_mem;
     d_part_mem[0] <= part_mem;
@@ -147,13 +144,12 @@ module tb_rf_top
     d_wb_f_float[0] <= wb[2];
     d_wb_f_int <= wb[3];
     d_wb_f_float[1] <= wb[4];
-    d_wb_f_float[2] <= wb[5];
     d_br <= to_br_update(br);
   end
 
   rr_ex_i_t o_ex_int[1];
   rr_ex_mem_t o_ex_mem[1];
-  rr_ex_f_t o_ex_fpu[3];
+  rr_ex_f_t o_ex_fpu[2];
   complete_t o_cmp[NC];
 
   rf_top dut (
@@ -181,13 +177,13 @@ module tb_rf_top
   // 立ち下がりの後に取った出力の写し（照合はこれを見る）
   rr_ex_i_t ex_int[1];
   rr_ex_mem_t ex_mem[1];
-  rr_ex_f_t ex_fpu[3];
+  rr_ex_f_t ex_fpu[2];
   complete_t cmp[NC];
 
   task automatic snap_outputs();
     ex_int[0] = o_ex_int[0];
     ex_mem[0] = o_ex_mem[0];
-    for (int p = 0; p < 3; p++) ex_fpu[p] = o_ex_fpu[p];
+    for (int p = 0; p < 2; p++) ex_fpu[p] = o_ex_fpu[p];
     for (int c = 0; c < NC; c++) cmp[c] = o_cmp[c];
   endtask
 
@@ -254,11 +250,11 @@ module tb_rf_top
     endcase
   endfunction
 
-  // rd が NONE の WB を出しうるか（F1 の I 側は rd が I のときだけ valid。F2 / F3 は NONE_F23 のときだけ作る）
+  // rd が NONE の WB を出しうるか（F1 の I 側は rd が I のときだけ valid。F2 は NONE_F23 のときだけ作る）
   function automatic logic has_none(int w);
     case (w)
       3: return 1'b0;
-      4, 5: return NONE_F23;
+      4: return NONE_F23;
       default: return 1'b1;
     endcase
   endfunction
@@ -308,7 +304,7 @@ module tb_rf_top
   i_payload_t exp_pl_int;
   mem_payload_t exp_pl_mem;
   logic [1:0] exp_part_mem;
-  f_payload_t exp_pl_fpu[3];
+  f_payload_t exp_pl_fpu[2];
   complete_t exp_cmp[NC];
 
   cyc_t cyc;
@@ -390,7 +386,6 @@ module tb_rf_top
     exp_cmp[1] = '{valid: wb[1].valid, rob_idx: wb[1].rob_idx};
     exp_cmp[2] = '{valid: wb[2].valid || wb[3].valid, rob_idx: wb[2].rob_idx};  // F1 の 2 本は rob_idx が同じ
     exp_cmp[3] = '{valid: wb[4].valid, rob_idx: wb[4].rob_idx};
-    exp_cmp[4] = '{valid: wb[5].valid, rob_idx: wb[5].rob_idx};
     for (int w = 0; w < NW; w++) if (wb[w].valid && wb_file(w, wb[w].rd.typ) < 0) st_ignored_wr++;
     if (rst) st_rst++;
     if (flush) st_flush++;
@@ -425,7 +420,7 @@ module tb_rf_top
       fail($sformatf("MEM payload %h、期待 %h", ex_mem[0].payload, exp_pl_mem));
     if (ex_mem[0].issue_part !== exp_part_mem)
       fail($sformatf("MEM issue_part %b、期待 %b", ex_mem[0].issue_part, exp_part_mem));
-    for (int p = 0; p < 3; p++)
+    for (int p = 0; p < 2; p++)
       if (ex_fpu[p].payload !== exp_pl_fpu[p])
         fail($sformatf("%s payload %h、期待 %h", l_name(2 + p), ex_fpu[p].payload, exp_pl_fpu[p]));
   endtask
@@ -471,7 +466,7 @@ module tb_rf_top
     pl_int = '0;
     pl_mem = '0;
     part_mem = 2'b11;
-    for (int p = 0; p < 3; p++) pl_fpu[p] = '0;
+    for (int p = 0; p < 2; p++) pl_fpu[p] = '0;
     for (int w = 0; w < NW; w++) begin
       wb[w] = '0;
       wb[w].rd = mk_preg(PREG_TYPE_NONE, 0);
@@ -630,7 +625,7 @@ module tb_rf_top
         cycle();
         // ポートが持つ PRF（仕様どおりに手で書いた表）
         wi = (ti == 0) && (w == 0 || w == 1 || w == 3);
-        wf = (ti == 1) && (w == 1 || w == 2 || w == 4 || w == 5);
+        wf = (ti == 1) && (w == 1 || w == 2 || w == 4);
         expect_val(0, 0, wi ? v : 32'haaaa_0000 + 32'(w * 16 + ti),
                    $sformatf("%s が ti=%0d で書いた後の I[1]", w_name(w), ti));
         expect_val(2, 0, wf ? v : 32'hbbbb_0000 + 32'(w * 16 + ti),
@@ -655,7 +650,6 @@ module tb_rf_top
       set_src(1, pi(k), pf(n - 1 - k));
       set_src(2, pf(k), pf(n - 1 - k));
       set_src(3, pi(k), pf(n - 1 - k));
-      set_src(4, pf(k), pf(n - 1 - k));
       cycle();
       expect_val(0, 0, ival(k), "I rs1 は I");
       expect_val(0, 1, ival(n - 1 - k), "I rs2 は I");
@@ -665,8 +659,6 @@ module tb_rf_top
       expect_val(2, 1, fval(n - 1 - k), "F1 rs2 は F");
       expect_val(3, 0, ival(k), "F2 rs1 が I のとき I");
       expect_val(3, 1, fval(n - 1 - k), "F2 rs2 は F");
-      expect_val(4, 0, fval(k), "F3 rs1 は F");
-      expect_val(4, 1, fval(n - 1 - k), "F3 rs2 は F");
       clear_inputs();
       set_src(1, pi(k), pi(n - 1 - k));
       set_src(3, pf(k), pf(k));
@@ -688,18 +680,16 @@ module tb_rf_top
     set_wb(1, pi(3), 32'h2222_2222);
     set_wb(3, pi(4), 32'h3333_3333);
     set_wb(4, pf(2), 32'h4444_4444);
-    set_wb(5, pf(3), 32'h5555_5555);
     set_src(0, pi(2), pi(3));
     set_src(1, pi(4), pf(2));
     set_src(2, pf(2), pf(3));
     set_src(3, pi(2), pf(3));
-    set_src(4, pf(3), pf(2));
     cycle();
     expect_val(0, 0, 32'h1111_1111, "同じサイクル（wb_i_int）");
     expect_val(0, 1, 32'h2222_2222, "同じサイクル（wb_mem）");
     expect_val(1, 0, 32'h3333_3333, "同じサイクル（wb_f_int）");
     expect_val(1, 1, 32'h4444_4444, "同じサイクル（wb_f_float[1]）");
-    expect_val(2, 1, 32'h5555_5555, "同じサイクル（wb_f_float[2]）");
+    expect_val(2, 1, fval(3), "同じサイクルでも書いていないものは PRF");
     expect_val(3, 0, 32'h1111_1111, "同じサイクル（F2 の rs1 が I）");
     for (int w = 0; w < NW; w++) wb[w].valid = 1'b0;
     cycle();
@@ -707,18 +697,18 @@ module tb_rf_top
     expect_val(0, 1, 32'h2222_2222, "次のサイクル");
     expect_val(1, 0, 32'h3333_3333, "次のサイクル");
     expect_val(2, 0, 32'h4444_4444, "次のサイクル");
-    expect_val(2, 1, 32'h5555_5555, "次のサイクル");
+    expect_val(2, 1, fval(3), "次のサイクル");
     // wb_f_float[0]（F1 の F 側）と wb_mem の F
     clear_inputs();
     set_wb(2, pf(6), 32'h6666_6666);
     set_wb(1, pf(7), 32'h7777_7777);
     set_src(2, pf(6), pf(7));
-    set_src(4, pf(7), pf(6));
+    set_src(3, pf(7), pf(6));
     cycle();
     expect_val(2, 0, 32'h6666_6666, "同じサイクル（wb_f_float[0]）");
     expect_val(2, 1, 32'h7777_7777, "同じサイクル（wb_mem の F）");
-    expect_val(4, 0, 32'h7777_7777, "同じサイクル（wb_mem の F）");
-    expect_val(4, 1, 32'h6666_6666, "同じサイクル（wb_f_float[0]）");
+    expect_val(3, 0, 32'h7777_7777, "同じサイクル（wb_mem の F）");
+    expect_val(3, 1, 32'h6666_6666, "同じサイクル（wb_f_float[0]）");
     end_test(e0);
   endtask
 
@@ -733,7 +723,6 @@ module tb_rf_top
     set_src(1, mk_preg(PREG_TYPE_NONE, 0), mk_preg(PREG_TYPE_NONE, 63));
     set_src(2, mk_preg(PREG_TYPE_NONE, 0), mk_preg(PREG_TYPE_NONE, 1));
     set_src(3, mk_preg(PREG_TYPE_NONE, 0), mk_preg(PREG_TYPE_NONE, 2));
-    set_src(4, mk_preg(PREG_TYPE_NONE, 0), mk_preg(PREG_TYPE_NONE, 3));
     // rd が NONE の WB と、同じ idx の I / F に書く WB があっても 0
     set_wb(1, mk_preg(PREG_TYPE_NONE, 0), 32'hdead_beef);
     set_wb(0, pi(0), 32'hfeed_f00d);
@@ -784,7 +773,7 @@ module tb_rf_top
         expect_val(lane, 0, v, $sformatf("%s が valid=0（前のサイクルに書いた値）", w_name(w)));
       end
     end
-    // 全レーン・全ソース（MEM の rs2 と F2 の rs1 は I と F の両方）。I は wb_i_int、F は wb_f_float[2] から
+    // 全レーン・全ソース（MEM の rs2 と F2 の rs1 は I と F の両方）。I は wb_i_int、F は wb_f_float[1] から
     for (int l = 0; l < NL; l++) begin
       for (int s = 0; s < 2; s++) begin
         for (int ft = 0; ft < 2; ft++) begin
@@ -794,7 +783,7 @@ module tb_rf_top
           else if ((l == 3 && s == 0) || (l == 1 && s == 1)) p = (ft == 0) ? pi(3) : pf(3);
           else p = pf(3);
           v = 32'h6000_0000 + 32'(l * 16 + s * 4 + ft);
-          set_wb((p.typ == PREG_TYPE_INT) ? 0 : 5, p, v);
+          set_wb((p.typ == PREG_TYPE_INT) ? 0 : 4, p, v);
           if (s == 0) set_src(l, p, pn());
           else set_src(l, pn(), p);
           cycle();
@@ -824,35 +813,31 @@ module tb_rf_top
     fill_known();
     for (int r = 0; r < 20; r++) begin
       clear_inputs();
-      // I は wb_i_int / wb_mem / wb_f_int、F は wb_f_float[1] / [2]（idx は重ならない）
+      // I は wb_i_int / wb_mem / wb_f_int、F は wb_f_float[1]（idx は重ならない）
       set_wb(0, pi(r), rword());
       set_wb(1, pi(r + 1), rword());
       set_wb(3, pi(r + 2), rword());
       set_wb(4, pf(r), rword());
-      set_wb(5, pf(r + 1), rword());
       for (int l = 0; l < NL; l++) rr[l].valid = 1'b1;
       set_src(0, pi(r), pi(r + 3));
       set_src(1, pi(r + 1), pf(r + 2));
       set_src(2, pf(r), pf(r + 1));
       set_src(3, pi(r + 2), pf(r + 3));
-      set_src(4, pf(r + 2), pf(r));
       cycle();
       for (int l = 0; l < NL; l++) expect_valid(l, 1'b1, "全ポート");
     end
-    // F の 4 本（wb_mem / wb_f_float[0] / [1] / [2]）と wb_i_int
+    // F の 3 本（wb_mem / wb_f_float[0] / [1]）と wb_i_int
     for (int r = 0; r < 20; r++) begin
       clear_inputs();
       set_wb(0, pi(r), rword());
       set_wb(1, pf(r), rword());
       set_wb(2, pf(r + 1), rword());
       set_wb(4, pf(r + 2), rword());
-      set_wb(5, pf(r + 3), rword());
       for (int l = 0; l < NL; l++) rr[l].valid = 1'b1;
       set_src(0, pi(r), pi(r + 1));
       set_src(1, pi(r), pf(r));
       set_src(2, pf(r + 1), pf(r + 2));
-      set_src(3, pf(r + 3), pf(r));
-      set_src(4, pf(r + 1), pf(r + 3));
+      set_src(3, pf(r + 2), pf(r));
       cycle();
     end
     clear_inputs();
@@ -908,8 +893,7 @@ module tb_rf_top
       rr[0].brmask = bit_of(1) | bit_of(2);
       rr[1].brmask = bit_of(2);
       rr[2].brmask = bit_of(1);
-      rr[3].brmask = '0;
-      rr[4].brmask = bit_of(2) | bit_of(3);
+      rr[3].brmask = bit_of(2) | bit_of(3);
       br[0].valid = 1'b1;
       br[0].mispredict = 1'b1;
       br[0].tag = br_tag_t'(1);
@@ -921,14 +905,13 @@ module tb_rf_top
       expect_valid(1, 1'b1, "2 本同時");
       expect_valid(2, 1'b0, "2 本同時");
       expect_valid(3, 1'b1, "2 本同時");
-      expect_valid(4, 1'b1, "2 本同時");
       expect_brmask(1, '0, "2 本同時");
-      expect_brmask(4, bit_of(3), "2 本同時");
+      expect_brmask(3, bit_of(3), "2 本同時");
       // 2 本とも resolve
       br[0].mispredict = 1'b0;
       cycle();
       expect_brmask(0, '0, "2 本とも resolve");
-      expect_brmask(4, bit_of(3), "2 本とも resolve");
+      expect_brmask(3, bit_of(3), "2 本とも resolve");
       for (int l = 0; l < NL; l++) expect_valid(l, 1'b1, "2 本とも resolve");
     end
     end_test(e0);
@@ -1065,7 +1048,7 @@ module tb_rf_top
     for (int b = 0; b < $bits(i_payload_t); b++) pl_int[b] = 1'(rnd(2));
     for (int b = 0; b < $bits(mem_payload_t); b++) pl_mem[b] = 1'(rnd(2));
     part_mem = 2'(rnd(4));
-    for (int p2 = 0; p2 < 3; p2++) for (int b = 0; b < $bits(f_payload_t); b++) pl_fpu[p2][b] = 1'(rnd(2));
+    for (int p2 = 0; p2 < 2; p2++) for (int b = 0; b < $bits(f_payload_t); b++) pl_fpu[p2][b] = 1'(rnd(2));
 
     for (int u = 0; u < BR_UPDATE_W; u++) begin
       for (int b = 0; b < $bits(tb_br_t); b++) br[u][b] = 1'(rnd(2));
@@ -1088,13 +1071,13 @@ module tb_rf_top
     end
     clear_inputs();
     cycle();
-    say($sformatf("  内訳: WB バイパス %0d（ポートごと %0d / %0d / %0d / %0d / %0d / %0d）", st_byp_hit, st_byp_w[0],
-                  st_byp_w[1], st_byp_w[2], st_byp_w[3], st_byp_w[4], st_byp_w[5]));
+    say($sformatf("  内訳: WB バイパス %0d（ポートごと %0d / %0d / %0d / %0d / %0d）", st_byp_hit, st_byp_w[0],
+                  st_byp_w[1], st_byp_w[2], st_byp_w[3], st_byp_w[4]));
     say($sformatf("        NONE %0d、kill %0d、ビット落とし %0d、F/I 切り替え F %0d I %0d、書かない WB %0d、rst %0d、flush %0d",
                   st_none, st_kill, st_clear, st_fsel, st_isel, st_ignored_wr, st_rst, st_flush));
     if (n >= 10000) begin
       if (st_byp_w[0] == 0 || st_byp_w[1] == 0 || st_byp_w[2] == 0 || st_byp_w[3] == 0 || st_byp_w[4] == 0 ||
-          st_byp_w[5] == 0 || st_none == 0 ||
+          st_none == 0 ||
           st_kill == 0 || st_clear == 0 || st_fsel == 0 || st_isel == 0 || st_ignored_wr == 0 || st_rst == 0 ||
           st_flush == 0)
         fail("ランダムで一度も起きなかった場合がある（上の内訳を見る）");
