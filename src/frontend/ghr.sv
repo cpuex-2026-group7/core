@@ -4,7 +4,7 @@
 // priority is
 // comm_recov > snap_recov > spec push
 module ghr #(
-    parameter int GHR_ENTRY = 16
+    parameter int GHR_ENTRY = frontend_pkg::DEFAULT_GHR_ENTRY
 ) (
     input wire logic clk,
     input wire logic rst,

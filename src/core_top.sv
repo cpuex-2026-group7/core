@@ -3,7 +3,17 @@
 
 module core_top #(
     parameter int CLK_HZ = 80_000_000,  // コアで使う周波数
-    parameter bit SIM_MODE = 1'b0  // memory用
+    parameter bit SIM_MODE = 1'b0,  // memory用
+    // Frontend
+    parameter int RAS_SIZE = frontend_pkg::DEFAULT_RAS_SIZE,
+    parameter int GHR_ENTRY = frontend_pkg::DEFAULT_GHR_ENTRY,
+    parameter int FETCHQ_IDX_WIDTH = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
+    parameter types::pc_t RESET_PC = frontend_pkg::DEFAULT_RESET_PC,
+    parameter int RA = isa::RA,
+    // Backend (IQ)
+    parameter int IQ_SIZE_I = iq_types::DEFAULT_IQ_SIZE_I,
+    parameter int IQ_SIZE_MEM = iq_types::DEFAULT_IQ_SIZE_MEM,
+    parameter int IQ_SIZE_F = iq_types::DEFAULT_IQ_SIZE_F
 ) (
     input  wire logic CLK100MHZ,
     input  wire logic CPU_RESETN,
@@ -27,11 +37,18 @@ module core_top #(
     output wire [ 0:0] ddr2_odt,
 
     // i_mem
-    output types::pc_t i_mem_addr[FETCH_W],
-    input wire isa::instr_t i_mem_rdata[FETCH_W]
+    output types::pc_t i_mem_addr[frontend_pkg::FETCH_W],
+    input wire isa::instr_t i_mem_rdata[frontend_pkg::FETCH_W]
 );
-  localparam int DC_TAG_W = lsu_types::DC_TAG_W;
-  localparam int MAX_BR   = ooo_types::MAX_BR;
+  // パッケージ由来のアーキテクチャ / I/F 定数 (SSOT)
+  localparam int FETCH_W        = frontend_pkg::FETCH_W;
+  localparam int DISPATCH_W     = ooo_types::DISPATCH_W;
+  localparam int MAX_BR         = ooo_types::MAX_BR;
+  localparam int DC_TAG_W       = lsu_types::DC_TAG_W;
+  localparam int NUM_PHYS_REGS  = ooo_types::PREG_NUM_INT;   // freelist は INT == FLOAT 前提
+  localparam int NUM_LOGIC_REGS = ooo_types::LREG_NUM;
+  localparam int COMPLETE_EU_W  = rob_types::COMPLETE_EU_W;
+  localparam int WB_W           = rob_types::COMPLETE_W;
 
   // クロック生成
   logic clk, mig_clk, locked;
@@ -75,11 +92,92 @@ module core_top #(
   logic [MAX_BR-1:0] dc_br_resolve_mask_ff;
   logic dc_kill_all_ff;
 
-  // backend -> frontend
+  // frontend -> decoder
+  frontend_pkg::fetchq_entry_t fetchq_dout[DISPATCH_W];
+  logic [DISPATCH_W-1:0] fetchq_valid;
+
+  // rename -> frontend/decoder
+  logic dispatch_stall, freelist_stall, rename_stall;
+
+  // frontend -> rob
+  frontend_pkg::fetch_lane_t ftq_head_pc_lsb;
+  frontend_pkg::fetch_lane_t ftq_head_last_br_lane;
+
+  // rob -> frontend
+  logic ftq_pop;
+  frontend_pkg::ghr_push_t ghr_push_comm;
+  types::pc_t excp_pc;
+  logic [FETCH_W-1:0] gshare_upd_taken;
+  logic [FETCH_W-1:0] gshare_upd_valid;
+
+  // rob -> broadcast
+  logic excp;
+
+  // backend -> broadcast
   ooo_types::br_update_t br_update_ff;
 
-  // frontend -> decoder
-  frontend_pkg::fetchq_entry_t fetchq_dout[ooo_types::DISPATCH_W];
+  // decoder -> rename,rob
+  logic [DISPATCH_W-1:0] dec_valid;
+  uop_types::dec_uop_t dec_uop[DISPATCH_W];
+  types::rf_idx_t dec_ldst[DISPATCH_W];
+
+  // decoder -> rename
+  types::rf_idx_t dec_rd_reqr[DISPATCH_W];
+  types::rf_idx_t dec_rs1_reqr[DISPATCH_W];
+  types::rf_idx_t dec_rs2_reqr[DISPATCH_W];
+  ooo_types::brmask_t dec_br_alive[DISPATCH_W];
+  logic dec_snapshot[DISPATCH_W];
+  ooo_types::br_tag_t dec_ss_brtag[DISPATCH_W];
+  ooo_types::preg_type_t dec_req_alloc[DISPATCH_W];
+
+  // rob -> rename(dispatch)
+  logic rob_ready;
+  ooo_types::rob_row_t rob_tail;
+
+  // rob -> rename(freelist, rmt)
+  ooo_types::preg_t com_stale_pdst[DISPATCH_W];
+  types::rf_idx_t com_ldst[DISPATCH_W];
+  ooo_types::preg_t com_rd[DISPATCH_W];
+  logic [DISPATCH_W-1:0] com_rd_valid;
+
+  // rename(dispatch) -> rob
+  logic [DISPATCH_W-1:0] dis_mask;
+  uop_types::disp_uop_t dis_uops[DISPATCH_W];
+  types::rf_idx_t dis_ldst[DISPATCH_W];
+  ooo_types::preg_t dis_stale_pdst[DISPATCH_W];
+
+  // rename(dispatch) <-> backend(iq)
+  logic disp_valid_i[DISPATCH_W];
+  uop_types::disp_uop_t disp_uop_i[DISPATCH_W];
+  logic disp_full_i;
+
+  logic disp_valid_mem[DISPATCH_W];
+  uop_types::disp_uop_t disp_uop_mem[DISPATCH_W];
+  logic disp_full_mem;
+
+  logic disp_valid_f[DISPATCH_W];
+  uop_types::disp_uop_t disp_uop_f[DISPATCH_W];
+  logic disp_full_f;
+
+  // rename(dispatch) <-> backend(lsu)
+  lsu_types::disp_ldq_t disp_ld[DISPATCH_W];
+  ooo_types::ldq_idx_t disp_ldq_idx[DISPATCH_W];
+  logic disp_ld_full[DISPATCH_W];
+  logic disp_ld_full_all;
+  lsu_types::disp_stq_t disp_st[DISPATCH_W];
+  ooo_types::stq_idx_t disp_stq_idx[DISPATCH_W];
+  logic disp_st_full[DISPATCH_W];
+  logic disp_st_full_all;
+  logic disp_br_valid[DISPATCH_W];
+  ooo_types::br_tag_t disp_br_tag[DISPATCH_W];
+
+  // lsu -> rob
+  rob_types::complete_t complete_idx[COMPLETE_EU_W];
+  rob_types::complete_t complete_st;
+  logic stq_empty;
+  rob_types::load_violation_t load_violation[DISPATCH_W];
+  logic commit_ld[DISPATCH_W];
+  logic commit_st[DISPATCH_W];
 
   frontend_top #(
       .RAS_SIZE(RAS_SIZE),
@@ -96,128 +194,171 @@ module core_top #(
       .br_update(br_update_ff),
       .req_stall(),  // necessary?
       .fetchq_dout(fetchq_dout),
-      .fetchq_pop(),
-      .fetchq_valid(),
-      .ftq_pop(),
-      .ftq_head_pc_lsb(),
-      .ftq_head_last_br_lane(),
-      .ghr_push_comm(),
-      .excp(),
-      .excp_pc(),
-      .gshare_upd_taken(),
-      .gshare_upd_valid()
+      .fetchq_pop(!rename_stall),
+      .fetchq_valid(fetchq_valid),
+      .ftq_pop(ftq_pop),
+      .ftq_head_pc_lsb(ftq_head_pc_lsb),
+      .ftq_head_last_br_lane(ftq_head_last_br_lane),
+      .ghr_push_comm(ghr_push_comm),
+      .excp(excp),
+      .excp_pc(excp_pc),
+      .gshare_upd_taken(gshare_upd_taken),
+      .gshare_upd_valid(gshare_upd_valid)
   );
 
-  decoder u_decoder (
+  decoder #(
+      .DISPATCH_W(DISPATCH_W)
+  ) u_decoder (
       .clk(clk),
       .rst(core_rst_ff),
-      .flush(),
-      .stall(),
-      .bubble(),
-      .resolve_mask(),
-      .fetchq_valid(),
-      .fetchq_out(),
-      .dec_valid(),
-      .dec_uop(),
-      .ldst(),
-      .rd_reqr(),
-      .rs1_reqr(),
-      .rs2_reqr(),
-      .br_alive(),
-      .snapshot(),
-      .ss_brtag(),
-      .req_alloc()
+      .flush(excp || br_update_ff.mispredict),
+      .stall(dispatch_stall),
+      .bubble(freelist_stall),
+      .resolve_mask(br_update_ff.resolve_mask),
+      .fetchq_valid(fetchq_valid),
+      .fetchq_out(fetchq_dout),
+      .dec_valid(dec_valid),
+      .dec_uop(dec_uop),
+      .ldst(dec_ldst),
+      .rd_reqr(dec_rd_reqr),
+      .rs1_reqr(dec_rs1_reqr),
+      .rs2_reqr(dec_rs2_reqr),
+      .br_alive(dec_br_alive),
+      .snapshot(dec_snapshot),
+      .ss_brtag(dec_ss_brtag),
+      .req_alloc(dec_req_alloc)
   );
 
   rename_top #(
       .NUM_PHYS_REGS(NUM_PHYS_REGS),
-      .NUM_LOGICAL_REGS(NUM_LOGICAL_REGS)
+      .NUM_LOGIC_REGS(NUM_LOGIC_REGS),
+      .DISPATCH_W(DISPATCH_W),
+      .DISPATCH_W_I(DISPATCH_W),
+      .DISPATCH_W_MEM(DISPATCH_W),
+      .DISPATCH_W_F(DISPATCH_W)
   ) u_rename_top (
       .clk(clk),
       .rst(core_rst_ff),
-      .mispredict(),
-      .mis_brtag(),
-      .excp(),
-      .rd_reqr(),
-      .rs1_reqr(),
-      .rs2_reqr(),
-      .br_alive(),
-      .snapshot(),
-      .ss_brtag(),
-      .req_alloc(),
-      .dec_valid_after_FF(),
-      .dec_uop_after_FF(),
-      .ldst_after_FF(),
-      .dispatch_stall(),
-      .freelist_stall(),
-      .rename_stall(),
-      .disp_valid_i(),
-      .disp_uop_i(),
-      .disp_full_i(),
-      .disp_valid_mem(),
-      .diso_uop_mem(),
-      .disp_full_mem(),
-      .disp_valid_f(),
-      .disp_uop_f(),
-      .disp_full_f(),
-      .disp_ld(),
-      .disp_ldq_idx(),
-      .disp_ld_full(),
-      .disp_st(),
-      .disp_stq_idx(),
-      .disp_st_full(),
-      .disp_br_valid(),
-      .disp_br_tag(),
-      .rob_ready(),
-      .rob_tail(),
-      .disp_stale(),
-      .disp_uops(),
-      .disp_valid(),
-      .disp_ldst(),
-      .req_return(),
-      .rmt_comm_key_reqw(),
-      .rmt_comm_value_reqw(),
-      .rmt_comm_valid_reqw()
+      .mispredict(br_update_ff.mispredict),
+      .mis_brtag(br_update_ff.tag),
+      .excp(excp),
+      .rd_reqr(dec_rd_reqr),
+      .rs1_reqr(dec_rs1_reqr),
+      .rs2_reqr(dec_rs2_reqr),
+      .br_alive(dec_br_alive),
+      .snapshot(dec_snapshot),
+      .ss_brtag(dec_ss_brtag),
+      .req_alloc(dec_req_alloc),
+      .dec_valid_after_FF(dec_valid),
+      .dec_uop_after_FF(dec_uop),
+      .ldst_after_FF(dec_ldst),
+      .dispatch_stall(dispatch_stall),
+      .freelist_stall(freelist_stall),
+      .rename_stall(rename_stall),
+      .disp_valid_i(disp_valid_i),
+      .disp_uop_i(disp_uop_i),
+      .disp_full_i(disp_full_i),
+      .disp_valid_mem(disp_valid_mem),
+      .disp_uop_mem(disp_uop_mem),
+      .disp_full_mem(disp_full_mem),
+      .disp_valid_f(disp_valid_f),
+      .disp_uop_f(disp_uop_f),
+      .disp_full_f(disp_full_f),
+      .disp_ld(disp_ld),
+      .disp_ldq_idx(disp_ldq_idx),
+      .disp_ld_full(disp_ld_full_all),
+      .disp_st(disp_st),
+      .disp_stq_idx(disp_stq_idx),
+      .disp_st_full(disp_st_full_all),
+      .disp_br_valid(disp_br_valid),
+      .disp_br_tag(disp_br_tag),
+      .rob_ready(rob_ready),
+      .rob_tail(rob_tail),
+      .disp_stale(dis_stale_pdst),
+      .disp_uops(dis_uops),
+      .disp_valid(dis_mask),
+      .disp_ldst(dis_ldst),
+      .req_return(com_stale_pdst),
+      .rmt_comm_key_reqw(com_ldst),
+      .rmt_comm_value_reqw(com_rd),
+      .rmt_comm_valid_reqw(com_rd_valid)
   );
 
   rob #(
+      .DISPATCH_W(DISPATCH_W),
       .WB_W(WB_W)
   ) u_rob (
       .clk(clk),
       .rst(core_rst_ff),
-      .br_update(),
-      .excp(),
-      .excp_pc(),
-      .ready(),
-      .valid(),
-      .rob_tail_o(),
-      .dis_mask(),
-      .dis_uops(),
-      .dis_ldst(),
-      .dis_stale_pdst(),
-      .wb_comp(),
-      .load_violation(),
-      .stq_empty(),
-      .commit_ld(),
-      .commit_st(),
-      .com_mask(),
-      .com_ldst(),
-      .com_rd(),
-      .com_rd_valid(),
-      .com_stale_pdst(),
-      .ftq_head_pc_lsb(),
-      .ftq_head_last_br_lane(),
-      .ftq_pop(),
-      .ghr_push_comm(),
-      .gshare_upd_taken(),
-      .gshare_upd_valid(),
-      .halted(),
-      .com_pc()
+      .br_update(br_update_ff),
+      .excp(excp),
+      .excp_pc(excp_pc),
+      .ready(rob_ready),
+      .valid(),  // necessary?
+      .rob_tail_o(rob_tail),
+      .dis_mask(dis_mask),
+      .dis_uops(dis_uops),
+      .dis_ldst(dis_ldst),
+      .dis_stale_pdst(dis_stale_pdst),
+      .wb_comp({complete_idx, complete_st}),
+      .load_violation(load_violation),
+      .stq_empty(stq_empty),
+      .commit_ld(commit_ld),
+      .commit_st(commit_st),
+      .com_mask(),  // necessary?
+      .com_ldst(com_ldst),
+      .com_rd(com_rd),
+      .com_rd_valid(com_rd_valid),
+      .com_stale_pdst(com_stale_pdst),
+      .ftq_head_pc_lsb(ftq_head_pc_lsb),
+      .ftq_head_last_br_lane(ftq_head_last_br_lane),
+      .ftq_pop(ftq_pop),
+      .ghr_push_comm(ghr_push_comm),
+      .gshare_upd_taken(gshare_upd_taken),
+      .gshare_upd_valid(gshare_upd_valid),
+      .halted(),  // debug
+      .com_pc()  // debug
   );
 
-  backend_top u_backend_top (
+  backend_top #(
+      .SIZE_I(IQ_SIZE_I),
+      .SIZE_MEM(IQ_SIZE_MEM),
+      .SIZE_F(IQ_SIZE_F),
+      .DISPATCH_W_I(DISPATCH_W),
+      .DISPATCH_W_MEM(DISPATCH_W),
+      .DISPATCH_W_F(DISPATCH_W),
+      .LSU_DISP_W(DISPATCH_W),
+      .COMMIT_W(DISPATCH_W)
+  ) u_backend_top (
       .clk(clk),
       .rst(core_rst_ff),
+      .flush(excp),
+      .disp_valid_i(disp_valid_i),
+      .disp_uop_i(disp_uop_i),
+      .disp_full_i(disp_full_i),
+      .disp_valid_mem(disp_valid_mem),
+      .disp_uop_mem(disp_uop_mem),
+      .disp_full_mem(disp_full_mem),
+      .disp_valid_f(disp_valid_f),
+      .disp_uop_f(disp_uop_f),
+      .disp_full_f(disp_full_f),
+      .disp_ld(disp_ld),
+      .disp_ldq_idx(disp_ldq_idx),
+      .disp_ld_full(disp_ld_full),
+      .disp_ld_full_all(disp_ld_full_all),
+      .disp_st(disp_st),
+      .disp_stq_idx(disp_stq_idx),
+      .disp_st_full(disp_st_full),
+      .disp_st_full_all(disp_st_full_all),
+      .disp_br_valid(disp_br_valid),
+      .disp_br_tag(disp_br_tag),
+      .br_update_ff(br_update_ff),
+      .complete_idx(complete_idx),
+      .complete_st(complete_st),
+      .stq_empty(stq_empty),
+      .load_violation(load_violation),
+      .commit_ld(commit_ld),
+      .commit_st(commit_st),
       .dc_req_valid_ff(dc_req_valid_ff),
       .dc_req_we_ff(dc_req_we_ff),
       .dc_req_addr_ff(dc_req_addr_ff),

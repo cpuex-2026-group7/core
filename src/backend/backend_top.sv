@@ -12,9 +12,9 @@ module backend_top
   import rob_types::*;
   import lsu_types::*;
 #(
-  parameter int SIZE_I = 16,
-  parameter int SIZE_MEM = 16,
-  parameter int SIZE_F = 16,
+  parameter int SIZE_I = DEFAULT_IQ_SIZE_I,
+  parameter int SIZE_MEM = DEFAULT_IQ_SIZE_MEM,
+  parameter int SIZE_F = DEFAULT_IQ_SIZE_F,
   parameter int DISPATCH_W_I = DISPATCH_W,
   parameter int DISPATCH_W_MEM = DISPATCH_W,
   parameter int DISPATCH_W_F = DISPATCH_W,
@@ -54,7 +54,7 @@ module backend_top
   output br_update_t br_update_ff,
 
   // ROB
-  output complete_t complete_idx[5],
+  output complete_t complete_idx[COMPLETE_EU_W],
   output complete_t complete_st,
   output logic stq_empty,
   output load_violation_t load_violation[COMMIT_W],

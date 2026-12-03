@@ -38,7 +38,7 @@ module rf_top
   input wire ex_wb_t wb_f_int,
 
   // to ROB
-  output complete_t complete_idx[5],
+  output complete_t complete_idx[COMPLETE_EU_W],
 
   // ex_topのFFから
   input wire br_update_t br_update_ff

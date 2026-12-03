@@ -8,7 +8,7 @@ module iq_i
   import back_types::*;
   import iq_types::*;
 #(
-  parameter int SIZE = 16,
+  parameter int SIZE = DEFAULT_IQ_SIZE_I,
   parameter int DISP_W = 1,
   parameter int WAKEUP_W_INT = 3,
   parameter int WAKEUP_W_FLOAT = 4

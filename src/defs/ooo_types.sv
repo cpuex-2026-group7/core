@@ -5,6 +5,7 @@
 package ooo_types;
   import types::*;
 
+  localparam int LREG_NUM = 1 << $bits(rf_idx_t);
   localparam int PREG_NUM_INT = 64;
   localparam int PREG_NUM_FLOAT = 64;
   localparam int PREG_W = $clog2((PREG_NUM_INT > PREG_NUM_FLOAT) ? PREG_NUM_INT : PREG_NUM_FLOAT);

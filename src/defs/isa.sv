@@ -48,6 +48,9 @@ package isa;
   localparam logic [4:0] JAL_OP5 = 5'b0_01_01;
   localparam logic [4:0] JALR_OP5 = 5'b0_01_10;
 
+  // 呼び出し規約: x2 = ra
+  localparam int RA = 2;
+
 endpackage
 
 `default_nettype wire

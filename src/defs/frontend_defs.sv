@@ -9,6 +9,12 @@ package frontend_pkg;
   localparam int BTB_TAG_WIDTH = 9;
   localparam int GSHARE_ENTRY_SIZE = 128;
 
+  // 変更可能なモジュールパラメータの既定値 (SSOT)
+  localparam int DEFAULT_RAS_SIZE = 8;
+  localparam int DEFAULT_GHR_ENTRY = 16;
+  localparam int DEFAULT_FETCHQ_IDX_WIDTH = 5;
+  localparam types::pc_t DEFAULT_RESET_PC = '0;
+
   typedef logic [FETCH_LANE_W-1:0] fetch_lane_t;
   typedef logic [BTB_TAG_WIDTH-1:0] btb_tag_t;
   typedef logic [$clog2(BTB_ENTRY_SIZE)-1:0] btb_idx_t;

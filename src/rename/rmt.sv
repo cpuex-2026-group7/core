@@ -2,9 +2,9 @@
 `default_nettype none
 
 module rmt #(
-    parameter int LREG_COUNT = 64,
-    parameter int DISPATCH_W = 2,
-    parameter int MAX_BR = 8
+    parameter int LREG_COUNT = ooo_types::LREG_NUM,
+    parameter int DISPATCH_W = ooo_types::DISPATCH_W,
+    parameter int MAX_BR = ooo_types::MAX_BR
 ) (
     input wire logic clk,
     input wire logic rst,

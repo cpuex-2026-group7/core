@@ -2,7 +2,7 @@
 `default_nettype none
 
 module gshare #(
-    parameter int GHR_SIZE = 16
+    parameter int GHR_SIZE = frontend_pkg::DEFAULT_GHR_ENTRY
 ) (
     input wire logic clk,
     input wire logic rst,

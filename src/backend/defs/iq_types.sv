@@ -7,6 +7,11 @@ package iq_types;
   import isa::*;
   import uop_types::*;
 
+  // IQ サイズの既定値 (SSOT)
+  localparam int DEFAULT_IQ_SIZE_I   = 16;
+  localparam int DEFAULT_IQ_SIZE_MEM = 16;
+  localparam int DEFAULT_IQ_SIZE_F   = 16;
+
   typedef struct packed {
     logic      valid;
     disp_uop_t uop;

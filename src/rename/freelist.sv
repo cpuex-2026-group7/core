@@ -9,7 +9,7 @@
 // if you want to let them be different,
 // just disable entries by assigning zeros to freelist.
 module freelist #(
-    parameter int NUM_PREG = 64,
+    parameter int NUM_PREG = ooo_types::PREG_NUM_INT,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
     input wire logic rst,

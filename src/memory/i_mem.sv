@@ -5,7 +5,7 @@ module i_mem
   import types::*;
   import isa::*;
 #(
-    parameter int FETCH_W = 2
+    parameter int FETCH_W = frontend_pkg::FETCH_W
 ) (
     input wire logic clk,
     input wire logic en,

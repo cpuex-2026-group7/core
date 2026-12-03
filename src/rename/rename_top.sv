@@ -2,8 +2,8 @@
 `default_nettype none
 
 module rename_top #(
-    parameter int NUM_PHYS_REGS = 64,
-    parameter int NUM_LOGIC_REGS = 64,
+    parameter int NUM_PHYS_REGS = ooo_types::PREG_NUM_INT,
+    parameter int NUM_LOGIC_REGS = ooo_types::LREG_NUM,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W,
     parameter int DISPATCH_W_I = DISPATCH_W,
     parameter int DISPATCH_W_MEM = DISPATCH_W,

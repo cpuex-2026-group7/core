@@ -3,7 +3,7 @@
 
 module rob #(
     parameter int DISPATCH_W = ooo_types::DISPATCH_W,
-    parameter int WB_W = 6
+    parameter int WB_W = rob_types::COMPLETE_W
 ) (
     input wire logic clk,
     input wire logic rst,
