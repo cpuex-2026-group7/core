@@ -107,8 +107,7 @@ module rename_top #(
           else                              need_ld = 1'b1;
         end
         if (dec_uop_after_FF[i].dest_eu == uop_types::EU_F_1 ||
-            dec_uop_after_FF[i].dest_eu == uop_types::EU_F_2 ||
-            dec_uop_after_FF[i].dest_eu == uop_types::EU_F_3) begin
+            dec_uop_after_FF[i].dest_eu == uop_types::EU_F_2) begin
           need_f = 1'b1;
         end
       end
@@ -265,9 +264,7 @@ module rename_top #(
     for (int i = 0; i < DISPATCH_W_F; i++) begin
       disp_valid_f[i] = disp_valid[i] && (
         dec_uop_after_FF[i].dest_eu == uop_types::EU_F_1 ||
-        dec_uop_after_FF[i].dest_eu == uop_types::EU_F_2 ||
-        dec_uop_after_FF[i].dest_eu == uop_types::EU_F_3
-      );
+        dec_uop_after_FF[i].dest_eu == uop_types::EU_F_2);
     end
   end
 

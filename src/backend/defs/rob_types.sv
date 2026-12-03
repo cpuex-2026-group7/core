@@ -8,7 +8,7 @@ package rob_types;
   import isa::*;
 
   // 完了通知ポート数 (EU_I, EU_MEM(load), EU_F_1, EU_F_2, EU_F_3 + store)
-  localparam int COMPLETE_EU_W = 5;
+  localparam int COMPLETE_EU_W = 4;
   localparam int COMPLETE_W    = COMPLETE_EU_W + 1;
 
   // WBからROBへの完了通知

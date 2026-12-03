@@ -10,7 +10,7 @@ package iq_types;
   // IQ サイズの既定値 (SSOT)
   localparam int DEFAULT_IQ_SIZE_I   = 16;
   localparam int DEFAULT_IQ_SIZE_MEM = 16;
-  localparam int DEFAULT_IQ_SIZE_F   = 16;
+  localparam int DEFAULT_IQ_SIZE_F   = 8;
 
   typedef struct packed {
     logic      valid;
