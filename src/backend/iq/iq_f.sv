@@ -108,6 +108,7 @@ module iq_f
   // fdivが入っているときにITOF/FADDを止める
   logic [1:0][FU_PER_EU-1:0] dest_fu_blocked;
   always_comb begin
+    dest_fu_blocked = '0;
     dest_fu_blocked[1][FU_ITOF] = rr_ff[1].valid && rr_ff[1].dest_fu == FU_FDIV;
     dest_fu_blocked[1][FU_FADD] = rr_ff[1].valid && rr_ff[1].dest_fu == FU_FDIV;
   end
