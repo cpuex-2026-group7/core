@@ -2,7 +2,7 @@
 `default_nettype none
 
 module fetchq #(
-    parameter int IDX_WIDTH = 5,
+    parameter int IDX_WIDTH = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
     input wire logic clk,

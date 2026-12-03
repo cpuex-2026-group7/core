@@ -8,9 +8,9 @@ module iq_top
   import back_types::*;
   import iq_types::*;
 #(
-  parameter int SIZE_I = 16,
-  parameter int SIZE_MEM = 16,
-  parameter int SIZE_F = 16,
+  parameter int SIZE_I = DEFAULT_IQ_SIZE_I,
+  parameter int SIZE_MEM = DEFAULT_IQ_SIZE_MEM,
+  parameter int SIZE_F = DEFAULT_IQ_SIZE_F,
   parameter int DISPATCH_W_I = 1,
   parameter int DISPATCH_W_MEM = 1,
   parameter int DISPATCH_W_F = 1

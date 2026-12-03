@@ -2,7 +2,7 @@
 `default_nettype none
 
 module ras #(
-    parameter int RAS_SIZE = 8
+    parameter int RAS_SIZE = frontend_pkg::DEFAULT_RAS_SIZE
 ) (
     input wire logic clk,
     input wire logic rst,

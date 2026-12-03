@@ -2,11 +2,11 @@
 `default_nettype none
 
 module frontend_top #(
-    parameter int RAS_SIZE = 8,
-    parameter int GHR_ENTRY = 16,
-    parameter int FETCHQ_IDX_WIDTH = 5,
-    parameter types::pc_t RESET_PC = '0,
-    parameter int RA = 2
+    parameter int RAS_SIZE = frontend_pkg::DEFAULT_RAS_SIZE,
+    parameter int GHR_ENTRY = frontend_pkg::DEFAULT_GHR_ENTRY,
+    parameter int FETCHQ_IDX_WIDTH = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
+    parameter types::pc_t RESET_PC = frontend_pkg::DEFAULT_RESET_PC,
+    parameter int RA = isa::RA
 ) (
     input wire logic clk,
     input wire logic rst,

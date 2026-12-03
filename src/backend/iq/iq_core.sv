@@ -15,7 +15,7 @@ module iq_core
   parameter logic [ISSUE_W-1:0][FU_PER_EU-1:0] SLOW_WAKEUP_FU = '0,
   parameter wakeup_delay_t [ISSUE_W-1:0][FU_PER_EU-1:0] WAKEUP_DELAY = '0,
   parameter int WAKEUP_W_INT = 3,
-  parameter int WAKEUP_W_FLOAT = 4,
+  parameter int WAKEUP_W_FLOAT = 3,
   parameter bit RS1_INT = 1'b1,  // rs1/rs2がintとfloatのどちらになりえるか
   parameter bit RS1_FLOAT = 1'b1,
   parameter bit RS2_INT = 1'b1,
