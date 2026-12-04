@@ -1,6 +1,9 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
+// mem_top の IMEM がマルチ fetch に対応するまでの暫定ブリッジを有効化
+`define ADHOC_SINGLE_PORT_IMEM
+
 module core_top #(
     parameter int CLK_HZ = 80_000_000,  // コアで使う周波数
     parameter bit SIM_MODE = 1'b0,  // memory用
@@ -176,8 +179,128 @@ module core_top #(
   logic commit_st[DISPATCH_W];
 
   // i_mem
-  types::pc_t i_mem_addr[frontend_pkg::FETCH_W];
-  isa::instr_t i_mem_rdata[frontend_pkg::FETCH_W];
+  types::pc_t i_mem_addr[FETCH_W];
+  isa::instr_t i_mem_rdata[FETCH_W];
+  logic i_mem_fetch_en;
+  logic i_mem_req_stall;
+
+`ifdef ADHOC_SINGLE_PORT_IMEM
+  // 1-port / en 無し IMEM を req_stall でシリアライズして FETCH_W-way へ橋渡しする暫定 FSM
+  localparam int IMEM_ADDR_PAD_W = 32 - $bits(types::pc_t);
+  logic [31:0] imem_single_addr;
+  logic [31:0] imem_single_rdata;
+
+  typedef enum logic [1:0] {
+    IMEM_S_IDLE,
+    IMEM_S_GATHER,
+    IMEM_S_READY,
+    IMEM_S_HOLD
+  } imem_bridge_state_t;
+
+  imem_bridge_state_t imem_state;
+  frontend_pkg::fetch_lane_t imem_lane_cnt;
+  types::pc_t imem_f1_pcs[FETCH_W];
+  isa::instr_t imem_instr_buf[FETCH_W];
+  logic imem_flush;
+
+  assign imem_flush = excp || br_update_ff.mispredict;
+  assign i_mem_req_stall = (imem_state == IMEM_S_GATHER);
+
+  always_comb begin : calc_imem_single_addr
+    if (imem_state == IMEM_S_GATHER) begin
+      imem_single_addr = {{IMEM_ADDR_PAD_W{1'b0}}, imem_f1_pcs[imem_lane_cnt]};
+    end else begin
+      imem_single_addr = {{IMEM_ADDR_PAD_W{1'b0}}, i_mem_addr[0]};
+    end
+  end
+
+  always_comb begin : calc_imem_rdata
+    for (int i = 0; i < FETCH_W; i++) begin
+      unique case (imem_state)
+        IMEM_S_READY: begin
+          if (i == FETCH_W - 1) begin
+            i_mem_rdata[i] = isa::instr_t'(imem_single_rdata);
+          end else begin
+            i_mem_rdata[i] = imem_instr_buf[i];
+          end
+        end
+        IMEM_S_HOLD: begin
+          i_mem_rdata[i] = imem_instr_buf[i];
+        end
+        default: begin
+          i_mem_rdata[i] = '0;
+        end
+      endcase
+    end
+  end
+
+  always_ff @(posedge clk) begin : update_imem_bridge
+    if (core_rst_ff) begin
+      imem_state <= IMEM_S_IDLE;
+      imem_lane_cnt <= '0;
+      for (int i = 0; i < FETCH_W; i++) begin
+        imem_f1_pcs[i] <= '0;
+        imem_instr_buf[i] <= '0;
+      end
+    end else if (imem_flush) begin
+      imem_state <= IMEM_S_IDLE;
+      imem_lane_cnt <= '0;
+    end else begin
+      unique case (imem_state)
+        IMEM_S_IDLE: begin
+          if (i_mem_fetch_en) begin
+            imem_f1_pcs <= i_mem_addr;
+            if (FETCH_W > 1) begin
+              imem_state <= IMEM_S_GATHER;
+              imem_lane_cnt <= frontend_pkg::fetch_lane_t'(1);
+            end else begin
+              imem_state <= IMEM_S_READY;
+            end
+          end
+        end
+
+        IMEM_S_GATHER: begin
+          imem_instr_buf[imem_lane_cnt-frontend_pkg::fetch_lane_t'(1)] <=
+              isa::instr_t'(imem_single_rdata);
+          if (imem_lane_cnt == frontend_pkg::fetch_lane_t'(FETCH_W - 1)) begin
+            imem_state <= IMEM_S_READY;
+          end else begin
+            imem_lane_cnt <= imem_lane_cnt + frontend_pkg::fetch_lane_t'(1);
+          end
+        end
+
+        IMEM_S_READY: begin
+          if (i_mem_fetch_en) begin
+            imem_f1_pcs <= i_mem_addr;
+            if (FETCH_W > 1) begin
+              imem_state <= IMEM_S_GATHER;
+              imem_lane_cnt <= frontend_pkg::fetch_lane_t'(1);
+            end else begin
+              imem_state <= IMEM_S_READY;
+            end
+          end else begin
+            imem_instr_buf[FETCH_W-1] <= isa::instr_t'(imem_single_rdata);
+            imem_state <= IMEM_S_HOLD;
+          end
+        end
+
+        IMEM_S_HOLD: begin
+          if (i_mem_fetch_en) begin
+            imem_f1_pcs <= i_mem_addr;
+            if (FETCH_W > 1) begin
+              imem_state <= IMEM_S_GATHER;
+              imem_lane_cnt <= frontend_pkg::fetch_lane_t'(1);
+            end else begin
+              imem_state <= IMEM_S_READY;
+            end
+          end
+        end
+      endcase
+    end
+  end
+`else
+  assign i_mem_req_stall = 1'b0;
+`endif
 
   frontend_top #(
       .RAS_SIZE(RAS_SIZE),
@@ -189,10 +312,10 @@ module core_top #(
       .clk(clk),
       .rst(core_rst_ff),
       .fetch_pcs(i_mem_addr),
-      .fetch_en(),  // necessary?
+      .fetch_en(i_mem_fetch_en),
       .instrs(i_mem_rdata),
       .br_update(br_update_ff),
-      .req_stall(),  // necessary?
+      .req_stall(i_mem_req_stall),
       .fetchq_dout(fetchq_dout),
       .fetchq_pop(!rename_stall),
       .fetchq_valid(fetchq_valid),
@@ -401,8 +524,13 @@ module core_top #(
       .uart_txd_in(UART_TXD_IN),
       .uart_rxd_out(UART_RXD_OUT),
       .boot_done(boot_done),
+`ifdef ADHOC_SINGLE_PORT_IMEM
+      .core_inst_addr(imem_single_addr),
+      .core_inst_rdata(imem_single_rdata),
+`else
       .core_inst_addr(i_mem_addr),
       .core_inst_rdata(i_mem_rdata),
+`endif
       .dc_req_valid_ff(dc_req_valid_ff),
       .dc_req_we_ff(dc_req_we_ff),
       .dc_req_addr_ff(dc_req_addr_ff),
@@ -420,4 +548,5 @@ module core_top #(
   );
 endmodule
 
+`undef ADHOC_SINGLE_PORT_IMEM
 `default_nettype wire
