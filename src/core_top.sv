@@ -34,11 +34,7 @@ module core_top #(
     inout  wire [ 1:0] ddr2_dqs_p,
     output wire [ 0:0] ddr2_cs_n,
     output wire [ 1:0] ddr2_dm,
-    output wire [ 0:0] ddr2_odt,
-
-    // i_mem
-    output types::pc_t i_mem_addr[frontend_pkg::FETCH_W],
-    input wire isa::instr_t i_mem_rdata[frontend_pkg::FETCH_W]
+    output wire [ 0:0] ddr2_odt
 );
   // パッケージ由来のアーキテクチャ / I/F 定数 (SSOT)
   localparam int FETCH_W        = frontend_pkg::FETCH_W;
@@ -178,6 +174,10 @@ module core_top #(
   rob_types::load_violation_t load_violation[DISPATCH_W];
   logic commit_ld[DISPATCH_W];
   logic commit_st[DISPATCH_W];
+
+  // i_mem
+  types::pc_t i_mem_addr[frontend_pkg::FETCH_W];
+  isa::instr_t i_mem_rdata[frontend_pkg::FETCH_W];
 
   frontend_top #(
       .RAS_SIZE(RAS_SIZE),
@@ -401,6 +401,8 @@ module core_top #(
       .uart_txd_in(UART_TXD_IN),
       .uart_rxd_out(UART_RXD_OUT),
       .boot_done(boot_done),
+      .core_inst_addr(i_mem_addr),
+      .core_inst_rdata(i_mem_rdata),
       .dc_req_valid_ff(dc_req_valid_ff),
       .dc_req_we_ff(dc_req_we_ff),
       .dc_req_addr_ff(dc_req_addr_ff),
