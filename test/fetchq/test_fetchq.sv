@@ -8,6 +8,7 @@ module test_fetchq;
   import frontend_pkg::*;
 
   localparam int FETCH_W = frontend_pkg::FETCH_W;
+  localparam int LANE1 = (FETCH_W >= 2) ? 1 : 0;
   localparam int IDX_W = 2;  // 4 entries for tight wrap/full testing
 
   logic clk = 0;
@@ -101,11 +102,11 @@ module test_fetchq;
       input logic [FETCH_W-1:0] vmask,
       input ftq_idx_t ftq_idx,
       input brmask_t bm0,
-      input brmask_t bm1,
-      input br_tag_t tag0,
-      input br_tag_t tag1,
-      input pc_t pred0,
-      input pc_t pred1
+      input brmask_t bm1 = '0,
+      input br_tag_t tag0 = '0,
+      input br_tag_t tag1 = '0,
+      input pc_t pred0 = '0,
+      input pc_t pred1 = '0
   );
     fetch_packet_t p;
     p = '0;
@@ -113,13 +114,15 @@ module test_fetchq;
     p.valid = vmask;
     p.ftq_idx = ftq_idx;
     p.instr[0] = instr_t'(32'h1000_0000 | 32'(pc_head));
-    p.instr[1] = instr_t'(32'h1000_0000 | 32'(pc_head + 16'd1));
     p.brmask[0] = bm0;
-    p.brmask[1] = bm1;
     p.brtag[0] = tag0;
-    p.brtag[1] = tag1;
     p.predict_pc[0] = pred0;
-    p.predict_pc[1] = pred1;
+    if (FETCH_W >= 2) begin
+      p.instr[LANE1] = instr_t'(32'h1000_0000 | 32'(pc_head + 16'd1));
+      p.brmask[LANE1] = bm1;
+      p.brtag[LANE1] = tag1;
+      p.predict_pc[LANE1] = pred1;
+    end
     return p;
   endfunction
 
@@ -172,41 +175,62 @@ module test_fetchq;
     rst1 = 0;
 
     // ------------------------------------------------------------------
-    // 2. Compaction of 2'b00, 2'b01, 2'b10, 2'b11 + cross-packet packing
+    // 2. Compaction + cross-packet packing + full guard
     // ------------------------------------------------------------------
-    // Push empty packet (valid=2'b00) -> ignored
+    // Push empty packet (valid='0) -> ignored
     @(negedge clk);
     push2 = 1;
-    din2 = make_pkt(16'd10, 2'b00, 5'd1, 8'hff, 8'hff, 3'd1, 3'd2, 16'd11, 16'd12);
+    din2 = make_pkt(16'd10, '0, 5'd1, 8'hff, 8'hff, 3'd1, 3'd2, 16'd11, 16'd12);
     tick();
     if (valid2 !== 2'b00 || !ready2)
-      $fatal(1, "valid=2'b00 should not enqueue: valid=%b ready=%b", valid2, ready2);
+      $fatal(1, "valid='0 should not enqueue: valid=%b ready=%b", valid2, ready2);
     checks++;
 
-    // Push lane0 only (valid=2'b01, pc=20, ftq=3)
+    // Push lane0 only (pc=20, ftq=3)
     @(negedge clk);
     push2 = 1;
-    din2 = make_pkt(16'd20, 2'b01, 5'd3, 8'b0000_0011, 8'b0000_0100, 3'd2, 3'd3, 16'd100, 16'd22);
+    din2 = make_pkt(16'd20, FETCH_W'(1), 5'd3, 8'b0000_0011, 8'b0000_0100, 3'd2, 3'd3, 16'd100, 16'd22);
     tick();
     if (valid2 !== 2'b01 || !ready2)
       $fatal(1, "After 1-instr push: expected valid=2'b01 ready=1, got valid=%b ready=%b", valid2, ready2);
     check_entry("pack_single", dout2[0], 16'd20, 16'd100, 5'd3, 8'b0000_0011, 3'd2);
 
-    // Push lane1 only (valid=2'b10, pc_head=30 -> lane1 pc=31, ftq=4) -> packs next to pc=20!
-    @(negedge clk);
-    push2 = 1;
-    din2 = make_pkt(16'd30, 2'b10, 5'd4, 8'b0000_0001, 8'b0000_0110, 3'd4, 3'd5, 16'd31, 16'd200);
-    tick();
+    if (FETCH_W >= 2) begin
+      // Push lane1 only (valid=2'b10, pc_head=30 -> lane1 pc=31, ftq=4) -> packs next to pc=20!
+      @(negedge clk);
+      push2 = 1;
+      din2 = make_pkt(16'd30, FETCH_W'(2), 5'd4, 8'b0000_0001, 8'b0000_0110, 3'd4, 3'd5, 16'd31, 16'd200);
+      tick();
+    end else begin
+      // Push 1 instr (pc=31, ftq=4) -> packs next to pc=20!
+      @(negedge clk);
+      push2 = 1;
+      din2 = make_pkt(16'd31, FETCH_W'(1), 5'd4, 8'b0000_0110, 8'h00, 3'd5, 3'd0, 16'd200, 16'd0);
+      tick();
+    end
     if (valid2 !== 2'b11 || !ready2)
       $fatal(1, "After 2nd 1-instr push: expected valid=2'b11 ready=1, got valid=%b ready=%b", valid2, ready2);
     check_entry("cross_pkt_0", dout2[0], 16'd20, 16'd100, 5'd3, 8'b0000_0011, 3'd2);
     check_entry("cross_pkt_1", dout2[1], 16'd31, 16'd200, 5'd4, 8'b0000_0110, 3'd5);
 
     // Push 2 more instructions (pc=40,41, ftq=5) -> queue now has 4 entries -> ready=0!
-    @(negedge clk);
-    push2 = 1;
-    din2 = make_pkt(16'd40, 2'b11, 5'd5, 8'b0000_1111, 8'b0001_1111, 3'd6, 3'd7, 16'd41, 16'd42);
-    tick();
+    if (FETCH_W >= 2) begin
+      @(negedge clk);
+      push2 = 1;
+      din2 = make_pkt(16'd40, FETCH_W'(3), 5'd5, 8'b0000_1111, 8'b0001_1111, 3'd6, 3'd7, 16'd41, 16'd42);
+      tick();
+    end else begin
+      @(negedge clk);
+      push2 = 1;
+      din2 = make_pkt(16'd40, FETCH_W'(1), 5'd5, 8'b0000_1111, 8'h00, 3'd6, 3'd0, 16'd41, 16'd0);
+      tick();
+      if (valid2 !== 2'b11 || !ready2)
+        $fatal(1, "At count=3 with FETCH_W=1, expected ready=1, got valid=%b ready=%b", valid2, ready2);
+      @(negedge clk);
+      push2 = 1;
+      din2 = make_pkt(16'd41, FETCH_W'(1), 5'd5, 8'b0001_1111, 8'h00, 3'd7, 3'd0, 16'd42, 16'd0);
+      tick();
+    end
     if (valid2 !== 2'b11 || ready2 !== 1'b0)
       $fatal(1, "Expected full (count=4, ready=0), got valid=%b ready=%b", valid2, ready2);
     checks++;
@@ -214,7 +238,7 @@ module test_fetchq;
     // Attempt push while full (!ready) -> must be ignored
     @(negedge clk);
     push2 = 1;
-    din2 = make_pkt(16'd99, 2'b11, 5'd9, 8'hff, 8'hff, 3'd0, 3'd0, 16'd100, 16'd101);
+    din2 = make_pkt(16'd99, {FETCH_W{1'b1}}, 5'd9, 8'hff, 8'hff, 3'd0, 3'd0, 16'd100, 16'd101);
     tick();
     if (valid2 !== 2'b11 || ready2 !== 1'b0)
       $fatal(1, "Full queue state corrupted on blocked push");
@@ -235,7 +259,7 @@ module test_fetchq;
     resolve2 = 8'b0000_0001;  // clears bit 0 on din (pc=50) and on dout (pc=40,41)
     push2 = 1;
     pop2 = 1;
-    din2 = make_pkt(16'd50, 2'b01, 5'd6, 8'b0011_0001, 8'h00, 3'd1, 3'd0, 16'd51, 16'd52);
+    din2 = make_pkt(16'd50, FETCH_W'(1), 5'd6, 8'b0011_0001, 8'h00, 3'd1, 3'd0, 16'd51, 16'd52);
     #1;
     check_entry("resolve_buf_0", dout2[0], 16'd40, 16'd41, 5'd5, 8'b0000_1100, 3'd6);
     check_entry("resolve_buf_1", dout2[1], 16'd41, 16'd42, 5'd5, 8'b0001_1100, 3'd7);
@@ -249,15 +273,17 @@ module test_fetchq;
       $fatal(1, "After simultaneous pop2+push1: expected valid=2'b01 ready=1, got valid=%b ready=%b", valid2, ready2);
     check_entry("resolve_din", dout2[0], 16'd50, 16'd51, 5'd6, 8'b0011_0000, 3'd1);
 
-    // Conservative ready check: count=1 -> push 2 -> count=3 -> free_slots=1 < FETCH_W(2) -> ready=0
-    @(negedge clk);
-    push2 = 1;
-    pop2 = 0;
-    din2 = make_pkt(16'd60, 2'b11, 5'd7, 8'h00, 8'h00, 3'd0, 3'd0, 16'd61, 16'd62);
-    tick();
-    if (valid2 !== 2'b11 || ready2 !== 1'b0)
-      $fatal(1, "Conservative ready check failed at count=3: valid=%b ready=%b", valid2, ready2);
-    checks++;
+    // Conservative ready check: count=1 -> push 2 -> count=3 -> ready=(free_slots >= FETCH_W)
+    if (FETCH_W >= 2) begin
+      @(negedge clk);
+      push2 = 1;
+      pop2 = 0;
+      din2 = make_pkt(16'd60, FETCH_W'(3), 5'd7, 8'h00, 8'h00, 3'd0, 3'd0, 16'd61, 16'd62);
+      tick();
+      if (valid2 !== 2'b11 || ready2 !== 1'b0)
+        $fatal(1, "Conservative ready check failed at count=3: valid=%b ready=%b", valid2, ready2);
+      checks++;
+    end
 
     // Flush via rst
     @(negedge clk);
@@ -275,16 +301,33 @@ module test_fetchq;
     // ------------------------------------------------------------------
     // 4. Asymmetric DISPATCH_W=3 (DISPATCH_W > FETCH_W)
     // ------------------------------------------------------------------
-    // Push 2 (pc=100,101) + Push 2 (pc=102,103) -> count=4 -> pop outputs 3 (100,101,102), leaves 1 (103)
-    @(negedge clk);
-    push3 = 1;
-    din3 = make_pkt(16'd100, 2'b11, 5'd1, 8'h01, 8'h02, 3'd0, 3'd1, 16'd101, 16'd102);
-    tick();
-    if (valid3 !== 3'b011) $fatal(1, "dut3 after 2 instrs: expected valid=3'b011, got %b", valid3);
-    @(negedge clk);
-    push3 = 1;
-    din3 = make_pkt(16'd102, 2'b11, 5'd2, 8'h03, 8'h04, 3'd2, 3'd3, 16'd103, 16'd104);
-    tick();
+    // Push 4 instrs (pc=100..103) -> count=4 -> pop outputs 3 (100,101,102), leaves 1 (103)
+    if (FETCH_W >= 2) begin
+      @(negedge clk);
+      push3 = 1;
+      din3 = make_pkt(16'd100, FETCH_W'(3), 5'd1, 8'h01, 8'h02, 3'd0, 3'd1, 16'd101, 16'd102);
+      tick();
+      if (valid3 !== 3'b011) $fatal(1, "dut3 after 2 instrs: expected valid=3'b011, got %b", valid3);
+      @(negedge clk);
+      push3 = 1;
+      din3 = make_pkt(16'd102, FETCH_W'(3), 5'd2, 8'h03, 8'h04, 3'd2, 3'd3, 16'd103, 16'd104);
+      tick();
+    end else begin
+      @(negedge clk);
+      push3 = 1;
+      din3 = make_pkt(16'd100, FETCH_W'(1), 5'd1, 8'h01, 8'h00, 3'd0, 3'd0, 16'd101, 16'd0);
+      tick();
+      @(negedge clk);
+      din3 = make_pkt(16'd101, FETCH_W'(1), 5'd1, 8'h02, 8'h00, 3'd1, 3'd0, 16'd102, 16'd0);
+      tick();
+      if (valid3 !== 3'b011) $fatal(1, "dut3 after 2 instrs: expected valid=3'b011, got %b", valid3);
+      @(negedge clk);
+      din3 = make_pkt(16'd102, FETCH_W'(1), 5'd2, 8'h03, 8'h00, 3'd2, 3'd0, 16'd103, 16'd0);
+      tick();
+      @(negedge clk);
+      din3 = make_pkt(16'd103, FETCH_W'(1), 5'd2, 8'h04, 8'h00, 3'd3, 3'd0, 16'd104, 16'd0);
+      tick();
+    end
     if (valid3 !== 3'b111) $fatal(1, "dut3 after 4 instrs: expected valid=3'b111, got %b", valid3);
     check_entry("dut3_0", dout3[0], 16'd100, 16'd101, 5'd1, 8'h01, 3'd0);
     check_entry("dut3_1", dout3[1], 16'd101, 16'd102, 5'd1, 8'h02, 3'd1);
@@ -301,12 +344,22 @@ module test_fetchq;
     check_entry("dut3_rem", dout3[0], 16'd103, 16'd104, 5'd2, 8'h04, 3'd3);
 
     // ------------------------------------------------------------------
-    // 5. Asymmetric DISPATCH_W=1 (DISPATCH_W < FETCH_W)
+    // 5. DISPATCH_W=1 (single-bank when FETCH_W=1, asymmetric when FETCH_W>1)
     // ------------------------------------------------------------------
-    @(negedge clk);
-    push1 = 1;
-    din1 = make_pkt(16'd200, 2'b11, 5'd3, 8'h05, 8'h06, 3'd4, 3'd5, 16'd201, 16'd202);
-    tick();
+    if (FETCH_W >= 2) begin
+      @(negedge clk);
+      push1 = 1;
+      din1 = make_pkt(16'd200, FETCH_W'(3), 5'd3, 8'h05, 8'h06, 3'd4, 3'd5, 16'd201, 16'd202);
+      tick();
+    end else begin
+      @(negedge clk);
+      push1 = 1;
+      din1 = make_pkt(16'd200, FETCH_W'(1), 5'd3, 8'h05, 8'h00, 3'd4, 3'd0, 16'd201, 16'd0);
+      tick();
+      @(negedge clk);
+      din1 = make_pkt(16'd201, FETCH_W'(1), 5'd3, 8'h06, 8'h00, 3'd5, 3'd0, 16'd202, 16'd0);
+      tick();
+    end
     if (valid1 !== 1'b1) $fatal(1, "dut1 after push2: expected valid=1");
     check_entry("dut1_0", dout1[0], 16'd200, 16'd201, 5'd3, 8'h05, 3'd4);
     @(negedge clk);
@@ -330,7 +383,7 @@ module test_fetchq;
     rng = 32'h1234_5678;
     for (int cyc = 0; cyc < 200; cyc++) begin
       logic do_p, do_o;
-      logic [1:0] vm;
+      logic [FETCH_W-1:0] vm;
       brmask_t rm;
       pc_t pc_h;
       ftq_idx_t fi;
@@ -341,9 +394,9 @@ module test_fetchq;
       rng = rng * 32'd1103515245 + 32'd12345;
       do_p = rng[16];
       do_o = rng[17];
-      vm   = rng[19:18];
+      vm   = rng[18 +: FETCH_W];
       rm   = rng[27:20];
-      pc_h = 16'(cyc * 2);
+      pc_h = 16'(cyc * FETCH_W);
       fi   = 5'(cyc[4:0]);
       bm0  = rng[7:0];
       bm1  = rng[15:8];

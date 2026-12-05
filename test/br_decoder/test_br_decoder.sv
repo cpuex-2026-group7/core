@@ -3,6 +3,7 @@
 
 module test_br_decoder;
   localparam int FETCH_W = frontend_pkg::FETCH_W;
+  localparam int LANE1 = (FETCH_W >= 2) ? 1 : 0;
 
   isa::instr_t instr[FETCH_W];
   types::pc_t pcs[FETCH_W];
@@ -108,19 +109,21 @@ module test_br_decoder;
       check_lane(lane, {7'b1_11_11_11, 25'b0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
     end
 
-    // Simultaneous decode across both lanes.
-    instr[0] = isa::instr_t'({5'b00101, 2'b00, 5'd2, 20'd16});   // JAL call (+16, rd=x2=ra)
-    pcs[0]   = 16'h0100;
-    instr[1] = isa::instr_t'({5'b00110, 2'b00, 5'd0, 5'd2, 15'd0}); // JALR ret (rs1=x2=ra)
-    pcs[1]   = 16'h0101;
-    #1;
-    if (brdec_resp.branch_types[0] !== frontend_pkg::BR_JAL ||
-        brdec_resp.target_pcs[0] !== 16'h0110 || !brdec_resp.call[0] || brdec_resp.ret[0] ||
-        brdec_resp.branch_types[1] !== frontend_pkg::BR_JALR ||
-        brdec_resp.target_pcs[1] !== 16'h0102 || brdec_resp.call[1] || !brdec_resp.ret[1]) begin
-      $fatal(1, "Multi-lane simultaneous decode mismatch");
+    // Simultaneous decode across both lanes (when FETCH_W >= 2).
+    if (FETCH_W >= 2) begin
+      instr[0]     = isa::instr_t'({5'b00101, 2'b00, 5'd2, 20'd16});  // JAL call (+16, rd=x2=ra)
+      pcs[0]       = 16'h0100;
+      instr[LANE1] = isa::instr_t'({5'b00110, 2'b00, 5'd0, 5'd2, 15'd0});  // JALR ret (rs1=x2=ra)
+      pcs[LANE1]   = 16'h0101;
+      #1;
+      if (brdec_resp.branch_types[0] !== frontend_pkg::BR_JAL ||
+          brdec_resp.target_pcs[0] !== 16'h0110 || !brdec_resp.call[0] || brdec_resp.ret[0] ||
+          brdec_resp.branch_types[LANE1] !== frontend_pkg::BR_JALR ||
+          brdec_resp.target_pcs[LANE1] !== 16'h0102 || brdec_resp.call[LANE1] || !brdec_resp.ret[LANE1]) begin
+        $fatal(1, "Multi-lane simultaneous decode mismatch");
+      end
+      checks++;
     end
-    checks++;
 
     $display("PASS: %0d branch decoder checks", checks);
     $finish;

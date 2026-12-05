@@ -5,7 +5,7 @@
 `define ADHOC_SINGLE_PORT_IMEM
 
 module core_top #(
-    parameter int CLK_HZ = 80_000_000,  // コアで使う周波数
+    parameter int CLK_HZ = 70_000_000,  // コアで使う周波数
     parameter bit SIM_MODE = 1'b0,  // memory用
     // Frontend
     parameter int RAS_SIZE = frontend_pkg::DEFAULT_RAS_SIZE,

@@ -116,10 +116,11 @@ module fetchq #(
         };
       end
 
-      always_comb begin : calc_r_single
+      assign data_r_addr[0] = ptr_head[IDX_WIDTH-1:0];
+
+      always_comb begin : calc_dout_single
         logic [IDX_WIDTH-1:0] ridx;
         ridx               = ptr_head[IDX_WIDTH-1:0];
-        data_r_addr[0]     = ridx;
         valid[0]           = (count > PTR_W'(0));
         dout[0].instr      = data_r_data[0].instr;
         dout[0].pc         = data_r_data[0].pc;
@@ -139,15 +140,17 @@ module fetchq #(
       always_comb begin : calc_w_en_addr_data
         for (int i = 0; i < BANK_SIZE; i++) begin
           logic [BANK_IDX_W-1:0] lane;
+          logic [FETCH_IDX_W-1:0] cidx;
           lane = BANK_IDX_W'(i) - ptr_tail_bank;
+          cidx = (FETCH_W == 1) ? '0 : lane[FETCH_IDX_W-1:0];
           if (do_push && !rst && (PTR_W'(lane) < push_cnt)) begin
             data_w_en[i] = 1'b1;
             data_w_data[i] = '{
-              instr:      compacted[lane[FETCH_IDX_W-1:0]].instr,
-              pc:         compacted[lane[FETCH_IDX_W-1:0]].pc,
-              predict_pc: compacted[lane[FETCH_IDX_W-1:0]].predict_pc,
-              ftq_idx:    compacted[lane[FETCH_IDX_W-1:0]].ftq_idx,
-              brtag:      compacted[lane[FETCH_IDX_W-1:0]].brtag
+              instr:      compacted[cidx].instr,
+              pc:         compacted[cidx].pc,
+              predict_pc: compacted[cidx].predict_pc,
+              ftq_idx:    compacted[cidx].ftq_idx,
+              brtag:      compacted[cidx].brtag
             };
           end else begin
             data_w_en[i]   = 1'b0;

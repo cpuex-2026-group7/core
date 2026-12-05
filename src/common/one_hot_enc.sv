@@ -5,13 +5,15 @@ module one_hot_enc #(
     parameter int SIZE = 64
 ) (
     input wire logic [SIZE-1:0] onehot,
-    output logic [$clog2(SIZE)-1:0] num
+    output logic [((SIZE > 1) ? $clog2(SIZE) : 1)-1:0] num
 );
+
+  localparam int IDX_W = (SIZE > 1) ? $clog2(SIZE) : 1;
 
   always_comb begin
     num = '0;
     for (int i = 0; i < SIZE; i++) begin
-      num |= {$clog2(SIZE) {onehot[i]}} & $clog2(SIZE)'(i);
+      num |= {IDX_W{onehot[i]}} & IDX_W'(i);
     end
   end
 

@@ -85,7 +85,7 @@ module rob #(
   } payload_ff_t;
 
   localparam int ROB_SIZE = ooo_types::ROB_SIZE;
-  localparam int ROW_W = $clog2(ROB_SIZE);
+  localparam int ROW_W = (ROB_SIZE > 1) ? $clog2(ROB_SIZE) : 1;
 
   logic lut_w_en[DISPATCH_W];
   logic [ROW_W-1:0] lut_w_addr[DISPATCH_W];
@@ -357,16 +357,27 @@ module rob #(
         commit_st[i]      = lut_r_data[i].is_store;
 
         if (lut_r_data[i].is_branch) begin
-          br_lane = lut_r_data[i].pc[FETCH_LANE_W-1:0] - ftq_head_pc_lsb;
-          if (lut_r_data[i].is_cond_branch) begin
-            gshare_upd_valid[br_lane] = 1'b1;
-            gshare_upd_taken[br_lane] = entries_ff[i][rob_head].br_taken;
-            ghr_cnt = ghr_cnt + GHR_SIZE_W'(1);
-            ghr_taken = (ghr_taken << 1) | FETCH_W'(entries_ff[i][rob_head].br_taken);
-          end
-          if (br_lane == ftq_head_last_br_lane) begin
+          if (FETCH_W == 1) begin
+            if (lut_r_data[i].is_cond_branch) begin
+              gshare_upd_valid[0] = 1'b1;
+              gshare_upd_taken[0] = entries_ff[i][rob_head].br_taken;
+              ghr_cnt = ghr_cnt + GHR_SIZE_W'(1);
+              ghr_taken = FETCH_W'(entries_ff[i][rob_head].br_taken);
+            end
             ftq_pop = 1'b1;
             ftq_popped = 1'b1;
+          end else begin
+            br_lane = lut_r_data[i].pc[FETCH_LANE_W-1:0] - ftq_head_pc_lsb;
+            if (lut_r_data[i].is_cond_branch) begin
+              gshare_upd_valid[br_lane] = 1'b1;
+              gshare_upd_taken[br_lane] = entries_ff[i][rob_head].br_taken;
+              ghr_cnt = ghr_cnt + GHR_SIZE_W'(1);
+              ghr_taken = (ghr_taken << 1) | FETCH_W'(entries_ff[i][rob_head].br_taken);
+            end
+            if (br_lane == ftq_head_last_br_lane) begin
+              ftq_pop = 1'b1;
+              ftq_popped = 1'b1;
+            end
           end
         end
       end
