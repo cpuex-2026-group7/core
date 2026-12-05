@@ -123,8 +123,8 @@ module multi_port_ram #(
   parameter int R = 4,
   parameter int W = 3,
   // Optional file initialization for the single-write-port configuration.
-  parameter string INIT_FILE = "",
-  parameter string INIT_FILE_PLUSARG = ""
+  parameter INIT_FILE = "",
+  parameter INIT_FILE_PLUSARG = ""
 ) (
   input wire logic clk,
   input wire logic w_en[W],
@@ -141,17 +141,26 @@ module multi_port_ram #(
     if (W == 1) begin : g_single
       (* ram_style = "distributed" *) logic [ENTRY_WIDTH-1:0] mem[SIZE];
 
+`ifdef SYNTHESIS
+      initial begin
+        for (int i = 0; i < SIZE; i++) mem[i] = '0;
+      end
+      if (INIT_FILE != "") begin : g_init_file
+        initial $readmemh(INIT_FILE, mem);
+      end
+`else
       initial begin
         string path;
         for (int i = 0; i < SIZE; i++) mem[i] = '0;
-        path = INIT_FILE;
+        path = string'(INIT_FILE);
 `ifdef VERILATOR
         if (INIT_FILE_PLUSARG != "") begin
-          void'($value$plusargs({INIT_FILE_PLUSARG, "=%s"}, path));
+          void'($value$plusargs({string'(INIT_FILE_PLUSARG), "=%s"}, path));
         end
 `endif
         if (path != "") $readmemh(path, mem);
       end
+`endif
 
       always_ff @(posedge clk) begin
         if (w_en[0]) mem[w_addr[0]] <= w_data[0];
