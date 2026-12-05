@@ -29,6 +29,7 @@
 #   synth    合成で止める（配線遅延は見積もり）。build / view で使う
 #   N        クリティカルパスをワースト N 本表示（既定 10 本）
 #   100mhz   クロックを指定（10ns とも書ける。既定 12.5ns = 80MHz）。全体は clk_wiz_core の clk_out1 と core_top の CLK_HZ に入れる
+#            全体は付けなければ launch/core_top_params.txt の CLOCK_HZ を使う。core_top のほかのパラメータもそこに書く
 #   clean    全体の合成と配置配線を強制的にやり直す
 #   strategy:<名前>        配置配線の strategy（Vivado の名前。例 Performance_Explore）。無ければ既定
 #   synth_strategy:<名前>  合成の strategy（例 Flow_PerfOptimized_high）。無ければ既定
@@ -488,7 +489,7 @@ proc sync_sources {} {
 
 # IP は xci を git に入れず（Vivado の版で形式が変わる）、src/ip/<名前>/ に今の Vivado で作る。
 # clk_wiz_core はクロックを全部作る：clk_out1 = コアと memory（UART も含む）、clk_out2 = MIG 用の 200MHz。
-# clk_out1 の CORE_MHZ は sync_ips が ::core_mhz（CLOCK の指定、無ければ 80MHz）に置き換える。
+# clk_out1 の CORE_MHZ は sync_ips が ::core_mhz（CLOCK の指定、無ければ core_top_params.txt の CLOCK_HZ、それも無ければ 80MHz）に置き換える。
 # 残りは memory の IP で、設定は memory リポジトリの ip/vivado2020_2_ips/create_ips_2020_2.tcl と同じ（版の指定だけ外している）
 set ::ip_specs {
     {clk_wiz_core clk_wiz {
@@ -908,12 +909,51 @@ proc check_strategy {run name} {
     return $name
 }
 
-# core_top の CLK_HZ（UART のボーレートなどに使う）を clk_wiz_core の clk_out1 と同じ周波数にする
-proc apply_core_clock {} {
+# 全体のビルドの設定ファイル。書けるのは CLOCK_HZ と core_top のパラメータのうち下のもの
+set ::core_params_file [file join $root_dir launch core_top_params.txt]
+set ::core_param_names {RAS_SIZE GHR_ENTRY FETCHQ_IDX_WIDTH IQ_SIZE_I IQ_SIZE_MEM IQ_SIZE_F}
+
+# 設定ファイルを読んで 名前 -> 値 の dict を返す。ファイルが無ければ空
+proc read_core_params {} {
+    set f $::core_params_file
+    set params [dict create]
+    if {![file exists $f]} { return $params }
+    set fh [open $f r]
+    fconfigure $fh -encoding utf-8
+    set lines [split [read $fh] "\n"]
+    close $fh
+    set n 0
+    foreach line $lines {
+        incr n
+        set line [string trim $line]
+        if {$line eq ""} continue
+        if {![regexp {^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)$} $line -> k v]} {
+            die "$f:$n: write as NAME = VALUE: $line"
+        }
+        if {$k eq "CLOCK_HZ"} {
+            if {![string is integer -strict $v] || $v <= 0} { die "$f:$n: CLOCK_HZ must be a positive integer: $v" }
+        } elseif {$k in $::core_param_names} {
+            if {![string is integer -strict $v]} { die "$f:$n: $k must be an integer: $v" }
+        } else {
+            die "$f:$n: unknown name $k (choose from: CLOCK_HZ [join $::core_param_names {, }])"
+        }
+        if {[dict exists $params $k]} { die "$f:$n: $k is written twice" }
+        dict set params $k $v
+    }
+    return $params
+}
+
+# core_top の generic を設定する。CLK_HZ（UART のボーレートなどに使う）は clk_wiz_core の clk_out1 と同じ周波数、
+# 残りは設定ファイルの値。変わったら合成をやり直す
+proc apply_core_params {} {
     set fs [get_filesets sources_1]
-    set want "CLK_HZ=[expr {round($::core_mhz * 1e6)}]"
-    puts "core clock: $::core_mhz MHz ($want)"
-    if {[get_property generic $fs] ne $want} {
+    set want [list "CLK_HZ=[expr {round($::core_mhz * 1e6)}]"]
+    foreach k $::core_param_names {
+        if {[dict exists $::core_params $k]} { lappend want "$k=[dict get $::core_params $k]" }
+    }
+    puts "core clock: $::core_mhz MHz"
+    puts "core_top generic: [join $want { }]"
+    if {[lsort [get_property generic $fs]] ne [lsort $want]} {
         set_property generic $want $fs
         catch {reset_run [get_runs synth_1]}
     }
@@ -1474,8 +1514,17 @@ if {!$whole && $mode in {all program ip errors}} {
 if {$synth_only && $mode in {all program}} {
     die "'synth' can't be used with '$mode' (it needs a bitstream)"
 }
-# 全体のクロック（MHz）。CLOCK を付けなければ 80MHz
-set ::core_mhz [format %.3f [expr {$whole && $period_given ? 1000.0 / $period : 80.0}]]
+# 全体の設定（launch/core_top_params.txt）。モジュール単体には使わない
+set ::core_params [dict create]
+if {$whole} { set ::core_params [read_core_params] }
+# 全体のクロック（MHz）。CLOCK を付けたらそれ、無ければ設定ファイルの CLOCK_HZ、それも無ければ 80MHz
+if {$whole && $period_given} {
+    set ::core_mhz [format %.3f [expr {1000.0 / $period}]]
+} elseif {[dict exists $::core_params CLOCK_HZ]} {
+    set ::core_mhz [format %.3f [expr {[dict get $::core_params CLOCK_HZ] / 1e6}]]
+} else {
+    set ::core_mhz 80.000
+}
 
 # ---------------------------------------------------------------
 # モジュール単位（.xpr を使わない）
@@ -1547,7 +1596,7 @@ open_project [lindex $xprs 0]
 if {$fetch} {
     sync_sources
     sync_ips
-    apply_core_clock
+    apply_core_params
     sync_constraints
     apply_project_strategies $impl_strategy $synth_strategy
 }

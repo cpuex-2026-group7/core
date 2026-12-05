@@ -106,7 +106,7 @@ make <コマンド> [対象] [オプション]
 
 | オプション | 意味 |
 | --- | --- |
-| `CLOCK=100` | クロック（`100` / `100mhz` / `10ns`）。既定は 80MHz。全体は clk_wiz_core の clk_out1 と core_top の `CLK_HZ` に入る |
+| `CLOCK=100` | クロック（`100` / `100mhz` / `10ns`）。既定は 80MHz。全体は clk_wiz_core の clk_out1 と core_top の `CLK_HZ` に入る。全体は付けなければ `launch/core_top_params.txt` の `CLOCK_HZ` を使う（core_top のほかのパラメータもそこに書く） |
 | `N=20` | クリティカルパスを何本表示するか（既定 10 本） |
 | `SYNTH=1` | view を合成までにする。全体の open は合成の結果を開く |
 | `CLEAN=1` | 全体の合成と配置配線を強制的にやり直す |
