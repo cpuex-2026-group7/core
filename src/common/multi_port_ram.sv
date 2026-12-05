@@ -143,10 +143,11 @@ module multi_port_ram #(
 
 `ifdef SYNTHESIS
       initial begin
-        for (int i = 0; i < SIZE; i++) mem[i] = '0;
-      end
-      if (INIT_FILE != "") begin : g_init_file
-        initial $readmemh(INIT_FILE, mem);
+        if (INIT_FILE == "") begin
+          for (int i = 0; i < SIZE; i++) mem[i] = '0;
+        end else begin
+          $readmemh(INIT_FILE, mem);
+        end
       end
 `else
       initial begin

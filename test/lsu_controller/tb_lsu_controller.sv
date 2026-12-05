@@ -7,7 +7,7 @@
 //   +cycles=N  ランダムテストのサイクル数（既定 300000）
 //   +seed=N    乱数の種（既定 1）
 //
-// controller が持つ状態は dc_req_ff と「次は load の番か」だけなので、LDQ / STQ の見え方は毎サイクルでたらめに作る。
+// controller が持つ状態は dc_req_ff だけなので、LDQ / STQ の見え方は毎サイクルでたらめに作る。
 // 次のサイクルの入力を決めておき、negedge で DUT に写して、1ns 待ってから出力をモデルと比べる。
 // モデルは load を head からの古い順に並べて選ぶ（RTL のポインタの回し方は使わない）。
 //
@@ -20,8 +20,8 @@
 //     fwd_ready は LDQ が作る FF で、kill と flush 以外の条件を全部含む（テストはその形で LDQ の見え方を作る）
 //   - dc_req_ff は accept されるまで保持する。load は kill_mask / flush で消し、brmask に resolve を当てる
 //     空いた（valid でない、kill された、accept された）サイクルに次を選ぶ
-//     load の番か store が無ければ load、そうでなければ store。
-//     load を出したら stq_cnt < STQ_SIZE/2 のときだけ次も load の番、store を出したら次は load の番
+//     STQ の空き（STQ_SIZE - stq_cnt）が DISPATCH_W*2 以下なら store 優先、それ以外は load 優先
+//     優先する方が無ければもう片方を出す
 //   - WB は D$ の返事（load の ack で、stale でない）が優先。無ければ forward。slow_wakeup_mem と ld_gone_to_wb も同時に出す
 //     （同じサイクルに searcher の stale_mask が当たった load も WB に出す。それは LDQ が violated にする）
 //   - ld_nack は load の返事が nack か stale のとき。store の返事はそのまま st_ack / st_nack
@@ -114,7 +114,6 @@ module tb_lsu_controller
   word_t    m_wdata;
   lsu_tag_t m_tag;
   brmask_t  m_brmask;
-  bit       m_load_turn;
   bit       m_resp_killed;  // 前のサイクルに accept と同時に kill された load がある
   lsu_tag_t m_killed_tag;
 
@@ -171,7 +170,7 @@ module tb_lsu_controller
     word_t exp_value;
     rob_idx_t exp_rob;
     int exp_gone_idx;
-    bit n_valid, n_we, n_turn;
+    bit n_valid, n_we, pri_store;
     addr_t n_addr;
     word_t n_wdata;
     lsu_tag_t n_tag;
@@ -339,7 +338,7 @@ module tb_lsu_controller
     n_wdata = m_wdata;
     n_tag = m_tag;
     n_brmask = m_brmask & ~u.resolve_mask;
-    n_turn = m_load_turn;
+    pri_store = SN - cnt <= (DISPATCH_W << 1);
     if (m_valid && !after_kill) begin
       if (do_flush && !m_we) n_flush_req++;
       else n_kill_req++;
@@ -347,7 +346,7 @@ module tb_lsu_controller
     if (acc) n_accept++;
     if (free_slot) begin
       n_valid = 1'b0;
-      if (dc_cand >= 0 && (m_load_turn || !hs.valid)) begin
+      if (dc_cand >= 0 && !(pri_store && hs.valid)) begin
         exp_ld_req = 1'b1;
         n_valid = 1'b1;
         n_we = 1'b0;
@@ -355,7 +354,6 @@ module tb_lsu_controller
         n_tag = '0;
         n_tag.ldq_idx = ldq_idx_t'(dc_cand);
         n_brmask = l[dc_cand].brmask & ~u.resolve_mask;
-        n_turn = cnt < SN / 2;
         n_ld_req++;
       end else if (hs.valid) begin
         exp_st_req = 1'b1;
@@ -367,7 +365,6 @@ module tb_lsu_controller
         n_tag.is_store = 1'b1;
         n_tag.stq_idx = hs.stq_idx;
         n_brmask = '0;
-        n_turn = 1'b1;
         n_st_req++;
         if (dc_cand >= 0) n_turn_store++;
       end
@@ -375,13 +372,13 @@ module tb_lsu_controller
       n_hold++;
     end
     if (ld_requested.valid != exp_ld_req)
-      err($sformatf("ld_requested.valid = %0b、期待値 %0b（空き %0b、load の候補 %0d、load の番 %0b、store %0b）",
-                    ld_requested.valid, exp_ld_req, free_slot, dc_cand, m_load_turn, hs.valid));
+      err($sformatf("ld_requested.valid = %0b、期待値 %0b（空き %0b、load の候補 %0d、store 優先 %0b、store %0b）",
+                    ld_requested.valid, exp_ld_req, free_slot, dc_cand, pri_store, hs.valid));
     else if (exp_ld_req && int'(ld_requested.ldq_idx) != dc_cand)
       err($sformatf("ld_requested.ldq_idx = %0d、期待値 %0d（head %0d）", ld_requested.ldq_idx, dc_cand, head));
     if (st_requested != exp_st_req)
-      err($sformatf("st_requested = %0b、期待値 %0b（空き %0b、load の候補 %0d、load の番 %0b、store %0b）", st_requested,
-                    exp_st_req, free_slot, dc_cand, m_load_turn, hs.valid));
+      err($sformatf("st_requested = %0b、期待値 %0b（空き %0b、load の候補 %0d、store 優先 %0b、store %0b）", st_requested,
+                    exp_st_req, free_slot, dc_cand, pri_store, hs.valid));
 
     // ---- WB ----
     exp_wb = 1'b0;
@@ -438,7 +435,6 @@ module tb_lsu_controller
     m_wdata = n_wdata;
     m_tag = n_tag;
     m_brmask = n_brmask;
-    m_load_turn = n_turn;
   endtask
 
   // ---------------- 本体 ----------------
@@ -465,7 +461,6 @@ module tb_lsu_controller
     m_wdata = '0;
     m_tag = '0;
     m_brmask = '0;
-    m_load_turn = 1'b1;
     m_resp_killed = 1'b0;
     m_killed_tag = '0;
     repeat (3) @(negedge clk);

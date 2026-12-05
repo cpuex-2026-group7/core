@@ -59,7 +59,7 @@ module backend_top
     .br_update_ff(tb_core_top_backend_only.br_update_ff),
     .complete_idx(tb_core_top_backend_only.complete_idx),
     .complete_st(tb_core_top_backend_only.complete_st),
-    .stq_empty(tb_core_top_backend_only.stq_empty),
+    .stq_store_done(tb_core_top_backend_only.stq_store_done),
     .load_violation(tb_core_top_backend_only.load_violation),
     .commit_ld(tb_core_top_backend_only.commit_ld),
     .commit_st(tb_core_top_backend_only.commit_st),

@@ -140,16 +140,15 @@ module lsu_controller
     end
   end
 
-  logic load_turn_ff;
-
   dc_req_t n_dc_req_ff;
-  logic n_load_turn_ff;
 
   always_comb begin
+    logic pri_store;
+
     n_dc_req_ff = dc_req_ff;
-    n_load_turn_ff = load_turn_ff;
     ld_requested = '0;
     st_requested = 1'b0;
+    pri_store = STQ_SIZE - int'(stq_cnt) <= (DISPATCH_W << 1);
 
     // loadはbr_killやflushでkill
     if (br_kill_check(dc_req_ff.brmask, br_update_ff) || (flush && !dc_req_ff.we)) begin
@@ -159,19 +158,15 @@ module lsu_controller
 
     if (!n_dc_req_ff.valid || dc_accepted) begin
       n_dc_req_ff.valid = 1'b0;
-      if (ld_req.valid && (load_turn_ff || !store_req.valid)) begin
+      if (ld_req.valid && !(pri_store && store_req.valid)) begin
         // loadをreq
         n_dc_req_ff = ld_req;
         ld_requested.valid = 1'b1;
         ld_requested.ldq_idx = ld_req.tag.ldq_idx;
-        // storeが詰まりそうでなければ次もload
-        n_load_turn_ff = stq_cnt < stq_cnt_t'(STQ_SIZE >> 1);
       end else if (store_req.valid) begin
         // storeをreq
-        n_dc_req_ff = store_req;
+        n_dc_req_ff  = store_req;
         st_requested = 1'b1;
-        // 次はload
-        n_load_turn_ff = 1'b1;
       end
     end
   end
@@ -180,10 +175,8 @@ module lsu_controller
     dc_req_ff <= n_dc_req_ff;
     if (rst) begin
       dc_req_ff.valid <= 1'b0;
-      load_turn_ff <= 1'b1;
-      resp_killed_ff <= 1'b0;
+      resp_killed_ff  <= 1'b0;
     end else begin
-      load_turn_ff   <= n_load_turn_ff;
       // 一旦コアがkillを担当
       resp_killed_ff <= dc_accepted && !dc_req_ff.we && (br_kill_check(dc_req_ff.brmask, br_update_ff) || flush);
     end

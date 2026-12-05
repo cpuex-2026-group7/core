@@ -33,7 +33,7 @@ module test_rob;
 
   complete_t wb_comp[WB_W];
   load_violation_t load_violation[DISPATCH_W];
-  logic stq_empty = 1'b1;
+  logic stq_store_done = 1'b1;
   logic commit_ld[DISPATCH_W];
   logic commit_st[DISPATCH_W];
 
@@ -98,7 +98,7 @@ module test_rob;
       .dis_stale_pdst(dis_stale_pdst),
       .wb_comp(wb_comp),
       .load_violation(load_violation),
-      .stq_empty(stq_empty),
+      .stq_store_done(stq_store_done),
       .commit_ld(commit_ld),
       .commit_st(commit_st),
       .com_mask(com_mask),
@@ -149,7 +149,7 @@ module test_rob;
 
   task automatic do_reset();
     clear_inputs();
-    stq_empty = 1'b1;
+    stq_store_done = 1'b1;
     rst = 1'b1;
     tick();
     tick();
@@ -958,11 +958,11 @@ module test_rob;
   endtask
 
   // =========================================================================
-  // 7. HALT + stq_empty gating & halted latch
+  // 7. HALT + stq_store_done gating & halted latch
   // =========================================================================
-  task automatic test_halt_and_stq_empty();
+  task automatic test_halt_and_stq_store_done();
     do_reset();
-    stq_empty = 1'b1;
+    stq_store_done = 1'b1;
 
     // Row 0: [SW, HALT]
     dis_mask = 2'b11;
@@ -981,23 +981,23 @@ module test_rob;
     tick();
     clear_inputs();
 
-    // Even with stq_empty==1, HALT must NOT commit in the same cycle as preceding SW!
+    // Even with stq_store_done==1, HALT must NOT commit in the same cycle as preceding SW!
     check_cond(com_mask === 2'b01 && commit_st[0] === 1'b1,
                "halt: SW commits alone, HALT deferred");
     check_cond(halted === 1'b0, "halt: halted==0 while SW commits");
     tick();
 
-    // Now STQ is draining the committed store (stq_empty==0) -> HALT waits
-    stq_empty = 1'b0;
+    // Now STQ is draining the committed store (stq_store_done==0) -> HALT waits
+    stq_store_done = 1'b0;
     #1;
-    check_cond(com_mask === 2'b00, "halt: waits while !stq_empty");
+    check_cond(com_mask === 2'b00, "halt: waits while !stq_store_done");
     tick();
-    check_cond(halted === 1'b0, "halt: halted still 0 while !stq_empty");
+    check_cond(halted === 1'b0, "halt: halted still 0 while !stq_store_done");
 
     // STQ becomes empty -> HALT commits alone
-    stq_empty = 1'b1;
+    stq_store_done = 1'b1;
     #1;
-    check_cond(com_mask === 2'b10, "halt: commits once oldest & stq_empty==1");
+    check_cond(com_mask === 2'b10, "halt: commits once oldest & stq_store_done==1");
     tick();
     check_cond(halted === 1'b1, "halt: halted latched to 1");
     check_cond(ready === 1'b0, "halt: ready==0 while halted");
@@ -1007,7 +1007,7 @@ module test_rob;
 
     // Also verify [HALT, NOP] in same row does not commit trailing NOP
     do_reset();
-    stq_empty = 1'b1;
+    stq_store_done = 1'b1;
     dis_mask = 2'b11;
     dis_uops[0] = mk_halt(16'h0600);
     dis_uops[1] = mk_nop(16'h0601);
@@ -1018,7 +1018,7 @@ module test_rob;
     check_cond(halted === 1'b1 && com_mask === 2'b00 && ready === 1'b0,
                "halt: halted=1 and trailing NOP never commits");
 
-    $display("PASS: 7. HALT + stq_empty gating & halted latch");
+    $display("PASS: 7. HALT + stq_store_done gating & halted latch");
   endtask
 
   initial begin
@@ -1028,7 +1028,7 @@ module test_rob;
     test_branch_resolve_and_mispredict();
     test_load_violation();
     test_ftq_gshare_ghr();
-    test_halt_and_stq_empty();
+    test_halt_and_stq_store_done();
 
     $display("PASS: test_rob (%0d checks)", checks);
     $finish;

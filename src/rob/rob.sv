@@ -32,7 +32,7 @@ module rob #(
 
     // LSU inputs / commit outputs
     input wire rob_types::load_violation_t load_violation[DISPATCH_W],
-    input wire logic stq_empty,
+    input wire logic stq_store_done,
     output logic commit_ld[DISPATCH_W],
     output logic commit_st[DISPATCH_W],
 
@@ -333,7 +333,7 @@ module rob #(
           found = 1'b1;
         end else if (lut_r_data[i].is_halt) begin
           // halt commits alone as the oldest valid instruction once STQ is empty
-          if (!any_committed && stq_empty) begin
+          if (!any_committed && stq_store_done) begin
             com_mask[i] = 1'b1;
             any_committed = 1'b1;
             halt_commit = 1'b1;

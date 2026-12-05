@@ -528,7 +528,7 @@ module tb_core_top
       @(posedge clk);
     end
 
-    // halt 後、STQ が空になり RMT コミット更新が落ち着くまで数サイクル待つ
+    // halt 後、commit 済みの store を書き終え RMT コミット更新が落ち着くまで数サイクル待つ
     repeat (5) @(posedge clk);
     monitor_en = 1'b0;
 
@@ -536,8 +536,8 @@ module tb_core_top
       if (!ref_halted) begin
         fail_msg($sformatf("DUT は halted したが Golden は halt 未到達 (ref_pc=0x%04h)", ref_pc));
       end
-      if (!dut.stq_empty) begin
-        fail_msg("halt 後も STQ が空でない");
+      if (!dut.stq_store_done) begin
+        fail_msg("halt 後も commit 済みの store を書き終えていない");
       end
     end
 
