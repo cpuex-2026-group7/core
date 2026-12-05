@@ -9,6 +9,8 @@ module test_frontend;
 
   localparam int FETCH_W = frontend_pkg::FETCH_W;
   localparam int DISPATCH_W = ooo_types::DISPATCH_W;
+  localparam int EXP_SEQ_W = (FETCH_W < DISPATCH_W) ? FETCH_W : DISPATCH_W;
+  localparam int GHR_SIZE_W = $clog2(FETCH_W + 1);
   localparam int FETCHQ_IDX_W = 2;  // 4 instruction entries for easy full-stall testing
 
   logic clk = 0;
@@ -152,13 +154,17 @@ module test_frontend;
     end else begin
       cycle++;
       if (!reset_pc_checked && |reset_fetchq_valid) begin
-        if (reset_fetchq_valid !== 2'b11 ||
-            reset_fetchq_dout[0].pc !== 16'd64 ||
-            reset_fetchq_dout[1].pc !== 16'd65 ||
-            reset_fetchq_dout[0].instr !== instr_t'(marker(64)) ||
-            reset_fetchq_dout[1].instr !== instr_t'(marker(65))) begin
-          $fatal(1, "Nonzero RESET_PC mismatch: valid=%b pc0=%0d pc1=%0d",
-                 reset_fetchq_valid, reset_fetchq_dout[0].pc, reset_fetchq_dout[1].pc);
+        logic [DISPATCH_W-1:0] exp_rst_valid;
+        exp_rst_valid = (DISPATCH_W'(1) << EXP_SEQ_W) - DISPATCH_W'(1);
+        if (reset_fetchq_valid !== exp_rst_valid) begin
+          $fatal(1, "Nonzero RESET_PC valid mismatch: got=%b exp=%b",
+                 reset_fetchq_valid, exp_rst_valid);
+        end
+        for (int i = 0; i < EXP_SEQ_W; i++) begin
+          if (reset_fetchq_dout[i].pc !== (16'd64 + pc_t'(i)) ||
+              reset_fetchq_dout[i].instr !== instr_t'(marker(64 + i))) begin
+            $fatal(1, "Nonzero RESET_PC mismatch lane %0d: pc=%0d", i, reset_fetchq_dout[i].pc);
+          end
         end
         reset_pc_checked = 1;
         checks++;
@@ -220,9 +226,12 @@ module test_frontend;
       u_reset_i_mem.u_ram.g_single.mem[i] = marker(i);
     end
     repeat (2) tick();
-    if (fetch_pcs[0] !== 16'd0 || fetch_pcs[1] !== 16'd1 || dut.valid_F1 !== 1'b0)
-      $fatal(1, "Bad reset state: fetch_pcs={%0d,%0d} valid_F1=%b",
-             fetch_pcs[0], fetch_pcs[1], dut.valid_F1);
+    for (int i = 0; i < FETCH_W; i++) begin
+      if (fetch_pcs[i] !== pc_t'(i))
+        $fatal(1, "Bad reset state: fetch_pcs[%0d]=%0d", i, fetch_pcs[i]);
+    end
+    if (dut.valid_F1 !== 1'b0)
+      $fatal(1, "Bad reset state: valid_F1=%b", dut.valid_F1);
     @(negedge clk);
     rst = 0;
   endtask
@@ -268,37 +277,40 @@ module test_frontend;
     logic [15:0] ghr_before;
 
     // ------------------------------------------------------------------
-    // 1. Reset vectors & 2-way sequential fetch (0 bubbles)
+    // 1. Reset vectors & sequential fetch (0 bubbles)
     // ------------------------------------------------------------------
     reset_all();
-    repeat (8) tick();
+    repeat (10) tick();
     if (!reset_pc_checked) $fatal(1, "Nonzero RESET_PC was not observed");
     if (popped_group_sizes.size() < 5) $fatal(1, "Sequential fetch made too few groups");
     for (int g = 0; g < 5; g++) begin
-      if (popped_group_sizes[g] != 2)
-        $fatal(1, "seq group[%0d]: expected 2 instrs, got %0d", g, popped_group_sizes[g]);
-      check_instr("seq_0", g * 2, pc_t'(g * 2));
-      check_instr("seq_1", g * 2 + 1, pc_t'(g * 2 + 1));
-      if (popped_instrs[g * 2].predict_pc !== pc_t'(g * 2 + 1) ||
-          popped_instrs[g * 2 + 1].predict_pc !== pc_t'(g * 2 + 2))
-        $fatal(1, "seq[%0d]: bad predict_pc", g);
+      if (popped_group_sizes[g] != EXP_SEQ_W)
+        $fatal(1, "seq group[%0d]: expected %0d instrs, got %0d",
+               g, EXP_SEQ_W, popped_group_sizes[g]);
+      for (int k = 0; k < EXP_SEQ_W; k++) begin
+        int idx;
+        idx = g * EXP_SEQ_W + k;
+        check_instr("seq", idx, pc_t'(idx));
+        if (popped_instrs[idx].predict_pc !== pc_t'(idx + 1))
+          $fatal(1, "seq[%0d]: bad predict_pc", idx);
+      end
       if (g > 0 && popped_group_cycles[g] != popped_group_cycles[g - 1] + 1)
         $fatal(1, "seq[%0d]: unexpected bubble (%0d -> %0d)",
                g, popped_group_cycles[g - 1], popped_group_cycles[g]);
     end
-    $display("PASS: 1. reset vectors and 0-bubble 2-way sequential fetch");
+    $display("PASS: 1. reset vectors and 0-bubble %0d-way sequential fetch", FETCH_W);
 
     // ------------------------------------------------------------------
     // 2. Lane 0 & Lane 1 JAL, F0 squash (no wrong-path), cross-packet packing, and no brtag leak
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]   = enc_jal(100);  // lane 0 -> 100 (1 valid instr)
-    u_i_mem.u_ram.g_single.mem[101] = enc_jal(50);   // lane 1 -> 151 (2 valid instrs: 100, 101)
+    u_i_mem.u_ram.g_single.mem[0]   = enc_jal(100);  // PC 0 -> 100
+    u_i_mem.u_ram.g_single.mem[101] = enc_jal(50);   // PC 101 -> 151
     // Chain 10 JALs from 151 -> 161 -> ... -> 251 (more than MAX_BR=8!)
     for (int k = 0; k < 10; k++) begin
       u_i_mem.u_ram.g_single.mem[151 + k * 10] = enc_jal(10);
     end
-    repeat (35) tick();
+    repeat (45) tick();
     check_instr("jal0", 0, 16'd0);
     if (popped_instrs[0].predict_pc !== 16'd100) $fatal(1, "jal0 predict_pc mismatch");
     check_instr("jal1_0", 1, 16'd100);
@@ -312,18 +324,18 @@ module test_frontend;
     if (dut.u_brtag_mng.brtag_freelist !== 8'hff)
       $fatal(1, "JAL leaked brtag: freelist=%b", dut.u_brtag_mng.brtag_freelist);
 
-    // Cross-packet packing verification: stall pop while 1-instr JAL (PC 0) + 2-instr (PC 100, 101) enqueue
+    // Cross-packet packing verification: stall pop while JAL (PC 0) + (PC 100, 101) enqueue
     reset_all();
     u_i_mem.u_ram.g_single.mem[0] = enc_jal(100);
     @(negedge clk);
     fetchq_pop = 0;
-    repeat (5) tick();  // PC 0 (1 instr) + PC 100,101 (2 instrs) buffered -> 3 entries in fetchq
+    repeat (8) tick();  // PC 0 + PC 100,101 buffered -> >=3 entries in fetchq
     if (fetchq_valid !== 2'b11 || fetchq_dout[0].pc !== 16'd0 || fetchq_dout[1].pc !== 16'd100)
       $fatal(1, "Cross-packet packing failed: valid=%b pc0=%0d pc1=%0d",
              fetchq_valid, fetchq_dout[0].pc, fetchq_dout[1].pc);
     @(negedge clk);
     fetchq_pop = 1;
-    repeat (4) tick();
+    repeat (5) tick();
     check_instr("pack_0", 0, 16'd0);
     check_instr("pack_1", 1, 16'd100);
     check_instr("pack_2", 2, 16'd101);
@@ -340,7 +352,7 @@ module test_frontend;
     u_i_mem.u_ram.g_single.mem[1]  = enc_jal(19, 5'd2);            // JAL ra, +19 -> target 20, push return PC=2
     u_i_mem.u_ram.g_single.mem[20] = enc_jalr(5'd0, 5'd2, 2'b10);  // LW-like (id=10, rs1=ra) -> NOT ret
     u_i_mem.u_ram.g_single.mem[21] = enc_jalr(5'd0, 5'd2, 2'b00);  // RET -> pops 2
-    repeat (12) tick();
+    repeat (16) tick();
     check_instr("ras_call_0", 0, 16'd0);
     check_instr("ras_call_1", 1, 16'd1);
     check_instr("ras_ret_0",  2, 16'd20);
@@ -350,13 +362,13 @@ module test_frontend;
     check_instr("ras_returned_0", 4, 16'd2);
     check_instr("ras_returned_1", 5, 16'd3);
 
-    // RAS rollback test: call pushes 1, then [BEQ(NT), JAL call(+40)] pushes 22; ber on BEQ restores RAS top=1
+    // RAS rollback test: call pushes 1, then BEQ(NT) + JAL call(+39) pushes 22; ber on BEQ restores RAS top=1
     reset_all();
     u_i_mem.u_ram.g_single.mem[0]   = enc_jal(20, 5'd2);            // call -> 20, push 1
-    u_i_mem.u_ram.g_single.mem[20]  = enc_branch(80);               // lane 0 BEQ (predicted NT)
-    u_i_mem.u_ram.g_single.mem[21]  = enc_jal(39, 5'd2);            // lane 1 speculative call -> 60, push 22
+    u_i_mem.u_ram.g_single.mem[20]  = enc_branch(80);               // BEQ (predicted NT)
+    u_i_mem.u_ram.g_single.mem[21]  = enc_jal(39, 5'd2);            // speculative call -> 60, push 22
     u_i_mem.u_ram.g_single.mem[100] = enc_jalr(5'd0, 5'd2, 2'b00);  // RET -> must predict 1 after rollback!
-    repeat (7) tick();
+    repeat (10) tick();
     check_instr("ras_rb_call",   0, 16'd0);
     check_instr("ras_rb_spec_0", 1, 16'd20);
     check_instr("ras_rb_spec_1", 2, 16'd21);
@@ -368,7 +380,7 @@ module test_frontend;
     pulse_ber(t0, f0, 1'b1, 16'd100);
     if (dut.ras_target !== 16'd1)
       $fatal(1, "RAS did not roll back to 1 after ber, got %0d", dut.ras_target);
-    repeat (7) tick();
+    repeat (10) tick();
     check_instr("ras_rb_ret",     base, 16'd100);
     if (popped_instrs[base].predict_pc !== 16'd1)
       $fatal(1, "Post-rollback RET predicted %0d, expected 1", popped_instrs[base].predict_pc);
@@ -377,11 +389,11 @@ module test_frontend;
     $display("PASS: 3. RAS call/ret (PC+1), ADDI/LW guard, and RAS rollback on ber");
 
     // ------------------------------------------------------------------
-    // 4. Conditional branch (trailing NT, 2-branch packet), GHR recovery, GShare hysteresis via FTQ head
+    // 4. Conditional branch (trailing NT, 2-branch recovery), GHR recovery, GShare hysteresis via FTQ head
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[1] = enc_branch(40);  // trailing lane 1 BEQ (initial GShare 01 -> NT)
-    repeat (6) tick();
+    u_i_mem.u_ram.g_single.mem[1] = enc_branch(40);  // BEQ at PC 1 (initial GShare 01 -> NT)
+    repeat (8) tick();
     check_instr("trail_nt_0", 0, 16'd0);
     check_instr("trail_nt_1", 1, 16'd1);
     if (popped_instrs[1].predict_pc !== 16'd2)
@@ -390,15 +402,15 @@ module test_frontend;
     check_instr("trail_nt_3", 3, 16'd3);
     if (dut.ghr !== 16'd0) $fatal(1, "GHR after 1 NT branch expected 0, got %h", dut.ghr);
 
-    // Train lane 1 of FTQ head (PC 0) as TAKEN (01 -> 11), verify lane 0 stays 01 (not polluted)
+    // Train the lane of PC 1 in FTQ head as TAKEN (01 -> 11)
     @(negedge clk);
-    gshare_upd_valid = 2'b10;
-    gshare_upd_taken = 2'b10;
+    gshare_upd_valid = FETCH_W'(1) << (1 % FETCH_W);
+    gshare_upd_taken = FETCH_W'(1) << (1 % FETCH_W);
     ftq_pop = 1'b1;
     tick();
     @(negedge clk);
-    gshare_upd_valid = 2'b00;
-    gshare_upd_taken = 2'b00;
+    gshare_upd_valid = '0;
+    gshare_upd_taken = '0;
     ftq_pop = 1'b0;
 
     // Flush back to PC 0 via excp so GHR resets to ghr_commited=0 (same gshare_idx)
@@ -409,33 +421,33 @@ module test_frontend;
     @(negedge clk);
     excp = 1'b0;
     base = popped_instrs.size();
-    repeat (7) tick();
+    repeat (10) tick();
     check_instr("trained_taken_0", base, 16'd0);
     check_instr("trained_taken_1", base + 1, 16'd1);
     if (popped_instrs[base + 1].predict_pc !== 16'd41)
-      $fatal(1, "Trained GShare lane 1 did not predict taken 41 (got %0d)",
+      $fatal(1, "Trained GShare did not predict taken 41 (got %0d)",
              popped_instrs[base + 1].predict_pc);
     check_instr("trained_taken_2", base + 2, 16'd41);
     check_instr("trained_taken_3", base + 3, 16'd42);
     if (dut.ghr !== 16'h0001)
-      $fatal(1, "GHR after 1 taken lane-1 branch expected 1, got %h", dut.ghr);
+      $fatal(1, "GHR after 1 taken branch expected 1, got %h", dut.ghr);
 
-    // Two conditional branches in one packet: verify per-lane GHR snapshot & recovery
+    // Two conditional branches (same packet when FETCH_W>=2, consecutive packets when FETCH_W==1)
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_branch(30);  // lane 0 BEQ (NT)
-    u_i_mem.u_ram.g_single.mem[1] = enc_branch(50);  // lane 1 BEQ (NT)
-    u_i_mem.u_ram.g_single.mem[2] = enc_branch(70);  // next packet BEQ (NT)
-    repeat (5) tick();
+    u_i_mem.u_ram.g_single.mem[0] = enc_branch(30);  // BEQ 0 (NT)
+    u_i_mem.u_ram.g_single.mem[1] = enc_branch(50);  // BEQ 1 (NT)
+    u_i_mem.u_ram.g_single.mem[2] = enc_branch(70);  // BEQ 2 (NT)
+    repeat (8) tick();
     check_instr("two_br_0", 0, 16'd0);
     check_instr("two_br_1", 1, 16'd1);
     t0 = popped_instrs[0].brtag;
     t1 = popped_instrs[1].brtag;
-    f0 = popped_instrs[0].ftq_idx;
-    if (t0 === t1) $fatal(1, "Two branches in one packet got identical brtag %0d", t0);
-    // Recover lane 1 (taken=1): lane 0 was NT (0), lane 1 actually T (1) -> GHR = ...01
+    f0 = popped_instrs[1].ftq_idx;
+    if (t0 === t1) $fatal(1, "Two branches got identical brtag %0d", t0);
+    // Recover branch 1 (taken=1): branch 0 was NT (0), branch 1 actually T (1) -> GHR = ...01
     pulse_ber(t1, f0, 1'b1, 16'd51);
     if (dut.ghr !== 16'h0001)
-      $fatal(1, "GHR recovery for lane-1 branch expected 0001, got %h", dut.ghr);
+      $fatal(1, "GHR recovery for 2nd branch expected 0001, got %h", dut.ghr);
     $display("PASS: 4. trailing NT branch, GShare FTQ-head training, and 2-branch GHR recovery");
 
     // ------------------------------------------------------------------
@@ -445,7 +457,7 @@ module test_frontend;
     u_i_mem.u_ram.g_single.mem[0]  = enc_branch(10);               // BEQ at PC 0
     u_i_mem.u_ram.g_single.mem[10] = enc_jalr(5'd0, 5'd2, 2'b00);  // ret at PC 10 (rs1=x2=ra)
     u_i_mem.u_ram.g_single.mem[30] = enc_jalr(5'd0, 5'd3, 2'b00);  // non-ret JALR at PC 30
-    repeat (5) tick();
+    repeat (7) tick();
     check_instr("btb_beq", 0, 16'd0);
     // Mispredict BEQ -> redirect to PC 10 (ret); BTB[0] MUST stay invalid
     pulse_ber(popped_instrs[0].brtag, popped_instrs[0].ftq_idx, 1'b1, 16'd10);
@@ -453,7 +465,7 @@ module test_frontend;
       $fatal(1, "BEQ mispredict polluted BTB[0]");
 
     base = popped_instrs.size();
-    repeat (5) tick();
+    repeat (7) tick();
     check_instr("btb_ret", base, 16'd10);
     // Mispredict ret -> redirect to PC 30 (non-ret JALR); BTB[10] MUST stay invalid
     pulse_ber(popped_instrs[base].brtag, popped_instrs[base].ftq_idx, 1'b1, 16'd30);
@@ -461,7 +473,7 @@ module test_frontend;
       $fatal(1, "RET mispredict polluted BTB[10]");
 
     base = popped_instrs.size();
-    repeat (5) tick();
+    repeat (7) tick();
     check_instr("btb_jalr_cold_0", base, 16'd30);  // BTB miss -> sequential fallback
     check_instr("btb_jalr_cold_1", base + 1, 16'd31);
     if (popped_instrs[base].predict_pc !== 16'd31)
@@ -481,7 +493,7 @@ module test_frontend;
     @(negedge clk);
     excp = 1'b0;
     base = popped_instrs.size();
-    repeat (7) tick();
+    repeat (10) tick();
     check_instr("btb_jalr_warm",     base, 16'd30);
     if (popped_instrs[base].predict_pc !== 16'd80)
       $fatal(1, "Warm non-ret JALR predicted %0d, expected 80", popped_instrs[base].predict_pc);
@@ -490,12 +502,12 @@ module test_frontend;
     $display("PASS: 5. BTB selective training (non-ret JALR only) and warm hit");
 
     // ------------------------------------------------------------------
-    // 6. Stalls: req_stall, fetchq full, and brtag 1-free with 2 branches
+    // 6. Stalls: req_stall and brtag exhaustion stall
     // ------------------------------------------------------------------
     reset_all();
     u_i_mem.u_ram.g_single.mem[2] = enc_branch(20);
     u_i_mem.u_ram.g_single.mem[3] = enc_jal(40, 5'd2);  // call at PC 3 (rd=x2=ra)
-    repeat (2) tick();  // {0,1} fired; {2,3} now in F1
+    repeat ((FETCH_W == 1) ? 3 : 2) tick();  // PC 2 now at pcs_F1[0]
     @(negedge clk);
     req_stall = 1'b1;
     ghr_before = dut.ghr;
@@ -507,7 +519,7 @@ module test_frontend;
     end
     @(negedge clk);
     req_stall = 1'b0;
-    repeat (6) tick();
+    repeat (10) tick();
     check_instr("stall_0", 0, 16'd0);
     check_instr("stall_1", 1, 16'd1);
     check_instr("stall_2", 2, 16'd2);
@@ -517,30 +529,49 @@ module test_frontend;
     if (dut.ras_target !== 16'd4)
       $fatal(1, "Call after req_stall pushed %0d, expected 4", dut.ras_target);
 
-    // brtag 1-free with 2-branch packet: fill 7 tags (PC 0..6), then PC 8,9 = [BEQ, BEQ]
-    reset_all();
-    for (int i = 0; i < 7; i++) u_i_mem.u_ram.g_single.mem[i] = enc_branch(100);
-    u_i_mem.u_ram.g_single.mem[8] = enc_branch(100);
-    u_i_mem.u_ram.g_single.mem[9] = enc_branch(100);
-    repeat (10) tick();
-    // 7 tags allocated (7 branches in PC 0..6, PC 7 is non-branch) -> 1 tag left; {8,9} must stall!
-    if (!dut.frontend_stall || dut.pcs_F1[0] !== 16'd8 || $countones(dut.u_brtag_mng.brtag_freelist) !== 1)
-      $fatal(1, "Expected 2-branch packet at PC 8 to stall with 1 free brtag (stall=%b pc=%0d free=%b)",
-             dut.frontend_stall, dut.pcs_F1[0], dut.u_brtag_mng.brtag_freelist);
-    base = popped_instrs.size();
-    // Resolve 1 older tag -> 2 free tags -> {8,9} must now fire!
-    @(negedge clk);
-    br_update = '0;
-    br_update.resolve_mask = 8'b0000_0001;
-    tick();
-    @(negedge clk);
-    br_update = '0;
-    repeat (4) tick();
-    check_instr("brtag_2br_unblocked_0", base, 16'd8);
-    check_instr("brtag_2br_unblocked_1", base + 1, 16'd9);
-    if (popped_instrs[base].brtag === popped_instrs[base + 1].brtag)
-      $fatal(1, "2-branch packet after unblock got duplicate tags");
-    $display("PASS: 6. req_stall hold and brtag 1-free stall on 2-branch packet");
+    if (FETCH_W >= 2) begin
+      // brtag 1-free with 2-branch packet: fill 7 tags (PC 0..6), then PC 8,9 = [BEQ, BEQ]
+      reset_all();
+      for (int i = 0; i < 7; i++) u_i_mem.u_ram.g_single.mem[i] = enc_branch(100);
+      u_i_mem.u_ram.g_single.mem[8] = enc_branch(100);
+      u_i_mem.u_ram.g_single.mem[9] = enc_branch(100);
+      repeat (10) tick();
+      // 7 tags allocated (7 branches in PC 0..6, PC 7 is non-branch) -> 1 tag left; {8,9} must stall!
+      if (!dut.frontend_stall || dut.pcs_F1[0] !== 16'd8 || $countones(dut.u_brtag_mng.brtag_freelist) !== 1)
+        $fatal(1, "Expected 2-branch packet at PC 8 to stall with 1 free brtag (stall=%b pc=%0d free=%b)",
+               dut.frontend_stall, dut.pcs_F1[0], dut.u_brtag_mng.brtag_freelist);
+      base = popped_instrs.size();
+      // Resolve 1 older tag -> 2 free tags -> {8,9} must now fire!
+      @(negedge clk);
+      br_update = '0;
+      br_update.resolve_mask = 8'b0000_0001;
+      tick();
+      @(negedge clk);
+      br_update = '0;
+      repeat (4) tick();
+      check_instr("brtag_2br_unblocked_0", base, 16'd8);
+      check_instr("brtag_2br_unblocked_1", base + 1, 16'd9);
+      if (popped_instrs[base].brtag === popped_instrs[base + 1].brtag)
+        $fatal(1, "2-branch packet after unblock got duplicate tags");
+    end else begin
+      // brtag 0-free with 1-way fetch: fill all 8 tags (PC 0..7), then PC 8 = BEQ must stall!
+      reset_all();
+      for (int i = 0; i < 9; i++) u_i_mem.u_ram.g_single.mem[i] = enc_branch(100);
+      repeat (14) tick();
+      if (!dut.frontend_stall || dut.pcs_F1[0] !== 16'd8 || dut.u_brtag_mng.brtag_freelist !== 8'h00)
+        $fatal(1, "Expected branch at PC 8 to stall with 0 free brtag (stall=%b pc=%0d free=%b)",
+               dut.frontend_stall, dut.pcs_F1[0], dut.u_brtag_mng.brtag_freelist);
+      base = popped_instrs.size();
+      @(negedge clk);
+      br_update = '0;
+      br_update.resolve_mask = 8'b0000_0001;
+      tick();
+      @(negedge clk);
+      br_update = '0;
+      repeat (4) tick();
+      check_instr("brtag_1br_unblocked", base, 16'd8);
+    end
+    $display("PASS: 6. req_stall hold and brtag exhaustion stall");
 
     // ------------------------------------------------------------------
     // 7. resolve_mask updates fetchq buffered entries + same-cycle pop + kill_mask younger tag reclaim
@@ -550,7 +581,7 @@ module test_frontend;
     u_i_mem.u_ram.g_single.mem[2] = enc_branch(60);  // tag 1 (depends on tag 0)
     @(negedge clk);
     fetchq_pop = 0;  // hold instructions inside fetchq (4 entries: PC 0,1,2,3)
-    repeat (4) tick();
+    repeat (8) tick();
     // Resolve tag 0 while instructions wait in fetchq
     @(negedge clk);
     br_update = '0;
@@ -560,7 +591,7 @@ module test_frontend;
     br_update = '0;
     fetchq_pop = 1;
     base = popped_instrs.size();
-    repeat (4) tick();
+    repeat (6) tick();
     // Buffered PC 2,3 and subsequent PC 4 must have bit 0 cleared in brmask!
     if ((popped_instrs[base + 2].brmask & 8'b0000_0001) !== 8'b0 ||
         (popped_instrs[base + 3].brmask & 8'b0000_0001) !== 8'b0 ||
@@ -572,7 +603,7 @@ module test_frontend;
     u_i_mem.u_ram.g_single.mem[0] = enc_branch(50);  // tag 0
     u_i_mem.u_ram.g_single.mem[2] = enc_branch(60);  // tag 1 (brmask has bit 0)
     u_i_mem.u_ram.g_single.mem[4] = enc_branch(70);  // tag 2 (brmask has bits 0,1)
-    repeat (5) tick();
+    repeat (8) tick();
     if ($countones(dut.u_brtag_mng.brtag_freelist) !== 5)
       $fatal(1, "Expected 3 allocated tags (5 free), got %b", dut.u_brtag_mng.brtag_freelist);
     pulse_ber(popped_instrs[0].brtag, popped_instrs[0].ftq_idx, 1'b1, 16'd50);
@@ -587,7 +618,7 @@ module test_frontend;
     u_i_mem.u_ram.g_single.mem[0] = enc_branch(50);
     @(negedge clk);
     fetchq_pop = 0;  // fill fetchq completely (4 instruction entries)
-    repeat (8) tick();
+    repeat (10) tick();
     if (!dut.frontend_stall || dut.fetchq_ready)
       $fatal(1, "Expected full fetchq stall");
     base = popped_instrs.size();
@@ -595,7 +626,7 @@ module test_frontend;
     if (fetchq_valid !== '0) $fatal(1, "ber did not flush fetchq: valid=%b", fetchq_valid);
     @(negedge clk);
     fetchq_pop = 1;
-    repeat (5) tick();
+    repeat (7) tick();
     check_instr("ber_override_0", base, 16'd120);
     check_instr("ber_override_1", base + 1, 16'd121);
 
@@ -604,11 +635,11 @@ module test_frontend;
     u_i_mem.u_ram.g_single.mem[0] = enc_jalr(5'd0, 5'd3, 2'b00);  // non-ret JALR -> tag 0
     // Set committed GHR = 16'h0001
     @(negedge clk);
-    ghr_push_comm = '{size: 2'd1, taken: 2'b01};
+    ghr_push_comm = '{size: GHR_SIZE_W'(1), taken: FETCH_W'(1)};
     tick();
     @(negedge clk);
     ghr_push_comm = '0;
-    repeat (4) tick();
+    repeat (5) tick();
     base = popped_instrs.size();
     @(negedge clk);
     excp = 1'b1;
@@ -629,7 +660,7 @@ module test_frontend;
       $fatal(1, "excp > ber flush/restore failed: fq=%b fl=%b ftq=%0d/%0d ghr=%h btb=%b",
              fetchq_valid, dut.u_brtag_mng.brtag_freelist,
              dut.u_ftq.ptr_head, dut.u_ftq.ptr_tail, dut.ghr, dut.u_btb.btb_entry[0].valid);
-    repeat (5) tick();
+    repeat (7) tick();
     check_instr("excp_wins_0", base, 16'd200);
     check_instr("excp_wins_1", base + 1, 16'd201);
     $display("PASS: 8. ber stall override and excp > ber full recovery");

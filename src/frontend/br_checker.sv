@@ -27,9 +27,6 @@ module br_checker (
   logic [FETCH_W-1:0] do_branch;
   logic [FETCH_W-1:0] is_branch;
   logic [FETCH_W-1:0] is_cond_branch;
-  logic [$clog2(FETCH_W)-1:0] bidx;
-
-  assign instr_valid = valid ? ('1 >> (FETCH_W - bidx - 1)) : '0;
 
   always_comb begin : calc_do_branch
     for (int i = 0; i < FETCH_W; i++) begin
@@ -71,15 +68,31 @@ module br_checker (
     end
   end
 
-  always_comb begin : calc_bidx
-    bidx = $clog2(FETCH_W)'(FETCH_W - 1);
-    for (int i = FETCH_W - 1; i >= 0; i--) begin
-      if (do_branch[i]) bidx = $clog2(FETCH_W)'(i);
-    end
-  end
+  generate
+    if (FETCH_W == 1) begin : gen_single_fetch
+      assign instr_valid[0] = valid;
+      assign branch_taken   = valid && do_branch[0];
+      assign target_pc      = branch_taken ? predict_pcs[0] : pc_seq;
+    end else begin : gen_multi_fetch
+      frontend_pkg::fetch_lane_t bidx;
 
-  assign branch_taken = valid && do_branch[bidx];
-  assign target_pc = branch_taken ? predict_pcs[bidx] : pc_seq;
+      always_comb begin : calc_bidx
+        bidx = frontend_pkg::fetch_lane_t'(FETCH_W - 1);
+        for (int i = FETCH_W - 1; i >= 0; i--) begin
+          if (do_branch[i]) bidx = frontend_pkg::fetch_lane_t'(i);
+        end
+      end
+
+      always_comb begin : calc_instr_valid
+        for (int i = 0; i < FETCH_W; i++) begin
+          instr_valid[i] = valid && (frontend_pkg::fetch_lane_t'(i) <= bidx);
+        end
+      end
+
+      assign branch_taken = valid && do_branch[bidx];
+      assign target_pc    = branch_taken ? predict_pcs[bidx] : pc_seq;
+    end
+  endgenerate
 
   always_comb begin : calc_takens
     for (int i = 0; i < FETCH_W; i++) begin

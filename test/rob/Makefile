@@ -11,6 +11,7 @@ RTL := $(ROOT_DIR)/src/defs/types.sv \
        $(ROOT_DIR)/src/defs/uop_types.sv \
        $(ROOT_DIR)/src/backend/defs/rob_types.sv \
        $(ROOT_DIR)/src/frontend/ftq.sv \
+       $(ROOT_DIR)/src/common/multi_port_ram.sv \
        $(ROOT_DIR)/src/rob/rob.sv
 SOURCES := $(RTL) $(TEST_DIR)/test_rob.sv
 EXE := $(BUILD_DIR)/Vtest_rob

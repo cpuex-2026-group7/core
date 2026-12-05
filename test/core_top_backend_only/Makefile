@@ -53,7 +53,7 @@ PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) 
         $(addprefix $(RTL_DIR)/backend/defs/,back_types.sv iq_types.sv rr_types.sv ex_types.sv rob_types.sv lsu_types.sv) \
         $(TEST_DIR)/models/tb_core_top_backend_only_pkg.sv \
         $(MEM_DIR)/memory/dram/master_fifo_slave.sv
-MODS := core_top async_to_sync \
+MODS := core_top async_to_sync seven_seg \
         find_empty_slot multi_port_ram age_matrix selector iq_core iq_i iq_mem iq_f iq_top \
         rf_top \
         ex_top \

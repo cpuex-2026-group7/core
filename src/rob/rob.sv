@@ -65,7 +65,51 @@ module rob #(
   ooo_types::rob_row_t rob_head, rob_head_next;
   ooo_types::rob_row_t rob_tail, rob_tail_next;
 
-  rob_types::rob_entry_t entries[DISPATCH_W][ooo_types::ROB_SIZE];
+  typedef struct packed {
+    types::pc_t pc;
+    ooo_types::preg_t rd;
+    types::rf_idx_t ldst;
+    ooo_types::preg_t stale_pdst;
+    logic is_load;
+    logic is_store;
+    logic is_branch;
+    logic is_cond_branch;
+    logic is_halt;
+  } payload_lutram_t;
+
+  typedef struct packed {
+    logic valid;
+    logic busy;
+    ooo_types::brmask_t brmask;
+    logic br_taken;
+  } payload_ff_t;
+
+  localparam int ROB_SIZE = ooo_types::ROB_SIZE;
+  localparam int ROW_W = (ROB_SIZE > 1) ? $clog2(ROB_SIZE) : 1;
+
+  logic lut_w_en[DISPATCH_W];
+  logic [ROW_W-1:0] lut_w_addr[DISPATCH_W];
+  payload_lutram_t lut_w_data[DISPATCH_W];
+  logic [ROW_W-1:0] lut_r_addr[DISPATCH_W];
+  payload_lutram_t lut_r_data[DISPATCH_W];
+
+  //rob_types::rob_entry_t entries[DISPATCH_W][ooo_types::ROB_SIZE];
+  generate
+    for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_entries
+      lutram_1r1w #(
+        .SIZE(ROB_SIZE),
+        .ENTRY_WIDTH($bits(payload_lutram_t))
+      ) u_entries_lutram (
+        .clk(clk),
+        .w_en(lut_w_en[i]),
+        .w_addr(lut_w_addr[i]),
+        .w_data(lut_w_data[i]),
+        .r_addr(lut_r_addr[i]),
+        .r_data(lut_r_data[i])
+      );
+    end
+  endgenerate
+  payload_ff_t entries_ff[DISPATCH_W][ooo_types::ROB_SIZE];
 
   assign rob_tail_o = rob_tail;
 
@@ -86,7 +130,7 @@ module rob #(
   assign do_dispatch = (|dis_mask) && ready;
 
   for (genvar i = 0; i < DISPATCH_W; i++) begin : gen_head_valids
-    assign head_valids[i] = entries[i][rob_head].valid;
+    assign head_valids[i] = entries_ff[i][rob_head].valid;
   end
 
   always_comb begin : build_disp_entries
@@ -147,7 +191,7 @@ module rob #(
       rob_tail <= '0;
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin
         for (int j = 0; j < DISPATCH_W; j++) begin
-          entries[j][i].valid <= 1'b0;
+          entries_ff[j][i].valid <= 1'b0;
         end
       end
     end else if (excp) begin
@@ -157,7 +201,7 @@ module rob #(
       rob_tail <= '0;
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin
         for (int j = 0; j < DISPATCH_W; j++) begin
-          entries[j][i].valid <= 1'b0;
+          entries_ff[j][i].valid <= 1'b0;
         end
       end
     end else if (br_update.mispredict) begin
@@ -166,19 +210,19 @@ module rob #(
       rob_tail <= br_update.rob_idx.row + ooo_types::rob_row_t'(1);
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin
         for (int j = 0; j < DISPATCH_W; j++) begin
-          if (entries[j][i].valid) begin
-            if (|(entries[j][i].brmask & br_update.kill_mask)) begin
-              entries[j][i].valid <= 1'b0;
+          if (entries_ff[j][i].valid) begin
+            if (|(entries_ff[j][i].brmask & br_update.kill_mask)) begin
+              entries_ff[j][i].valid <= 1'b0;
             end else begin
-              entries[j][i].brmask <= entries[j][i].brmask & ~br_update.resolve_mask;
+              entries_ff[j][i].brmask <= entries_ff[j][i].brmask & ~br_update.resolve_mask;
             end
           end
         end
       end
-      entries[br_update.rob_idx.bank][br_update.rob_idx.row].br_taken <= br_update.taken;
+      entries_ff[br_update.rob_idx.bank][br_update.rob_idx.row].br_taken <= br_update.taken;
 
       for (int i = 0; i < WB_W; i++) begin
-        if (wb_comp[i].valid) entries[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
+        if (wb_comp[i].valid) entries_ff[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
       end
     end else begin
       excp <= excp_next;
@@ -189,15 +233,15 @@ module rob #(
 
       for (int i = 0; i < ooo_types::ROB_SIZE; i++) begin : apply_br_resolve
         for (int j = 0; j < DISPATCH_W; j++) begin
-          if (entries[j][i].valid) begin
-            entries[j][i].brmask <= entries[j][i].brmask & ~br_update.resolve_mask;
+          if (entries_ff[j][i].valid) begin
+            entries_ff[j][i].brmask <= entries_ff[j][i].brmask & ~br_update.resolve_mask;
           end
         end
       end
 
       for (int i = 0; i < DISPATCH_W; i++) begin : pop_on_commit
         if (com_mask[i]) begin
-          entries[i][rob_head].valid <= 1'b0;
+          entries_ff[i][rob_head].valid <= 1'b0;
         end
       end
       if ((|com_mask) && (com_mask == head_valids)) begin
@@ -206,14 +250,43 @@ module rob #(
 
       if (do_dispatch) begin : push_on_dispatch
         for (int i = 0; i < DISPATCH_W; i++) begin
-          entries[i][rob_tail] <= dis_entries[i];
+          entries_ff[i][rob_tail] <= '{
+            busy: dis_entries[i].busy,
+            valid: dis_entries[i].valid,
+            br_taken: dis_entries[i].br_taken,
+            brmask: dis_entries[i].brmask
+          };
         end
         rob_tail <= rob_tail_next;
       end
-
+     
       for (int i = 0; i < WB_W; i++) begin : clr_bsy_on_comp
-        if (wb_comp[i].valid) entries[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
+        if (wb_comp[i].valid) entries_ff[wb_comp[i].rob_idx.bank][wb_comp[i].rob_idx.row].busy <= 1'b0;
       end
+    end
+  end
+
+  always_comb begin : lut_w_calc
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      lut_w_en[i]   = !rst && !excp && !br_update.mispredict && do_dispatch;
+      lut_w_addr[i] = rob_tail;
+      lut_w_data[i] = '{
+        pc: dis_entries[i].pc,
+        rd: dis_entries[i].rd,
+        ldst: dis_entries[i].ldst,
+        stale_pdst: dis_entries[i].stale_pdst,
+        is_load: dis_entries[i].is_load,
+        is_store: dis_entries[i].is_store,
+        is_branch: dis_entries[i].is_branch,
+        is_cond_branch: dis_entries[i].is_cond_branch,
+        is_halt: dis_entries[i].is_halt
+      };
+    end
+  end
+
+  always_comb begin : lut_r_calc
+    for (int i = 0; i < DISPATCH_W; i++) begin
+      lut_r_addr[i] = rob_head;
     end
   end
 
@@ -245,20 +318,20 @@ module rob #(
       com_rd[i]         = PREG_NONE;
       com_rd_valid[i]   = 1'b0;
       com_stale_pdst[i] = PREG_NONE;
-      com_pc[i]         = entries[i][rob_head].pc;
+      com_pc[i]         = lut_r_data[i].pc;
       commit_ld[i]      = 1'b0;
       commit_st[i]      = 1'b0;
 
       if (!valid || rst || excp || halted || br_update.mispredict) begin
         com_mask[i] = 1'b0;
-      end else if (!found && entries[i][rob_head].valid) begin
+      end else if (!found && entries_ff[i][rob_head].valid) begin
         if (head_viol[i]) begin
           excp_next = 1'b1;
-          excp_pc_next = entries[i][rob_head].pc;
+          excp_pc_next = lut_r_data[i].pc;
           found = 1'b1;
-        end else if (entries[i][rob_head].busy) begin
+        end else if (entries_ff[i][rob_head].busy) begin
           found = 1'b1;
-        end else if (entries[i][rob_head].is_halt) begin
+        end else if (lut_r_data[i].is_halt) begin
           // halt commits alone as the oldest valid instruction once STQ is empty
           if (!any_committed && stq_empty) begin
             com_mask[i] = 1'b1;
@@ -266,7 +339,7 @@ module rob #(
             halt_commit = 1'b1;
           end
           found = 1'b1;
-        end else if (ftq_popped && entries[i][rob_head].is_branch) begin
+        end else if (ftq_popped && lut_r_data[i].is_branch) begin
           // Next FTQ entry's branch waits until the next cycle after ftq_pop advances ftq_head
           found = 1'b1;
         end else begin
@@ -276,24 +349,35 @@ module rob #(
       end
 
       if (com_mask[i]) begin
-        com_ldst[i]       = entries[i][rob_head].ldst;
-        com_rd[i]         = entries[i][rob_head].rd;
-        com_rd_valid[i]   = (entries[i][rob_head].rd.typ != ooo_types::PREG_TYPE_NONE);
-        com_stale_pdst[i] = entries[i][rob_head].stale_pdst;
-        commit_ld[i]      = entries[i][rob_head].is_load;
-        commit_st[i]      = entries[i][rob_head].is_store;
+        com_ldst[i]       = lut_r_data[i].ldst;
+        com_rd[i]         = lut_r_data[i].rd;
+        com_rd_valid[i]   = (lut_r_data[i].rd.typ != ooo_types::PREG_TYPE_NONE);
+        com_stale_pdst[i] = lut_r_data[i].stale_pdst;
+        commit_ld[i]      = lut_r_data[i].is_load;
+        commit_st[i]      = lut_r_data[i].is_store;
 
-        if (entries[i][rob_head].is_branch) begin
-          br_lane = entries[i][rob_head].pc[FETCH_LANE_W-1:0] - ftq_head_pc_lsb;
-          if (entries[i][rob_head].is_cond_branch) begin
-            gshare_upd_valid[br_lane] = 1'b1;
-            gshare_upd_taken[br_lane] = entries[i][rob_head].br_taken;
-            ghr_cnt = ghr_cnt + GHR_SIZE_W'(1);
-            ghr_taken = (ghr_taken << 1) | FETCH_W'(entries[i][rob_head].br_taken);
-          end
-          if (br_lane == ftq_head_last_br_lane) begin
+        if (lut_r_data[i].is_branch) begin
+          if (FETCH_W == 1) begin
+            if (lut_r_data[i].is_cond_branch) begin
+              gshare_upd_valid[0] = 1'b1;
+              gshare_upd_taken[0] = entries_ff[i][rob_head].br_taken;
+              ghr_cnt = ghr_cnt + GHR_SIZE_W'(1);
+              ghr_taken = FETCH_W'(entries_ff[i][rob_head].br_taken);
+            end
             ftq_pop = 1'b1;
             ftq_popped = 1'b1;
+          end else begin
+            br_lane = lut_r_data[i].pc[FETCH_LANE_W-1:0] - ftq_head_pc_lsb;
+            if (lut_r_data[i].is_cond_branch) begin
+              gshare_upd_valid[br_lane] = 1'b1;
+              gshare_upd_taken[br_lane] = entries_ff[i][rob_head].br_taken;
+              ghr_cnt = ghr_cnt + GHR_SIZE_W'(1);
+              ghr_taken = (ghr_taken << 1) | FETCH_W'(entries_ff[i][rob_head].br_taken);
+            end
+            if (br_lane == ftq_head_last_br_lane) begin
+              ftq_pop = 1'b1;
+              ftq_popped = 1'b1;
+            end
           end
         end
       end

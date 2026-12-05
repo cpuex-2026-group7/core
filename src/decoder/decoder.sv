@@ -61,6 +61,7 @@ module decoder #(
       isa::instr_t                 instr;
       logic                  [6:0] op_bits;
       uop_types::uop_route_t       route;
+      logic                        is_snapshot;
       ooo_types::preg_type_t       rd_type;
       ooo_types::preg_type_t       rs1_type;
       ooo_types::preg_type_t       rs2_type;
@@ -93,39 +94,45 @@ module decoder #(
       dec_uop_comb[i].fu_op = {instr.op.imm, instr.op.id};
 
       // EU / FUルーティングおよびレジスタオペランド種別 (INT / FLOAT / NONE)
+      is_snapshot = 1'b0;
       rd_type = ooo_types::PREG_TYPE_NONE;
       rs1_type = ooo_types::PREG_TYPE_NONE;
       rs2_type = ooo_types::PREG_TYPE_NONE;
       case (op_bits)
         // I
         7'b0_00_11_00: begin  // beq rs1(I), rs2(I), ofs
-          route    = uop_types::ROUTE_BEQ;
-          rs1_type = ooo_types::PREG_TYPE_INT;
-          rs2_type = ooo_types::PREG_TYPE_INT;
+          route       = uop_types::ROUTE_BEQ;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_INT;
+          rs2_type    = ooo_types::PREG_TYPE_INT;
         end
         7'b0_00_11_01: begin  // bne rs1(I), rs2(I), ofs
-          route    = uop_types::ROUTE_BNE;
-          rs1_type = ooo_types::PREG_TYPE_INT;
-          rs2_type = ooo_types::PREG_TYPE_INT;
+          route       = uop_types::ROUTE_BNE;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_INT;
+          rs2_type    = ooo_types::PREG_TYPE_INT;
         end
         7'b0_00_11_10: begin  // blt rs1(I), rs2(I), ofs
-          route    = uop_types::ROUTE_BLT;
-          rs1_type = ooo_types::PREG_TYPE_INT;
-          rs2_type = ooo_types::PREG_TYPE_INT;
+          route       = uop_types::ROUTE_BLT;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_INT;
+          rs2_type    = ooo_types::PREG_TYPE_INT;
         end
         7'b0_00_11_11: begin  // bge rs1(I), rs2(I), ofs
-          route    = uop_types::ROUTE_BGE;
-          rs1_type = ooo_types::PREG_TYPE_INT;
-          rs2_type = ooo_types::PREG_TYPE_INT;
+          route       = uop_types::ROUTE_BGE;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_INT;
+          rs2_type    = ooo_types::PREG_TYPE_INT;
         end
         7'b0_01_01_00: begin  // jal rd(I), ofs
           route   = uop_types::ROUTE_JAL;
           rd_type = ooo_types::PREG_TYPE_INT;
         end
         7'b0_01_10_00: begin  // jalr rd(I), rs1(I), ofs
-          route    = uop_types::ROUTE_JALR;
-          rd_type  = ooo_types::PREG_TYPE_INT;
-          rs1_type = ooo_types::PREG_TYPE_INT;
+          route       = uop_types::ROUTE_JALR;
+          is_snapshot = 1'b1;
+          rd_type     = ooo_types::PREG_TYPE_INT;
+          rs1_type    = ooo_types::PREG_TYPE_INT;
         end
         7'b0_01_10_01: begin  // addi rd(I), rs1(I), imm
           route    = uop_types::ROUTE_ADDI;
@@ -172,24 +179,28 @@ module decoder #(
         end
         // F1
         7'b1_00_11_00: begin  // fbeq rs1(F), rs2(F), ofs
-          route    = uop_types::ROUTE_FBEQ;
-          rs1_type = ooo_types::PREG_TYPE_FLOAT;
-          rs2_type = ooo_types::PREG_TYPE_FLOAT;
+          route       = uop_types::ROUTE_FBEQ;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_FLOAT;
+          rs2_type    = ooo_types::PREG_TYPE_FLOAT;
         end
         7'b1_00_11_01: begin  // fbne rs1(F), rs2(F), ofs
-          route    = uop_types::ROUTE_FBNE;
-          rs1_type = ooo_types::PREG_TYPE_FLOAT;
-          rs2_type = ooo_types::PREG_TYPE_FLOAT;
+          route       = uop_types::ROUTE_FBNE;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_FLOAT;
+          rs2_type    = ooo_types::PREG_TYPE_FLOAT;
         end
         7'b1_00_11_10: begin  // fblt rs1(F), rs2(F), ofs
-          route    = uop_types::ROUTE_FBLT;
-          rs1_type = ooo_types::PREG_TYPE_FLOAT;
-          rs2_type = ooo_types::PREG_TYPE_FLOAT;
+          route       = uop_types::ROUTE_FBLT;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_FLOAT;
+          rs2_type    = ooo_types::PREG_TYPE_FLOAT;
         end
         7'b1_00_11_11: begin  // fbge rs1(F), rs2(F), ofs
-          route    = uop_types::ROUTE_FBGE;
-          rs1_type = ooo_types::PREG_TYPE_FLOAT;
-          rs2_type = ooo_types::PREG_TYPE_FLOAT;
+          route       = uop_types::ROUTE_FBGE;
+          is_snapshot = 1'b1;
+          rs1_type    = ooo_types::PREG_TYPE_FLOAT;
+          rs2_type    = ooo_types::PREG_TYPE_FLOAT;
         end
         7'b1_10_00_00: begin  // fli rd(F), imm
           route   = uop_types::ROUTE_FLI;
@@ -253,12 +264,8 @@ module decoder #(
 
       dec_uop_comb[i].dest_eu = route.dest_eu;
       dec_uop_comb[i].dest_fu = route.dest_fu;
-      snapshot[i] = fetchq_valid[i] &&
-      (route == uop_types::ROUTE_BEQ || route == uop_types::ROUTE_BNE ||
-      route == uop_types::ROUTE_BLT || route == uop_types::ROUTE_BGE ||
-      route == uop_types::ROUTE_JALR ||
-       route == uop_types::ROUTE_FBEQ || route == uop_types::ROUTE_FBNE ||
-       route == uop_types::ROUTE_FBLT || route == uop_types::ROUTE_FBGE);
+      // jal は ROUTE_BEQ 等と同じ {EU_I, FU_IBR} を持つため、route 比較ではなく opcode 単位の is_snapshot を使用する
+      snapshot[i] = fetchq_valid[i] && is_snapshot;
 
       // 無効レーンまたはゼロレジスタ (x0 / f0) は PREG_TYPE_NONE / rf_idx=0 とする
       if (!fetchq_valid[i] || (instr.rd == 5'd0)) rd_type = ooo_types::PREG_TYPE_NONE;
