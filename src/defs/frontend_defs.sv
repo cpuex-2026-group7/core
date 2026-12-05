@@ -3,7 +3,7 @@
 
 package frontend_pkg;
 
-  localparam int FETCH_W = 1;
+  localparam int FETCH_W = 2;
   localparam int FETCH_LANE_W = (FETCH_W > 1) ? $clog2(FETCH_W) : 1;
   localparam int BTB_ENTRY_SIZE = 128;
   localparam int BTB_TAG_WIDTH = 9;

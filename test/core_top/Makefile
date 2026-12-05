@@ -41,7 +41,7 @@ PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv f
         $(MEM_DIR)/memory/dram/master_fifo_slave.sv
 
 # コア本体モジュール（memory_repository / fpu_repository / archive / test は除外）
-CORE_MODS := core_top async_to_sync \
+CORE_MODS := core_top async_to_sync seven_seg \
              find_empty_slot multi_port_ram one_hot_dec one_hot_enc \
              frontend_top br_decoder br_checker brtag_mng btb fetchq ftq ghr gshare ras \
              decoder \

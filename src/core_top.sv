@@ -23,6 +23,17 @@ module core_top #(
     input  wire logic UART_TXD_IN,
     output logic      UART_RXD_OUT,
 
+    // 7セグメントLED用
+    output logic [7:0] AN,
+    output logic       CA,
+    output logic       CB,
+    output logic       CC,
+    output logic       CD,
+    output logic       CE,
+    output logic       CF,
+    output logic       CG,
+    output logic       DP,
+
     // DDR2用
     output wire [12:0] ddr2_addr,
     output wire [ 2:0] ddr2_ba,
@@ -546,6 +557,27 @@ module core_top #(
       .dc_resp_rdata_ff(dc_resp_rdata_ff),
       .dc_resp_tag_ff(dc_resp_tag_ff)
   );
+
+  // 7セグメントLED表示 (Fetch PC)
+  types::pc_t fetch_pc_disp_ff;
+  always_ff @(posedge clk) begin
+    if (core_rst_ff) begin
+      fetch_pc_disp_ff <= RESET_PC;
+    end else begin
+      fetch_pc_disp_ff <= i_mem_addr[0];
+    end
+  end
+
+  logic [6:0] seg;
+  seven_seg u_seg (
+      .clk          (clk),
+      .rst          (!mem_rstn_ff),
+      .value        ({{(32 - $bits(types::pc_t)) {1'b0}}, fetch_pc_disp_ff}),
+      .anode        (AN),
+      .seg          (seg),
+      .decimal_point(DP)
+  );
+  assign {CG, CF, CE, CD, CC, CB, CA} = seg;
 endmodule
 
 `undef ADHOC_SINGLE_PORT_IMEM

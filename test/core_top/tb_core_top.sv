@@ -42,6 +42,8 @@ module tb_core_top
   logic resetn;
   logic host_tx;  // ホスト -> FPGA（UART_TXD_IN）
   logic host_rx;  // FPGA -> ホスト（UART_RXD_OUT）
+  logic [7:0] an;
+  logic ca, cb, cc, cd, ce, cf, cg, dp;
 
   wire [12:0] ddr2_addr;
   wire [ 2:0] ddr2_ba;
@@ -69,6 +71,15 @@ module tb_core_top
     .CPU_RESETN  (resetn),
     .UART_TXD_IN (host_tx),
     .UART_RXD_OUT(host_rx),
+    .AN          (an),
+    .CA          (ca),
+    .CB          (cb),
+    .CC          (cc),
+    .CD          (cd),
+    .CE          (ce),
+    .CF          (cf),
+    .CG          (cg),
+    .DP          (dp),
     .ddr2_addr   (ddr2_addr),
     .ddr2_ba     (ddr2_ba),
     .ddr2_cas_n  (ddr2_cas_n),

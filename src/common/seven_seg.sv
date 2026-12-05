@@ -5,13 +5,17 @@ module seven_seg #(
   parameter int SCAN_BITS = 17
 ) (
   input  wire logic        clk,
+  input  wire logic        rst,
   input  wire logic [31:0] value,
   output logic      [ 7:0] anode,         // どの桁をつけるか? (active low)
   output logic      [ 6:0] seg,           // 7segのパターン (active low)
   output logic             decimal_point  // 小数点 (active low)
 );
-  logic [SCAN_BITS-1:0] cnt = '0;
-  always_ff @(posedge clk) cnt <= cnt + 1;
+  logic [SCAN_BITS-1:0] cnt;
+  always_ff @(posedge clk) begin
+    if (rst) cnt <= '0;
+    else     cnt <= cnt + SCAN_BITS'(1);
+  end
 
   logic [2:0] digit;
   assign digit = cnt[SCAN_BITS-1-:3];
