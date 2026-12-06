@@ -11,7 +11,7 @@
 # FPU 担当の演算器は test/eu_2_top/models/、test/eu_3_top/models/ の代わりを、
 # Vivado の IP（clk_wiz_core / fifo_generator_0・1 / mig_7series_0）は models/ip_stubs.sv の代わりを使う。
 # backend_top は src/ のものをモジュール名だけ backend_top_real に変えて obj_dir/ に書き出し、
-# models/backend_top_shim.sv の backend_top がそれを包む（core_top がまだ繋いでいない dispatch / ROB のポートをテストベンチから入れる）。
+# models/backend_top_shim.sv の backend_top がそれを包む（dispatch / ROB のポートはテストベンチから入れ、core_top の frontend 側は止めておく）。
 
 CYCLES ?= 100000
 SEED   ?= 1
@@ -51,9 +51,12 @@ endif
 # package は使う側より先に読む
 PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) \
         $(addprefix $(RTL_DIR)/backend/defs/,back_types.sv iq_types.sv rr_types.sv ex_types.sv rob_types.sv lsu_types.sv) \
+        $(RTL_DIR)/defs/frontend_defs.sv \
         $(TEST_DIR)/models/tb_core_top_backend_only_pkg.sv \
         $(MEM_DIR)/memory/dram/master_fifo_slave.sv
-MODS := core_top async_to_sync seven_seg \
+MODS := core_top async_to_sync seven_seg one_hot_dec one_hot_enc \
+        frontend_top br_checker br_decoder brtag_mng btb fetchq ftq ghr gshare ras \
+        decoder rename_top alloclist freelist rmt rob \
         find_empty_slot multi_port_ram age_matrix selector iq_core iq_i iq_mem iq_f iq_top \
         rf_top \
         ex_top \
@@ -88,7 +91,7 @@ TB := $(TEST_DIR)/tb_core_top_backend_only.sv
 
 # -j 0 だと Verilator 5.020 が終了時に "attempted to destroy locked Thread Pool" で落ちることがある
 VFLAGS := --binary --timing --build-jobs 0 --verilate-jobs 1 --top-module tb_core_top_backend_only -O3 -Wno-fatal -Wno-TIMESCALEMOD \
-          -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND \
+          -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKLOOPINIT \
           -MAKEFLAGS OPT_FAST=$(CXXOPT) -MAKEFLAGS OPT_SLOW=$(CXXOPT) -MAKEFLAGS OPT_GLOBAL=$(CXXOPT)
 
 .DEFAULT_GOAL := run

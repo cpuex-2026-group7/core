@@ -12,11 +12,11 @@
 // モデルは load を head からの古い順に並べて選ぶ（RTL のポインタの回し方は使わない）。
 //
 // テストの前提にしている仕様
-//   - 出せる load：valid、addr_valid、ld_requested でない、gone_to_wb でない、このサイクルに kill されない。
-//     flush のサイクルは出さない
-//   - D$ に出すのは fwd_hit でない load のうち一番古いもの
+//   - 出せる load：valid、addr_valid、ld_requested でない、gone_to_wb でない
+//   - D$ に出すのは fwd_hit でない load のうち一番古いもの。このサイクルに kill される load と flush のサイクルは出さない
 //   - forward するのは fwd_hit かつ forward 元の data_valid な load のうち一番古いもの
 //     fwd_hit で data がまだの load は飛ばす
+//     forward にはこのサイクルの kill と flush を当てない（kill された load も WB に出る。RTL のタイミングのため）
 //     fwd_ready は LDQ が作る FF で、kill と flush 以外の条件を全部含む（テストはその形で LDQ の見え方を作る）
 //   - dc_req_ff は accept されるまで保持する。load は kill_mask / flush で消し、brmask に resolve を当てる
 //     空いた（valid でない、kill された、accept された）サイクルに次を選ぶ
@@ -141,6 +141,7 @@ module tb_lsu_controller
   int n_ld_req, n_st_req, n_hold, n_kill_req, n_flush_req, n_accept;
   int n_wb_resp, n_wb_fwd, n_fwd_lost_resp, n_resp_stale, n_nack, n_both, n_skip_wait;
   int n_resp_killed;
+  int n_fwd_killed;
   int n_turn_store;
 
   task automatic err(string msg);
@@ -163,7 +164,7 @@ module tb_lsu_controller
     bit do_flush, acc;
     int head, cnt, idx, ri;
     int dc_cand, fw_cand;
-    bit ready, waiting_older;
+    bit ready, killed, waiting_older;
     bit after_kill, free_slot, exp_ld_req, exp_st_req;
     bit exp_ld_nack, exp_st_ack, exp_st_nack, exp_wb, exp_wb_fwd, resp_ok;
     preg_t exp_rd;
@@ -312,18 +313,18 @@ module tb_lsu_controller
     waiting_older = 1'b0;
     for (int k = 0; k < LN; k++) begin
       idx = (head + k) % LN;
-      ready = l[idx].valid && l[idx].addr_valid && !l[idx].ld_requested && !l[idx].gone_to_wb
-          && (l[idx].brmask & u.kill_mask) == '0 && !do_flush;
+      ready = l[idx].valid && l[idx].addr_valid && !l[idx].ld_requested && !l[idx].gone_to_wb;
+      killed = (l[idx].brmask & u.kill_mask) != '0 || do_flush;
       if (!ready) continue;
       if (!l[idx].fwd_hit) begin
-        if (dc_cand < 0) begin
+        if (dc_cand < 0 && !killed) begin
           dc_cand = idx;
           if (waiting_older) n_skip_wait++;
         end
       end else if (f[l[idx].fwd_stq_idx].data_valid) begin
         if (fw_cand < 0) fw_cand = idx;
       end else begin
-        if (dc_cand < 0) waiting_older = 1'b1;
+        if (dc_cand < 0 && !killed) waiting_older = 1'b1;
       end
     end
 
@@ -404,6 +405,7 @@ module tb_lsu_controller
         exp_rob = l[fw_cand].rob_idx;
         exp_gone_idx = fw_cand;
         n_wb_fwd++;
+        if ((l[fw_cand].brmask & u.kill_mask) != '0 || do_flush) n_fwd_killed++;
       end
     end
     if (exp_wb_fwd && exp_ld_req) n_both++;
@@ -477,8 +479,8 @@ module tb_lsu_controller
              n_ld_req, n_skip_wait, n_st_req, n_turn_store);
     $display("accept %0d、accept 待ちで保持 %0d、kill_mask で消えた要求 %0d、flush で消えた load の要求 %0d", n_accept,
              n_hold, n_kill_req, n_flush_req);
-    $display("WB：D$ の返事 %0d、forward %0d（同じサイクルに別の load を D$ にも出した %0d）", n_wb_resp, n_wb_fwd,
-             n_both);
+    $display("WB：D$ の返事 %0d、forward %0d（同じサイクルに別の load を D$ にも出した %0d、kill / flush された load %0d）",
+             n_wb_resp, n_wb_fwd, n_both, n_fwd_killed);
     $display("forward を見送った：返事と重なった %0d。ld_nack %0d（ack だが stale %0d）", n_fwd_lost_resp, n_nack,
              n_resp_stale);
     $display("accept と同時に kill された load の返事を捨てた %0d", n_resp_killed);
