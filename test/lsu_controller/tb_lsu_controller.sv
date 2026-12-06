@@ -7,21 +7,21 @@
 //   +cycles=N  ランダムテストのサイクル数（既定 300000）
 //   +seed=N    乱数の種（既定 1）
 //
-// controller が持つ状態は dc_req_ff と「次は load の番か」だけなので、LDQ / STQ の見え方は毎サイクルでたらめに作る。
+// controller が持つ状態は dc_req_ff だけなので、LDQ / STQ の見え方は毎サイクルでたらめに作る。
 // 次のサイクルの入力を決めておき、negedge で DUT に写して、1ns 待ってから出力をモデルと比べる。
 // モデルは load を head からの古い順に並べて選ぶ（RTL のポインタの回し方は使わない）。
 //
 // テストの前提にしている仕様
-//   - 出せる load：valid、addr_valid、ld_requested でない、gone_to_wb でない、このサイクルに kill されない。
-//     flush のサイクルは出さない
-//   - D$ に出すのは fwd_hit でない load のうち一番古いもの
+//   - 出せる load：valid、addr_valid、ld_requested でない、gone_to_wb でない
+//   - D$ に出すのは fwd_hit でない load のうち一番古いもの。このサイクルに kill される load と flush のサイクルは出さない
 //   - forward するのは fwd_hit かつ forward 元の data_valid な load のうち一番古いもの
 //     fwd_hit で data がまだの load は飛ばす
+//     forward にはこのサイクルの kill と flush を当てない（kill された load も WB に出る。RTL のタイミングのため）
 //     fwd_ready は LDQ が作る FF で、kill と flush 以外の条件を全部含む（テストはその形で LDQ の見え方を作る）
 //   - dc_req_ff は accept されるまで保持する。load は kill_mask / flush で消し、brmask に resolve を当てる
 //     空いた（valid でない、kill された、accept された）サイクルに次を選ぶ
-//     load の番か store が無ければ load、そうでなければ store。
-//     load を出したら stq_cnt < STQ_SIZE/2 のときだけ次も load の番、store を出したら次は load の番
+//     STQ の空き（STQ_SIZE - stq_cnt）が DISPATCH_W*2 以下なら store 優先、それ以外は load 優先
+//     優先する方が無ければもう片方を出す
 //   - WB は D$ の返事（load の ack で、stale でない）が優先。無ければ forward。slow_wakeup_mem と ld_gone_to_wb も同時に出す
 //     （同じサイクルに searcher の stale_mask が当たった load も WB に出す。それは LDQ が violated にする）
 //   - ld_nack は load の返事が nack か stale のとき。store の返事はそのまま st_ack / st_nack
@@ -114,7 +114,6 @@ module tb_lsu_controller
   word_t    m_wdata;
   lsu_tag_t m_tag;
   brmask_t  m_brmask;
-  bit       m_load_turn;
   bit       m_resp_killed;  // 前のサイクルに accept と同時に kill された load がある
   lsu_tag_t m_killed_tag;
 
@@ -142,6 +141,7 @@ module tb_lsu_controller
   int n_ld_req, n_st_req, n_hold, n_kill_req, n_flush_req, n_accept;
   int n_wb_resp, n_wb_fwd, n_fwd_lost_resp, n_resp_stale, n_nack, n_both, n_skip_wait;
   int n_resp_killed;
+  int n_fwd_killed;
   int n_turn_store;
 
   task automatic err(string msg);
@@ -164,14 +164,14 @@ module tb_lsu_controller
     bit do_flush, acc;
     int head, cnt, idx, ri;
     int dc_cand, fw_cand;
-    bit ready, waiting_older;
+    bit ready, killed, waiting_older;
     bit after_kill, free_slot, exp_ld_req, exp_st_req;
     bit exp_ld_nack, exp_st_ack, exp_st_nack, exp_wb, exp_wb_fwd, resp_ok;
     preg_t exp_rd;
     word_t exp_value;
     rob_idx_t exp_rob;
     int exp_gone_idx;
-    bit n_valid, n_we, n_turn;
+    bit n_valid, n_we, pri_store;
     addr_t n_addr;
     word_t n_wdata;
     lsu_tag_t n_tag;
@@ -313,18 +313,18 @@ module tb_lsu_controller
     waiting_older = 1'b0;
     for (int k = 0; k < LN; k++) begin
       idx = (head + k) % LN;
-      ready = l[idx].valid && l[idx].addr_valid && !l[idx].ld_requested && !l[idx].gone_to_wb
-          && (l[idx].brmask & u.kill_mask) == '0 && !do_flush;
+      ready = l[idx].valid && l[idx].addr_valid && !l[idx].ld_requested && !l[idx].gone_to_wb;
+      killed = (l[idx].brmask & u.kill_mask) != '0 || do_flush;
       if (!ready) continue;
       if (!l[idx].fwd_hit) begin
-        if (dc_cand < 0) begin
+        if (dc_cand < 0 && !killed) begin
           dc_cand = idx;
           if (waiting_older) n_skip_wait++;
         end
       end else if (f[l[idx].fwd_stq_idx].data_valid) begin
         if (fw_cand < 0) fw_cand = idx;
       end else begin
-        if (dc_cand < 0) waiting_older = 1'b1;
+        if (dc_cand < 0 && !killed) waiting_older = 1'b1;
       end
     end
 
@@ -339,7 +339,7 @@ module tb_lsu_controller
     n_wdata = m_wdata;
     n_tag = m_tag;
     n_brmask = m_brmask & ~u.resolve_mask;
-    n_turn = m_load_turn;
+    pri_store = SN - cnt <= (DISPATCH_W << 1);
     if (m_valid && !after_kill) begin
       if (do_flush && !m_we) n_flush_req++;
       else n_kill_req++;
@@ -347,7 +347,7 @@ module tb_lsu_controller
     if (acc) n_accept++;
     if (free_slot) begin
       n_valid = 1'b0;
-      if (dc_cand >= 0 && (m_load_turn || !hs.valid)) begin
+      if (dc_cand >= 0 && !(pri_store && hs.valid)) begin
         exp_ld_req = 1'b1;
         n_valid = 1'b1;
         n_we = 1'b0;
@@ -355,7 +355,6 @@ module tb_lsu_controller
         n_tag = '0;
         n_tag.ldq_idx = ldq_idx_t'(dc_cand);
         n_brmask = l[dc_cand].brmask & ~u.resolve_mask;
-        n_turn = cnt < SN / 2;
         n_ld_req++;
       end else if (hs.valid) begin
         exp_st_req = 1'b1;
@@ -367,7 +366,6 @@ module tb_lsu_controller
         n_tag.is_store = 1'b1;
         n_tag.stq_idx = hs.stq_idx;
         n_brmask = '0;
-        n_turn = 1'b1;
         n_st_req++;
         if (dc_cand >= 0) n_turn_store++;
       end
@@ -375,13 +373,13 @@ module tb_lsu_controller
       n_hold++;
     end
     if (ld_requested.valid != exp_ld_req)
-      err($sformatf("ld_requested.valid = %0b、期待値 %0b（空き %0b、load の候補 %0d、load の番 %0b、store %0b）",
-                    ld_requested.valid, exp_ld_req, free_slot, dc_cand, m_load_turn, hs.valid));
+      err($sformatf("ld_requested.valid = %0b、期待値 %0b（空き %0b、load の候補 %0d、store 優先 %0b、store %0b）",
+                    ld_requested.valid, exp_ld_req, free_slot, dc_cand, pri_store, hs.valid));
     else if (exp_ld_req && int'(ld_requested.ldq_idx) != dc_cand)
       err($sformatf("ld_requested.ldq_idx = %0d、期待値 %0d（head %0d）", ld_requested.ldq_idx, dc_cand, head));
     if (st_requested != exp_st_req)
-      err($sformatf("st_requested = %0b、期待値 %0b（空き %0b、load の候補 %0d、load の番 %0b、store %0b）", st_requested,
-                    exp_st_req, free_slot, dc_cand, m_load_turn, hs.valid));
+      err($sformatf("st_requested = %0b、期待値 %0b（空き %0b、load の候補 %0d、store 優先 %0b、store %0b）", st_requested,
+                    exp_st_req, free_slot, dc_cand, pri_store, hs.valid));
 
     // ---- WB ----
     exp_wb = 1'b0;
@@ -407,6 +405,7 @@ module tb_lsu_controller
         exp_rob = l[fw_cand].rob_idx;
         exp_gone_idx = fw_cand;
         n_wb_fwd++;
+        if ((l[fw_cand].brmask & u.kill_mask) != '0 || do_flush) n_fwd_killed++;
       end
     end
     if (exp_wb_fwd && exp_ld_req) n_both++;
@@ -438,7 +437,6 @@ module tb_lsu_controller
     m_wdata = n_wdata;
     m_tag = n_tag;
     m_brmask = n_brmask;
-    m_load_turn = n_turn;
   endtask
 
   // ---------------- 本体 ----------------
@@ -465,7 +463,6 @@ module tb_lsu_controller
     m_wdata = '0;
     m_tag = '0;
     m_brmask = '0;
-    m_load_turn = 1'b1;
     m_resp_killed = 1'b0;
     m_killed_tag = '0;
     repeat (3) @(negedge clk);
@@ -482,8 +479,8 @@ module tb_lsu_controller
              n_ld_req, n_skip_wait, n_st_req, n_turn_store);
     $display("accept %0d、accept 待ちで保持 %0d、kill_mask で消えた要求 %0d、flush で消えた load の要求 %0d", n_accept,
              n_hold, n_kill_req, n_flush_req);
-    $display("WB：D$ の返事 %0d、forward %0d（同じサイクルに別の load を D$ にも出した %0d）", n_wb_resp, n_wb_fwd,
-             n_both);
+    $display("WB：D$ の返事 %0d、forward %0d（同じサイクルに別の load を D$ にも出した %0d、kill / flush された load %0d）",
+             n_wb_resp, n_wb_fwd, n_both, n_fwd_killed);
     $display("forward を見送った：返事と重なった %0d。ld_nack %0d（ack だが stale %0d）", n_fwd_lost_resp, n_nack,
              n_resp_stale);
     $display("accept と同時に kill された load の返事を捨てた %0d", n_resp_killed);

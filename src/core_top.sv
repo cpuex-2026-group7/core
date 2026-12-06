@@ -5,50 +5,50 @@
 `define ADHOC_SINGLE_PORT_IMEM
 
 module core_top #(
-    parameter int CLK_HZ = 80_000_000,  // コアで使う周波数
-    parameter bit SIM_MODE = 1'b0,  // memory用
-    // Frontend
-    parameter int RAS_SIZE = frontend_pkg::DEFAULT_RAS_SIZE,
-    parameter int GHR_ENTRY = frontend_pkg::DEFAULT_GHR_ENTRY,
-    parameter int FETCHQ_IDX_WIDTH = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
-    parameter types::pc_t RESET_PC = frontend_pkg::DEFAULT_RESET_PC,
-    parameter int RA = isa::RA,
-    // Backend (IQ)
-    parameter int IQ_SIZE_I = iq_types::DEFAULT_IQ_SIZE_I,
-    parameter int IQ_SIZE_MEM = iq_types::DEFAULT_IQ_SIZE_MEM,
-    parameter int IQ_SIZE_F = iq_types::DEFAULT_IQ_SIZE_F
+  parameter int CLK_HZ = 80_000_000,  // コアで使う周波数
+  parameter bit SIM_MODE = 1'b0,  // memory用
+  // Frontend
+  parameter int RAS_SIZE = frontend_pkg::DEFAULT_RAS_SIZE,
+  parameter int GHR_ENTRY = frontend_pkg::DEFAULT_GHR_ENTRY,
+  parameter int FETCHQ_IDX_WIDTH = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
+  parameter types::pc_t RESET_PC = frontend_pkg::DEFAULT_RESET_PC,
+  parameter int RA = isa::RA,
+  // Backend (IQ)
+  parameter int IQ_SIZE_I = iq_types::DEFAULT_IQ_SIZE_I,
+  parameter int IQ_SIZE_MEM = iq_types::DEFAULT_IQ_SIZE_MEM,
+  parameter int IQ_SIZE_F = iq_types::DEFAULT_IQ_SIZE_F
 ) (
-    input  wire logic CLK100MHZ,
-    input  wire logic CPU_RESETN,
-    input  wire logic UART_TXD_IN,
-    output logic      UART_RXD_OUT,
+  input  wire logic CLK100MHZ,
+  input  wire logic CPU_RESETN,
+  input  wire logic UART_TXD_IN,
+  output logic      UART_RXD_OUT,
 
-    // 7セグメントLED用
-    output logic [7:0] AN,
-    output logic       CA,
-    output logic       CB,
-    output logic       CC,
-    output logic       CD,
-    output logic       CE,
-    output logic       CF,
-    output logic       CG,
-    output logic       DP,
+  // 7セグメントLED用
+  output logic [7:0] AN,
+  output logic       CA,
+  output logic       CB,
+  output logic       CC,
+  output logic       CD,
+  output logic       CE,
+  output logic       CF,
+  output logic       CG,
+  output logic       DP,
 
-    // DDR2用
-    output wire [12:0] ddr2_addr,
-    output wire [ 2:0] ddr2_ba,
-    output wire        ddr2_cas_n,
-    output wire [ 0:0] ddr2_ck_n,
-    output wire [ 0:0] ddr2_ck_p,
-    output wire [ 0:0] ddr2_cke,
-    output wire        ddr2_ras_n,
-    output wire        ddr2_we_n,
-    inout  wire [15:0] ddr2_dq,
-    inout  wire [ 1:0] ddr2_dqs_n,
-    inout  wire [ 1:0] ddr2_dqs_p,
-    output wire [ 0:0] ddr2_cs_n,
-    output wire [ 1:0] ddr2_dm,
-    output wire [ 0:0] ddr2_odt
+  // DDR2用
+  output wire [12:0] ddr2_addr,
+  output wire [ 2:0] ddr2_ba,
+  output wire        ddr2_cas_n,
+  output wire [ 0:0] ddr2_ck_n,
+  output wire [ 0:0] ddr2_ck_p,
+  output wire [ 0:0] ddr2_cke,
+  output wire        ddr2_ras_n,
+  output wire        ddr2_we_n,
+  inout  wire [15:0] ddr2_dq,
+  inout  wire [ 1:0] ddr2_dqs_n,
+  inout  wire [ 1:0] ddr2_dqs_p,
+  output wire [ 0:0] ddr2_cs_n,
+  output wire [ 1:0] ddr2_dm,
+  output wire [ 0:0] ddr2_odt
 );
   // パッケージ由来のアーキテクチャ / I/F 定数 (SSOT)
   localparam int FETCH_W        = frontend_pkg::FETCH_W;
@@ -62,28 +62,38 @@ module core_top #(
 
   // クロック生成
   logic clk, mig_clk, locked;
-  clk_wiz_core clk_gen (
-      .clk_out1(clk),
-      .clk_out2(mig_clk),
-      .reset(1'b0),
-      .locked(locked),  // 1のときクロックが安定中
-      .clk_in1(CLK100MHZ)
+  clk_wiz_core u_clk_wiz_core (
+    .clk_out1(clk),
+    .clk_out2(mig_clk),
+    .reset(1'b0),
+    .locked(locked),  // 1のときクロックが安定中
+    .clk_in1(CLK100MHZ)
   );
 
   // リセット
   logic rstn_ff;
   async_to_sync #(
-      .W(1)
-  ) sync_reset (
-      .clk  (clk),
-      .async(CPU_RESETN),
-      .sync (rstn_ff)
+    .W(1)
+  ) u_async_to_sync_reset (
+    .clk  (clk),
+    .async(CPU_RESETN),
+    .sync (rstn_ff)
+  );
+
+  // locked
+  logic locked_ff;
+  async_to_sync #(
+    .W(1)
+  ) u_async_to_sync_locked (
+    .clk  (clk),
+    .async(locked),
+    .sync (locked_ff)
   );
 
   logic mem_rstn_ff, core_rst_ff, boot_done;
   always_ff @(posedge clk) begin
-    mem_rstn_ff <= rstn_ff && locked;
-    core_rst_ff <= !(rstn_ff && locked) || !boot_done;
+    mem_rstn_ff <= rstn_ff && locked_ff;
+    core_rst_ff <= !(rstn_ff && locked_ff) || !boot_done;
   end
 
   // D$
@@ -184,7 +194,7 @@ module core_top #(
   // lsu -> rob
   rob_types::complete_t complete_idx[COMPLETE_EU_W];
   rob_types::complete_t complete_st;
-  logic stq_empty;
+  logic stq_store_done;
   rob_types::load_violation_t load_violation[DISPATCH_W];
   logic commit_ld[DISPATCH_W];
   logic commit_st[DISPATCH_W];
@@ -271,8 +281,7 @@ module core_top #(
         end
 
         IMEM_S_GATHER: begin
-          imem_instr_buf[imem_lane_cnt-frontend_pkg::fetch_lane_t'(1)] <=
-              isa::instr_t'(imem_single_rdata);
+          imem_instr_buf[imem_lane_cnt-frontend_pkg::fetch_lane_t'(1)] <= isa::instr_t'(imem_single_rdata);
           if (imem_lane_cnt == frontend_pkg::fetch_lane_t'(FETCH_W - 1)) begin
             imem_state <= IMEM_S_READY;
           end else begin
@@ -314,248 +323,248 @@ module core_top #(
 `endif
 
   frontend_top #(
-      .RAS_SIZE(RAS_SIZE),
-      .GHR_ENTRY(GHR_ENTRY),
-      .FETCHQ_IDX_WIDTH(FETCHQ_IDX_WIDTH),
-      .RESET_PC(RESET_PC),
-      .RA(RA)
+    .RAS_SIZE(RAS_SIZE),
+    .GHR_ENTRY(GHR_ENTRY),
+    .FETCHQ_IDX_WIDTH(FETCHQ_IDX_WIDTH),
+    .RESET_PC(RESET_PC),
+    .RA(RA)
   ) u_frontend_top (
-      .clk(clk),
-      .rst(core_rst_ff),
-      .fetch_pcs(i_mem_addr),
-      .fetch_en(i_mem_fetch_en),
-      .instrs(i_mem_rdata),
-      .br_update(br_update_ff),
-      .req_stall(i_mem_req_stall),
-      .fetchq_dout(fetchq_dout),
-      .fetchq_pop(!rename_stall),
-      .fetchq_valid(fetchq_valid),
-      .ftq_pop(ftq_pop),
-      .ftq_head_pc_lsb(ftq_head_pc_lsb),
-      .ftq_head_last_br_lane(ftq_head_last_br_lane),
-      .ghr_push_comm(ghr_push_comm),
-      .excp(excp),
-      .excp_pc(excp_pc),
-      .gshare_upd_taken(gshare_upd_taken),
-      .gshare_upd_valid(gshare_upd_valid)
+    .clk(clk),
+    .rst(core_rst_ff),
+    .fetch_pcs(i_mem_addr),
+    .fetch_en(i_mem_fetch_en),
+    .instrs(i_mem_rdata),
+    .br_update(br_update_ff),
+    .req_stall(i_mem_req_stall),
+    .fetchq_dout(fetchq_dout),
+    .fetchq_pop(!rename_stall),
+    .fetchq_valid(fetchq_valid),
+    .ftq_pop(ftq_pop),
+    .ftq_head_pc_lsb(ftq_head_pc_lsb),
+    .ftq_head_last_br_lane(ftq_head_last_br_lane),
+    .ghr_push_comm(ghr_push_comm),
+    .excp(excp),
+    .excp_pc(excp_pc),
+    .gshare_upd_taken(gshare_upd_taken),
+    .gshare_upd_valid(gshare_upd_valid)
   );
 
   decoder #(
-      .DISPATCH_W(DISPATCH_W)
+    .DISPATCH_W(DISPATCH_W)
   ) u_decoder (
-      .clk(clk),
-      .rst(core_rst_ff),
-      .flush(excp || br_update_ff.mispredict),
-      .stall(dispatch_stall),
-      .bubble(freelist_stall),
-      .resolve_mask(br_update_ff.resolve_mask),
-      .fetchq_valid(fetchq_valid),
-      .fetchq_out(fetchq_dout),
-      .dec_valid(dec_valid),
-      .dec_uop(dec_uop),
-      .ldst(dec_ldst),
-      .rd_reqr(dec_rd_reqr),
-      .rs1_reqr(dec_rs1_reqr),
-      .rs2_reqr(dec_rs2_reqr),
-      .br_alive(dec_br_alive),
-      .snapshot(dec_snapshot),
-      .ss_brtag(dec_ss_brtag),
-      .req_alloc(dec_req_alloc)
+    .clk(clk),
+    .rst(core_rst_ff),
+    .flush(excp || br_update_ff.mispredict),
+    .stall(dispatch_stall),
+    .bubble(freelist_stall),
+    .resolve_mask(br_update_ff.resolve_mask),
+    .fetchq_valid(fetchq_valid),
+    .fetchq_out(fetchq_dout),
+    .dec_valid(dec_valid),
+    .dec_uop(dec_uop),
+    .ldst(dec_ldst),
+    .rd_reqr(dec_rd_reqr),
+    .rs1_reqr(dec_rs1_reqr),
+    .rs2_reqr(dec_rs2_reqr),
+    .br_alive(dec_br_alive),
+    .snapshot(dec_snapshot),
+    .ss_brtag(dec_ss_brtag),
+    .req_alloc(dec_req_alloc)
   );
 
   rename_top #(
-      .NUM_PHYS_REGS(NUM_PHYS_REGS),
-      .NUM_LOGIC_REGS(NUM_LOGIC_REGS),
-      .DISPATCH_W(DISPATCH_W),
-      .DISPATCH_W_I(DISPATCH_W),
-      .DISPATCH_W_MEM(DISPATCH_W),
-      .DISPATCH_W_F(DISPATCH_W)
+    .NUM_PHYS_REGS(NUM_PHYS_REGS),
+    .NUM_LOGIC_REGS(NUM_LOGIC_REGS),
+    .DISPATCH_W(DISPATCH_W),
+    .DISPATCH_W_I(DISPATCH_W),
+    .DISPATCH_W_MEM(DISPATCH_W),
+    .DISPATCH_W_F(DISPATCH_W)
   ) u_rename_top (
-      .clk(clk),
-      .rst(core_rst_ff),
-      .mispredict(br_update_ff.mispredict),
-      .mis_brtag(br_update_ff.tag),
-      .excp(excp),
-      .rd_reqr(dec_rd_reqr),
-      .rs1_reqr(dec_rs1_reqr),
-      .rs2_reqr(dec_rs2_reqr),
-      .br_alive(dec_br_alive),
-      .snapshot(dec_snapshot),
-      .ss_brtag(dec_ss_brtag),
-      .req_alloc(dec_req_alloc),
-      .dec_valid_after_FF(dec_valid),
-      .dec_uop_after_FF(dec_uop),
-      .ldst_after_FF(dec_ldst),
-      .dispatch_stall(dispatch_stall),
-      .freelist_stall(freelist_stall),
-      .rename_stall(rename_stall),
-      .disp_valid_i(disp_valid_i),
-      .disp_uop_i(disp_uop_i),
-      .disp_full_i(disp_full_i),
-      .disp_valid_mem(disp_valid_mem),
-      .disp_uop_mem(disp_uop_mem),
-      .disp_full_mem(disp_full_mem),
-      .disp_valid_f(disp_valid_f),
-      .disp_uop_f(disp_uop_f),
-      .disp_full_f(disp_full_f),
-      .disp_ld(disp_ld),
-      .disp_ldq_idx(disp_ldq_idx),
-      .disp_ld_full(disp_ld_full_all),
-      .disp_st(disp_st),
-      .disp_stq_idx(disp_stq_idx),
-      .disp_st_full(disp_st_full_all),
-      .disp_br_valid(disp_br_valid),
-      .disp_br_tag(disp_br_tag),
-      .rob_ready(rob_ready),
-      .rob_tail(rob_tail),
-      .disp_stale(dis_stale_pdst),
-      .disp_uops(dis_uops),
-      .disp_valid(dis_mask),
-      .disp_ldst(dis_ldst),
-      .req_return(com_stale_pdst),
-      .rmt_comm_key_reqw(com_ldst),
-      .rmt_comm_value_reqw(com_rd),
-      .rmt_comm_valid_reqw(com_rd_valid)
+    .clk(clk),
+    .rst(core_rst_ff),
+    .mispredict(br_update_ff.mispredict),
+    .mis_brtag(br_update_ff.tag),
+    .excp(excp),
+    .rd_reqr(dec_rd_reqr),
+    .rs1_reqr(dec_rs1_reqr),
+    .rs2_reqr(dec_rs2_reqr),
+    .br_alive(dec_br_alive),
+    .snapshot(dec_snapshot),
+    .ss_brtag(dec_ss_brtag),
+    .req_alloc(dec_req_alloc),
+    .dec_valid_after_FF(dec_valid),
+    .dec_uop_after_FF(dec_uop),
+    .ldst_after_FF(dec_ldst),
+    .dispatch_stall(dispatch_stall),
+    .freelist_stall(freelist_stall),
+    .rename_stall(rename_stall),
+    .disp_valid_i(disp_valid_i),
+    .disp_uop_i(disp_uop_i),
+    .disp_full_i(disp_full_i),
+    .disp_valid_mem(disp_valid_mem),
+    .disp_uop_mem(disp_uop_mem),
+    .disp_full_mem(disp_full_mem),
+    .disp_valid_f(disp_valid_f),
+    .disp_uop_f(disp_uop_f),
+    .disp_full_f(disp_full_f),
+    .disp_ld(disp_ld),
+    .disp_ldq_idx(disp_ldq_idx),
+    .disp_ld_full(disp_ld_full_all),
+    .disp_st(disp_st),
+    .disp_stq_idx(disp_stq_idx),
+    .disp_st_full(disp_st_full_all),
+    .disp_br_valid(disp_br_valid),
+    .disp_br_tag(disp_br_tag),
+    .rob_ready(rob_ready),
+    .rob_tail(rob_tail),
+    .disp_stale(dis_stale_pdst),
+    .disp_uops(dis_uops),
+    .disp_valid(dis_mask),
+    .disp_ldst(dis_ldst),
+    .req_return(com_stale_pdst),
+    .rmt_comm_key_reqw(com_ldst),
+    .rmt_comm_value_reqw(com_rd),
+    .rmt_comm_valid_reqw(com_rd_valid)
   );
 
   rob #(
-      .DISPATCH_W(DISPATCH_W),
-      .WB_W(WB_W)
+    .DISPATCH_W(DISPATCH_W),
+    .WB_W(WB_W)
   ) u_rob (
-      .clk(clk),
-      .rst(core_rst_ff),
-      .br_update(br_update_ff),
-      .excp(excp),
-      .excp_pc(excp_pc),
-      .ready(rob_ready),
-      .valid(),  // necessary?
-      .rob_tail_o(rob_tail),
-      .dis_mask(dis_mask),
-      .dis_uops(dis_uops),
-      .dis_ldst(dis_ldst),
-      .dis_stale_pdst(dis_stale_pdst),
-      .wb_comp({complete_idx, complete_st}),
-      .load_violation(load_violation),
-      .stq_empty(stq_empty),
-      .commit_ld(commit_ld),
-      .commit_st(commit_st),
-      .com_mask(),  // necessary?
-      .com_ldst(com_ldst),
-      .com_rd(com_rd),
-      .com_rd_valid(com_rd_valid),
-      .com_stale_pdst(com_stale_pdst),
-      .ftq_head_pc_lsb(ftq_head_pc_lsb),
-      .ftq_head_last_br_lane(ftq_head_last_br_lane),
-      .ftq_pop(ftq_pop),
-      .ghr_push_comm(ghr_push_comm),
-      .gshare_upd_taken(gshare_upd_taken),
-      .gshare_upd_valid(gshare_upd_valid),
-      .halted(),  // debug
-      .com_pc()  // debug
+    .clk(clk),
+    .rst(core_rst_ff),
+    .br_update(br_update_ff),
+    .excp(excp),
+    .excp_pc(excp_pc),
+    .ready(rob_ready),
+    .valid(),  // necessary?
+    .rob_tail_o(rob_tail),
+    .dis_mask(dis_mask),
+    .dis_uops(dis_uops),
+    .dis_ldst(dis_ldst),
+    .dis_stale_pdst(dis_stale_pdst),
+    .wb_comp({complete_idx, complete_st}),
+    .load_violation(load_violation),
+    .stq_store_done(stq_store_done),
+    .commit_ld(commit_ld),
+    .commit_st(commit_st),
+    .com_mask(),  // necessary?
+    .com_ldst(com_ldst),
+    .com_rd(com_rd),
+    .com_rd_valid(com_rd_valid),
+    .com_stale_pdst(com_stale_pdst),
+    .ftq_head_pc_lsb(ftq_head_pc_lsb),
+    .ftq_head_last_br_lane(ftq_head_last_br_lane),
+    .ftq_pop(ftq_pop),
+    .ghr_push_comm(ghr_push_comm),
+    .gshare_upd_taken(gshare_upd_taken),
+    .gshare_upd_valid(gshare_upd_valid),
+    .halted(),  // debug
+    .com_pc()  // debug
   );
 
   backend_top #(
-      .SIZE_I(IQ_SIZE_I),
-      .SIZE_MEM(IQ_SIZE_MEM),
-      .SIZE_F(IQ_SIZE_F),
-      .DISPATCH_W_I(DISPATCH_W),
-      .DISPATCH_W_MEM(DISPATCH_W),
-      .DISPATCH_W_F(DISPATCH_W),
-      .LSU_DISP_W(DISPATCH_W),
-      .COMMIT_W(DISPATCH_W)
+    .SIZE_I(IQ_SIZE_I),
+    .SIZE_MEM(IQ_SIZE_MEM),
+    .SIZE_F(IQ_SIZE_F),
+    .DISPATCH_W_I(DISPATCH_W),
+    .DISPATCH_W_MEM(DISPATCH_W),
+    .DISPATCH_W_F(DISPATCH_W),
+    .LSU_DISP_W(DISPATCH_W),
+    .COMMIT_W(DISPATCH_W)
   ) u_backend_top (
-      .clk(clk),
-      .rst(core_rst_ff),
-      .flush(excp),
-      .disp_valid_i(disp_valid_i),
-      .disp_uop_i(disp_uop_i),
-      .disp_full_i(disp_full_i),
-      .disp_valid_mem(disp_valid_mem),
-      .disp_uop_mem(disp_uop_mem),
-      .disp_full_mem(disp_full_mem),
-      .disp_valid_f(disp_valid_f),
-      .disp_uop_f(disp_uop_f),
-      .disp_full_f(disp_full_f),
-      .disp_ld(disp_ld),
-      .disp_ldq_idx(disp_ldq_idx),
-      .disp_ld_full(disp_ld_full),
-      .disp_ld_full_all(disp_ld_full_all),
-      .disp_st(disp_st),
-      .disp_stq_idx(disp_stq_idx),
-      .disp_st_full(disp_st_full),
-      .disp_st_full_all(disp_st_full_all),
-      .disp_br_valid(disp_br_valid),
-      .disp_br_tag(disp_br_tag),
-      .br_update_ff(br_update_ff),
-      .complete_idx(complete_idx),
-      .complete_st(complete_st),
-      .stq_empty(stq_empty),
-      .load_violation(load_violation),
-      .commit_ld(commit_ld),
-      .commit_st(commit_st),
-      .dc_req_valid_ff(dc_req_valid_ff),
-      .dc_req_we_ff(dc_req_we_ff),
-      .dc_req_addr_ff(dc_req_addr_ff),
-      .dc_req_wdata_ff(dc_req_wdata_ff),
-      .dc_req_tag_ff(dc_req_tag_ff),
-      .dc_req_brmask_ff(dc_req_brmask_ff),
-      .dc_req_accepted(dc_req_accepted),
-      .dc_resp_valid_ff(dc_resp_valid_ff),
-      .dc_resp_ack_ff(dc_resp_ack_ff),
-      .dc_resp_rdata_ff(dc_resp_rdata_ff),
-      .dc_resp_tag_ff(dc_resp_tag_ff),
-      .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
-      .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
-      .dc_kill_all_ff(dc_kill_all_ff)
+    .clk(clk),
+    .rst(core_rst_ff),
+    .flush(excp),
+    .disp_valid_i(disp_valid_i),
+    .disp_uop_i(disp_uop_i),
+    .disp_full_i(disp_full_i),
+    .disp_valid_mem(disp_valid_mem),
+    .disp_uop_mem(disp_uop_mem),
+    .disp_full_mem(disp_full_mem),
+    .disp_valid_f(disp_valid_f),
+    .disp_uop_f(disp_uop_f),
+    .disp_full_f(disp_full_f),
+    .disp_ld(disp_ld),
+    .disp_ldq_idx(disp_ldq_idx),
+    .disp_ld_full(disp_ld_full),
+    .disp_ld_full_all(disp_ld_full_all),
+    .disp_st(disp_st),
+    .disp_stq_idx(disp_stq_idx),
+    .disp_st_full(disp_st_full),
+    .disp_st_full_all(disp_st_full_all),
+    .disp_br_valid(disp_br_valid),
+    .disp_br_tag(disp_br_tag),
+    .br_update_ff(br_update_ff),
+    .complete_idx(complete_idx),
+    .complete_st(complete_st),
+    .stq_store_done(stq_store_done),
+    .load_violation(load_violation),
+    .commit_ld(commit_ld),
+    .commit_st(commit_st),
+    .dc_req_valid_ff(dc_req_valid_ff),
+    .dc_req_we_ff(dc_req_we_ff),
+    .dc_req_addr_ff(dc_req_addr_ff),
+    .dc_req_wdata_ff(dc_req_wdata_ff),
+    .dc_req_tag_ff(dc_req_tag_ff),
+    .dc_req_brmask_ff(dc_req_brmask_ff),
+    .dc_req_accepted(dc_req_accepted),
+    .dc_resp_valid_ff(dc_resp_valid_ff),
+    .dc_resp_ack_ff(dc_resp_ack_ff),
+    .dc_resp_rdata_ff(dc_resp_rdata_ff),
+    .dc_resp_tag_ff(dc_resp_tag_ff),
+    .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
+    .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
+    .dc_kill_all_ff(dc_kill_all_ff)
   );
 
   mem_top #(
-      .CORE_CLK_HZ(CLK_HZ),
-      .DC_TAG_W(DC_TAG_W),
-      .MAX_BR(MAX_BR),
-      .SIM_MODE(SIM_MODE)
+    .CORE_CLK_HZ(CLK_HZ),
+    .DC_TAG_W(DC_TAG_W),
+    .MAX_BR(MAX_BR),
+    .SIM_MODE(SIM_MODE)
   ) u_mem_top (
-      .ddr2_addr(ddr2_addr),
-      .ddr2_ba(ddr2_ba),
-      .ddr2_cas_n(ddr2_cas_n),
-      .ddr2_ck_n(ddr2_ck_n),
-      .ddr2_ck_p(ddr2_ck_p),
-      .ddr2_cke(ddr2_cke),
-      .ddr2_ras_n(ddr2_ras_n),
-      .ddr2_we_n(ddr2_we_n),
-      .ddr2_dq(ddr2_dq),
-      .ddr2_dqs_n(ddr2_dqs_n),
-      .ddr2_dqs_p(ddr2_dqs_p),
-      .ddr2_cs_n(ddr2_cs_n),
-      .ddr2_dm(ddr2_dm),
-      .ddr2_odt(ddr2_odt),
-      .clk(clk),
-      .mig_clk(mig_clk),
-      .rstn(mem_rstn_ff),
-      .uart_txd_in(UART_TXD_IN),
-      .uart_rxd_out(UART_RXD_OUT),
-      .boot_done(boot_done),
+    .ddr2_addr(ddr2_addr),
+    .ddr2_ba(ddr2_ba),
+    .ddr2_cas_n(ddr2_cas_n),
+    .ddr2_ck_n(ddr2_ck_n),
+    .ddr2_ck_p(ddr2_ck_p),
+    .ddr2_cke(ddr2_cke),
+    .ddr2_ras_n(ddr2_ras_n),
+    .ddr2_we_n(ddr2_we_n),
+    .ddr2_dq(ddr2_dq),
+    .ddr2_dqs_n(ddr2_dqs_n),
+    .ddr2_dqs_p(ddr2_dqs_p),
+    .ddr2_cs_n(ddr2_cs_n),
+    .ddr2_dm(ddr2_dm),
+    .ddr2_odt(ddr2_odt),
+    .clk(clk),
+    .mig_clk(mig_clk),
+    .rstn(mem_rstn_ff),
+    .uart_txd_in(UART_TXD_IN),
+    .uart_rxd_out(UART_RXD_OUT),
+    .boot_done(boot_done),
 `ifdef ADHOC_SINGLE_PORT_IMEM
-      .core_inst_addr(imem_single_addr),
-      .core_inst_rdata(imem_single_rdata),
+    .core_inst_addr(imem_single_addr),
+    .core_inst_rdata(imem_single_rdata),
 `else
-      .core_inst_addr(i_mem_addr),
-      .core_inst_rdata(i_mem_rdata),
+    .core_inst_addr(i_mem_addr),
+    .core_inst_rdata(i_mem_rdata),
 `endif
-      .dc_req_valid_ff(dc_req_valid_ff),
-      .dc_req_we_ff(dc_req_we_ff),
-      .dc_req_addr_ff(dc_req_addr_ff),
-      .dc_req_wdata_ff(dc_req_wdata_ff),
-      .dc_req_tag_ff(dc_req_tag_ff),
-      .dc_req_brmask_ff(dc_req_brmask_ff),
-      .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
-      .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
-      .dc_kill_all_ff(dc_kill_all_ff),
-      .dc_req_accepted(dc_req_accepted),
-      .dc_resp_valid_ff(dc_resp_valid_ff),
-      .dc_resp_ack_ff(dc_resp_ack_ff),
-      .dc_resp_rdata_ff(dc_resp_rdata_ff),
-      .dc_resp_tag_ff(dc_resp_tag_ff)
+    .dc_req_valid_ff(dc_req_valid_ff),
+    .dc_req_we_ff(dc_req_we_ff),
+    .dc_req_addr_ff(dc_req_addr_ff),
+    .dc_req_wdata_ff(dc_req_wdata_ff),
+    .dc_req_tag_ff(dc_req_tag_ff),
+    .dc_req_brmask_ff(dc_req_brmask_ff),
+    .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
+    .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
+    .dc_kill_all_ff(dc_kill_all_ff),
+    .dc_req_accepted(dc_req_accepted),
+    .dc_resp_valid_ff(dc_resp_valid_ff),
+    .dc_resp_ack_ff(dc_resp_ack_ff),
+    .dc_resp_rdata_ff(dc_resp_rdata_ff),
+    .dc_resp_tag_ff(dc_resp_tag_ff)
   );
 
   // 7セグメントLED表示 (Fetch PC)
@@ -570,12 +579,12 @@ module core_top #(
 
   logic [6:0] seg;
   seven_seg u_seg (
-      .clk          (clk),
-      .rst          (!mem_rstn_ff),
-      .value        ({{(32 - $bits(types::pc_t)) {1'b0}}, fetch_pc_disp_ff}),
-      .anode        (AN),
-      .seg          (seg),
-      .decimal_point(DP)
+    .clk          (clk),
+    .rst          (!mem_rstn_ff),
+    .value        ({{(32 - $bits(types::pc_t)) {1'b0}}, fetch_pc_disp_ff}),
+    .anode        (AN),
+    .seg          (seg),
+    .decimal_point(DP)
   );
   assign {CG, CF, CE, CD, CC, CB, CA} = seg;
 endmodule

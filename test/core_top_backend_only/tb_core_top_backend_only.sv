@@ -12,9 +12,9 @@
 //    memory の 0x99 → プログラムのバイト数とプログラム → memory の 0xaa → データ（どれも little-endian）
 //    boot の後に IMEM と DRAM の中身と、コアのリセットが解けたことを確かめる
 // 2. backend に命令を入れる（test/backend_top と同じ）。D$ はモデルではなく memory の本物
-//    - core_top はまだ backend_top の dispatch / ROB のポートを繋いでいないので、models/backend_top_shim.sv の
-//      backend_top が本物（Makefile が backend_top_real に名前を変えたもの）を包み、そのポートをこのテストベンチの信号に繋ぐ。
-//      clk / rst / D$ のポートは core_top が繋いだものがそのまま通る
+//    - models/backend_top_shim.sv の backend_top が本物（Makefile が backend_top_real に名前を変えたもの）を包み、
+//      dispatch / ROB のポートをこのテストベンチの信号に繋ぐ。clk / rst / D$ のポートは core_top が繋いだものがそのまま通る。
+//      core_top の frontend / rename / ROB は、shim が dispatch を満杯のままにして止めておく
 //    - テストベンチは rename / dispatch / ROB の代わりをし、値は commit の時点で確かめる（test/backend_top と同じ）
 //    - load の期待値は「commit 順に書いたメモリ」に生きている古い store を重ねたもの。メモリの初期値は boot 直後の DRAM
 //    - D$ が accept した store は commit したものと一致すること、load の返事は accept した順に書いたメモリの値であること、
@@ -249,7 +249,7 @@ module tb_core_top_backend_only
   br_update_t      br_update_ff;
   complete_t       complete_idx[4];
   complete_t       complete_st;
-  logic            stq_empty;
+  logic            stq_store_done;
   load_violation_t load_violation[COMMIT_W];
   logic            commit_ld[COMMIT_W];
   logic            commit_st[COMMIT_W];
@@ -1610,11 +1610,11 @@ module tb_core_top_backend_only
     int n;
     mode = M_IDLE;
     n = 0;
-    while ((tbl.size() != 0 || flush_pending || !stq_empty) && !stuck) begin
+    while ((tbl.size() != 0 || flush_pending || !stq_store_done) && !stuck) begin
       tick();
       n++;
       if (n > STUCK_LIMIT * 2) begin
-        fail($sformatf("%s: 終わらない命令が %0d 個残った（STQ が空 %b）", what, tbl.size(), stq_empty));
+        fail($sformatf("%s: 終わらない命令が %0d 個残った（store 書き終わり %b）", what, tbl.size(), stq_store_done));
         stuck = 1'b1;
       end
     end

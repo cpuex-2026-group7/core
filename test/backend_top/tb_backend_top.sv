@@ -234,7 +234,7 @@ module tb_backend_top
   br_update_t      br_update_ff;
   complete_t       complete_idx[4];
   complete_t       complete_st;
-  logic            stq_empty;
+  logic            stq_store_done;
   load_violation_t load_violation[COMMIT_W];
   logic            commit_ld[COMMIT_W];
   logic            commit_st[COMMIT_W];
@@ -289,7 +289,7 @@ module tb_backend_top
     .br_update_ff(br_update_ff),
     .complete_idx(complete_idx),
     .complete_st(complete_st),
-    .stq_empty(stq_empty),
+    .stq_store_done(stq_store_done),
     .load_violation(load_violation),
     .commit_ld(commit_ld),
     .commit_st(commit_st),
@@ -1755,11 +1755,11 @@ module tb_backend_top
     int n;
     mode = M_IDLE;
     n = 0;
-    while ((tbl.size() != 0 || flush_pending || !stq_empty || p_we.size() != 0) && !stuck) begin
+    while ((tbl.size() != 0 || flush_pending || !stq_store_done || p_we.size() != 0) && !stuck) begin
       tick();
       n++;
       if (n > STUCK_LIMIT * 2) begin
-        fail($sformatf("%s: 終わらない命令が %0d 個残った（STQ が空 %b、D$ の返事待ち %0d）", what, tbl.size(), stq_empty,
+        fail($sformatf("%s: 終わらない命令が %0d 個残った（store 書き終わり %b、D$ の返事待ち %0d）", what, tbl.size(), stq_store_done,
                        p_we.size()));
         stuck = 1'b1;
       end

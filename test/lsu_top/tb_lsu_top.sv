@@ -15,7 +15,7 @@
 //   - load を commit するとき、WB に出た値がそのメモリの値と同じであること
 //     （違うなら load_violation が立って flush されていなければならない）
 //   - TX（MMIO_TX_ADDR）の store は UART に出た順番・中身・回数が commit 順の TX の store と一致すること
-//   - STQ が空になったら、D$ のモデルの中身が「commit 順に書いたメモリ」と同じであること
+//   - commit 済みの store を全部書き終えたら（stq_store_done）、D$ のモデルの中身が「commit 順に書いたメモリ」と同じであること
 //   - 先頭の命令が長い間 commit できなければ詰まったとみなす
 //
 // サイクルの進め方：posedge の 1ns 後に次の入力を決め（FF だけで決まる出力はここで読む）、negedge で DUT に写して、
@@ -85,7 +85,7 @@ module tb_lsu_top
   logic                         commit_ld             [COMMIT_W];
   logic                         commit_st             [COMMIT_W];
   complete_t                    complete_st;
-  logic                         stq_empty;
+  logic                         stq_store_done;
   load_violation_t              load_violation        [COMMIT_W];
   lsu_wb_t                      wb_mem                [       1];
   wakeup_t                      slow_wakeup_mem;
@@ -349,15 +349,12 @@ module tb_lsu_top
     logic d_c_ld[COMMIT_W];
     logic d_c_st[COMMIT_W];
 
-    // ---- STQ が空なら D$ の中身を確かめる ----
-    if (stq_empty) begin
-      foreach (rob_q[k]) begin
-        if (i_kind[rob_q[k]] == K_ST) err($sformatf("stq_empty なのに生きている store がある：%s", ins_str(rob_q[k])));
-      end
+    // ---- commit 済みの store を全部書き終えたら D$ の中身を確かめる ----
+    if (stq_store_done) begin
       n_empty_check++;
       for (int i = 0; i < MEM_N; i++) begin
         if (dc_mem[i] != arch_mem[i])
-          err($sformatf("stq_empty なのに D$ の中身が違う：mem[%h] = %h、commit 順に書いた値 %h", addr_of(i), dc_mem[i],
+          err($sformatf("stq_store_done なのに D$ の中身が違う：mem[%h] = %h、commit 順に書いた値 %h", addr_of(i), dc_mem[i],
                         arch_mem[i]));
       end
     end
@@ -939,7 +936,7 @@ module tb_lsu_top
     repeat (3) @(negedge clk);
     rst = 1'b0;
 
-    while (cyc < int'(cycles) || rob_q.size() > 0 || p_we.size() > 0 || !stq_empty || flush_next) begin
+    while (cyc < int'(cycles) || rob_q.size() > 0 || p_we.size() > 0 || !stq_store_done || flush_next) begin
       @(posedge clk);
       #1;
       if (cyc >= int'(cycles)) draining = 1'b1;
@@ -972,7 +969,7 @@ module tb_lsu_top
              n_wb_dc, n_wb_fwd, n_both, n_wb_killed, n_ld_wait_max);
     $display("D$：load の accept %0d（accept と同時に kill %0d、後から kill %0d、kill のサイクルに返事 %0d）、nack %0d",
              n_dc_ld, n_dc_drop, n_dc_kill, n_resp_killed, n_ld_nack);
-    $display("D$：store の accept %0d、nack %0d、同じアドレスの前の store を待った %0d、空での確認 %0d 回", n_dc_st,
+    $display("D$：store の accept %0d、nack %0d、同じアドレスの前の store を待った %0d、書き終わりでの確認 %0d 回", n_dc_st,
              n_st_nack, n_st_hold, n_empty_check);
     if (errors == 0) $display("PASS");
     else $display("FAIL（%0d 件）", errors);

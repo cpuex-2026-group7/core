@@ -68,7 +68,7 @@ module tb_stq
   br_update_t          br_update_ff;
   logic                commit_st       [COMMIT_W];
   complete_t           complete_st;
-  logic                stq_empty;
+  logic                stq_store_done;
 
   stq #(
     .DISP_W  (DISP_W),
@@ -403,8 +403,8 @@ module tb_stq
                       exp_older[i] & ~exp_rel));
     end
 
-    if (stq_empty != (head_pos == tail_pos))
-      err($sformatf("stq_empty = %0b、期待値 %0b", stq_empty, head_pos == tail_pos));
+    if (stq_store_done != (head_pos == commit_pos))
+      err($sformatf("stq_store_done = %0b、期待値 %0b", stq_store_done, head_pos == commit_pos));
     if (int'(stq_cnt) != tail_pos - head_pos)
       err($sformatf("stq_cnt = %0d、期待値 %0d", stq_cnt, tail_pos - head_pos));
     if (disp_full_all != ((N - (tail_pos - head_pos)) < DISP_W))

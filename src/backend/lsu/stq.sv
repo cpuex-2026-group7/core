@@ -51,7 +51,7 @@ module stq
   // ROB
   input wire logic commit_st[COMMIT_W],
   output complete_t complete_st,
-  output logic stq_empty  // commit済みのstoreも全部D$に書き終わった(halt用)
+  output logic stq_store_done  // commit済みのstoreも全部D$に書き終わった(halt用)
 );
 
   stq_ptr_t stq_head, stq_commit_head, stq_exec_head, stq_tail;
@@ -78,7 +78,7 @@ module stq
   assign stq_cnt = stq_ptr_dist(stq_head, stq_tail);
   assign disp_full_all = (stq_cnt_t'(STQ_SIZE) - stq_cnt) < stq_cnt_t'(DISP_W);
 
-  assign stq_empty = stq_head == stq_tail;
+  assign stq_store_done = stq_head == stq_commit_head;
 
   // headがstoredなら解放
   always_comb begin

@@ -192,7 +192,7 @@ module rf_top
     complete_idx[1].valid   = wb_mem[0].valid;  // loadはここ
     complete_idx[1].rob_idx = wb_mem[0].rob_idx;
     complete_idx[2].valid   = wb_f_float[0].valid | wb_f_int.valid;
-    complete_idx[2].rob_idx = wb_f_float[0].rob_idx;
+    complete_idx[2].rob_idx = wb_f_float[0].valid ? wb_f_float[0].rob_idx : wb_f_int.rob_idx;
     complete_idx[3].valid   = wb_f_float[1].valid;
     complete_idx[3].rob_idx = wb_f_float[1].rob_idx;
   end
