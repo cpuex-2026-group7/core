@@ -70,12 +70,12 @@ module iq_f
   assign rr_payload_ff[0] = f_payload_t'(rr_payload_raw[0]);
   assign rr_payload_ff[1] = f_payload_t'(rr_payload_raw[1]);
 
-  // F1は全部1サイクル、F2はfdivだけ3サイクルで他は2サイクル(遅らせるのはレイテンシ-1)
+  // F1は全部1サイクル、F2は全部2サイクル(遅らせるのはレイテンシ-1)
   localparam wakeup_delay_t [1:0][FU_PER_EU-1:0] WAKEUP_DELAY = '{
-    '{2'd0, 2'd2, 2'd1, 2'd1},  // F2 {_, FDIV, FADD, ITOF}
+    '{2'd0, 2'd0, 2'd1, 2'd1},  // F2 {_, _, FADD, ITOF}
     '{2'd0, 2'd0, 2'd0, 2'd0}  // F1
   };
-  localparam int MAX_DELAY = 2;
+  localparam int MAX_DELAY = 1;
 
   delayed_wakeup_t delayed_wakeup[2];
 
@@ -105,14 +105,6 @@ module iq_f
     end
   end
 
-  // fdivが入っているときにITOF/FADDを止める
-  logic [1:0][FU_PER_EU-1:0] dest_fu_blocked;
-  always_comb begin
-    dest_fu_blocked = '0;
-    dest_fu_blocked[1][FU_ITOF] = rr_ff[1].valid && rr_ff[1].dest_fu == FU_FDIV;
-    dest_fu_blocked[1][FU_FADD] = rr_ff[1].valid && rr_ff[1].dest_fu == FU_FDIV;
-  end
-
   iq_core #(
     .SIZE(SIZE),
     .DISP_W(DISP_W),
@@ -140,7 +132,7 @@ module iq_f
     .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(delayed_wakeup),
     .br_update_ff(br_update_ff),
-    .dest_fu_blocked(dest_fu_blocked),
+    .dest_fu_blocked('0),
 
     // to RR
     .rr_ff(rr_ff),
