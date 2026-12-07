@@ -153,12 +153,15 @@ class Report:
 # ---------------------------------------------------------------------------
 # memory リポジトリは rtl/ の下だけ読む（archive/ や test/ はビルドに使わない）
 MEMORY_DIR = os.sep + "memory_repository" + os.sep
+# fpu リポジトリの archive/ は古い版（同じモジュール名）なので読まない
+FPU_DIR = os.sep + "fpu_repository" + os.sep
 
 
 def sv_files(subdir):
     files = sorted(glob.glob(os.path.join(ROOT, subdir, "**", "*.sv"), recursive=True))
     return [f for f in files if os.sep + "ip" + os.sep not in f
-            and (MEMORY_DIR not in f or MEMORY_DIR + "rtl" + os.sep in f)]
+            and (MEMORY_DIR not in f or MEMORY_DIR + "rtl" + os.sep in f)
+            and not (FPU_DIR in f and os.sep + "archive" + os.sep in f)]
 
 
 def own_files(files):

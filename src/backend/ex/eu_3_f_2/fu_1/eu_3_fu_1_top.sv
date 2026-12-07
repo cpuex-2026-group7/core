@@ -13,18 +13,19 @@ module eu_3_fu_1_top
   output word_t result
 );
 
-  // 入口のFFから結果が出るまでのFFの段数
   localparam int STAGES = 2;
 
-  // 最後のmuxの選択用。unitの段数に合わせて流す
-  logic [STAGES-1:0] is_fsqrt_ff;
+  logic [STAGES-1:0] is_fdiv_ff;
+  logic [STAGES-1:0] is_fadd_ff;
 
   always_ff @(posedge clk) begin
-    is_fsqrt_ff <= {is_fsqrt_ff[STAGES-2:0], !fu_op[2]};  // fsqrt 1010, fadd 1100, fsub 1101
+    is_fdiv_ff <= {is_fdiv_ff[STAGES-2:0], fu_op[2:1] == 2'b11};
+    is_fadd_ff <= {is_fadd_ff[STAGES-2:0], fu_op[2:1] == 2'b10};  // fsqrt 1010, fadd 1100, fsub 1101, fdiv 1111
   end
 
   word_t fadd_result;
   word_t fsqrt_result;
+  word_t fdiv_result;
 
   fadd u_fadd (
     .clk(clk),
@@ -40,7 +41,14 @@ module eu_3_fu_1_top
     .result(fsqrt_result)
   );
 
-  assign result = is_fsqrt_ff[STAGES-1] ? fsqrt_result : fadd_result;
+  fdiv u_fdiv (
+    .clk(clk),
+    .rs1_val(rs1_val),
+    .rs2_val(rs2_val),
+    .result(fdiv_result)
+  );
+
+  assign result = is_fdiv_ff[STAGES-1] ? fdiv_result : is_fadd_ff[STAGES-1] ? fadd_result : fsqrt_result;
 
 endmodule
 

@@ -69,17 +69,16 @@
 //     F2（fdiv も）は wb_f_float[1]。complete_idx[0, 2, 3] は同じ valid と rob_idx
 //     MEM（load）は wb_mem[0] と complete_idx[1]、store の complete は complete_st
 //   - EU と FU：I は FU_IBR（分岐 / jal / jalr）と FU_IARITH（add / addi / sub / sra）、F1 は FU_FBR（fb*）/
-//     FU_FSHORT（fli / flhi / fcsign / fmul）/ FU_FTOI、F2 は FU_ITOF / FU_FADD（fadd / fsub / fsqrt）/ FU_FDIV。
+//     FU_FSHORT（fli / flhi / fcsign / fmul）/ FU_FTOI、F2 は FU_ITOF / FU_FADD（fadd / fsub / fsqrt / fdiv）。
 //     fu_op は命令の [28:25]
 //   - 分岐の結果は WB の次のサイクルの br_update_ff に出る。mispredict なら kill_mask、当たりなら resolve_mask
 //   - br_update_ff の kill_mask が見えたサイクルから、それより若い命令は WB にも ex_lsu にも出ない（LSU の WB は上の例外あり）
 //   - flush のサイクルから、それまでに出した命令は WB にも ex_lsu にも出ない
 //   - 値：I / F1 の fli / flhi / fcsign / fb* は ex_top のテストと同じ。fmul / ftoi / F2 は eu_*_model_pkg の m_*
 //     jal / jalr の rd は 16bit で計算した pc+1 をゼロ拡張したもの
-//   - 定型テストの間隔（issue を i とすると、I / MEM / F1 は i+2、F2 は i+3、fdiv は i+4 に書く。
-//     wakeup は I / F1 が issue のサイクル、F2 / fdiv は 1 / 2 サイクル後にバスに出て、消費側はその次のサイクルに issue できる。
-//     なので生産側によらず、消費側が I / F1 / MEM なら 1、F2 なら 2、fdiv なら 3。
-//     F2 は fdiv を出した次のサイクルに fdiv 以外を出さない）
+//   - 定型テストの間隔（issue を i とすると、I / MEM / F1 は i+2、F2（fdiv も）は i+3 に書く。
+//     wakeup は I / F1 が issue のサイクル、F2 は 1 サイクル後にバスに出て、消費側はその次のサイクルに issue できる。
+//     なので生産側によらず、消費側が I / F1 / MEM なら 1、F2 なら 2）
 
 module tb_backend_top
   import types::*;
@@ -1174,7 +1173,7 @@ module tb_backend_top
       end
       K_FDIV: begin
         u.imm_type = IMM_D;
-        u.dest_fu = FU_FDIV;
+        u.dest_fu = FU_FADD;
         u.fu_op = OP_FDIV;
         e.value = m_fdiv(a, b);
       end
@@ -1852,7 +1851,7 @@ module tb_backend_top
     dir_chain(K_FMUL, 5, 1);
     dir_chain(K_FADD, 4, 2);
     dir_chain(K_FSQRT, 4, 2);
-    dir_chain(K_FDIV, 4, 3);
+    dir_chain(K_FDIV, 4, 2);
     dir_pair(K_FLI, K_FCSIGN, 1, EV_WB, 1, 20'h00001);
     dir_pair(K_FMUL, K_FMUL, 1, EV_WB, 1, '0);
     dir_pair(K_ITOF, K_FADD, 2, EV_WB, 2, '0);
@@ -1863,9 +1862,9 @@ module tb_backend_top
     dir_pair(K_FMUL, K_FTOI, 1, EV_WB, 1, '0);
     dir_pair(K_FTOI, K_ITOF, 1, EV_WB, 2, '0);
     dir_pair(K_FDIV, K_FTOI, 1, EV_WB, 1, '0);
-    dir_pair(K_FADD, K_FDIV, 2, EV_WB, 3, '0);
+    dir_pair(K_FADD, K_FDIV, 2, EV_WB, 2, '0);
     dir_pair(K_FDIV, K_FADD, 1, EV_WB, 2, '0);
-    dir_pair(K_FMUL, K_FDIV, 1, EV_WB, 3, '0);
+    dir_pair(K_FMUL, K_FDIV, 1, EV_WB, 2, '0);
     dir_pair(K_ADDI, K_BR, 1, EV_WB, 1, 20'h00010);
     dir_pair(K_FADD, K_FBR, 2, EV_WB, 1, 20'h00010);
     dir_pair(K_FDIV, K_FBR, 1, EV_WB, 1, 20'h00010);

@@ -29,7 +29,7 @@ MODS := backend_top \
         eu_0_top eu_0_fu_0_top eu_0_fu_1_top add sub sra beq blt pc_plus_1_eu_0 br_target \
         eu_1_top eu_1_fu_0_top agu \
         eu_2_top eu_2_fu_0_top eu_2_fu_1_top eu_2_fu_2_top fbeq fblt fbr_target fcsign flhi fli pc_plus_1_eu_2 \
-        eu_3_top eu_3_fu_0_top eu_3_fu_1_top eu_3_fu_2_top \
+        eu_3_top eu_3_fu_0_top eu_3_fu_1_top \
         lsu_top ldq stq lsu_controller lsu_searcher
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))

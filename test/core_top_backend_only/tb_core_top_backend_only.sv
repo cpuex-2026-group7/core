@@ -1094,7 +1094,7 @@ module tb_core_top_backend_only
       end
       K_FDIV: begin
         u.imm_type = IMM_D;
-        u.dest_fu = FU_FDIV;
+        u.dest_fu = FU_FADD;
         u.fu_op = OP_FDIV;
         e.value = m_fdiv(a, b);
       end
@@ -1720,7 +1720,7 @@ module tb_core_top_backend_only
     dir_chain(K_FMUL, 5, 1);
     dir_chain(K_FADD, 4, 2);
     dir_chain(K_FSQRT, 4, 2);
-    dir_chain(K_FDIV, 4, 3);
+    dir_chain(K_FDIV, 4, 2);
     dir_pair(K_FLI, K_FCSIGN, 1, EV_WB, 1, 20'h00001);
     dir_pair(K_FMUL, K_FMUL, 1, EV_WB, 1, '0);
     dir_pair(K_ITOF, K_FADD, 2, EV_WB, 2, '0);
@@ -1731,9 +1731,9 @@ module tb_core_top_backend_only
     dir_pair(K_FMUL, K_FTOI, 1, EV_WB, 1, '0);
     dir_pair(K_FTOI, K_ITOF, 1, EV_WB, 2, '0);
     dir_pair(K_FDIV, K_FTOI, 1, EV_WB, 1, '0);
-    dir_pair(K_FADD, K_FDIV, 2, EV_WB, 3, '0);
+    dir_pair(K_FADD, K_FDIV, 2, EV_WB, 2, '0);
     dir_pair(K_FDIV, K_FADD, 1, EV_WB, 2, '0);
-    dir_pair(K_FMUL, K_FDIV, 1, EV_WB, 3, '0);
+    dir_pair(K_FMUL, K_FDIV, 1, EV_WB, 2, '0);
     dir_pair(K_ADDI, K_BR, 1, EV_WB, 1, 20'h00010);
     dir_pair(K_FADD, K_FBR, 2, EV_WB, 1, 20'h00010);
     dir_pair(K_FDIV, K_FBR, 1, EV_WB, 1, 20'h00010);
