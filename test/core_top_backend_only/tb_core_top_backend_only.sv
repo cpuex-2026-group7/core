@@ -1886,9 +1886,9 @@ module tb_core_top_backend_only
   // ---------------- 最後の照合 ----------------
 
   // 今のメモリの中身（D$ に valid なラインがあればそれ、無ければ DRAM）
-  // D$ は 2-way × 2048 セット。meta_ram は {valid, dirty, tag}（tag は 19bit、全部で 21bit）
-  localparam int DC_META_W = 21;
-  localparam int DC_TAG_BITS = 19;
+  // D$ は 2-way × 2048 セット。meta_ram は {valid, dirty, tag}（アドレスは 25bit なので tag は 12bit、全部で 14bit）
+  localparam int DC_META_W = 14;
+  localparam int DC_TAG_BITS = 12;
 
   function automatic word_t real_mem(int a);
     int idx, ofs;

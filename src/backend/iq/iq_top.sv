@@ -179,45 +179,56 @@ module iq_top
     wakeup_float[2] = iq_f_wakeup[1];
   end
 
-  function automatic logic get_preg_ready(input preg_t preg);
-    if (preg.typ == PREG_TYPE_INT) return preg_ready_int[preg.idx];
-    else if (preg.typ == PREG_TYPE_FLOAT) return preg_ready_float[preg.idx];
+  function automatic logic get_preg_ready(input preg_t preg, input logic ready_int[PREG_NUM_INT],
+                                          input logic ready_float[PREG_NUM_FLOAT]);
+    if (preg.typ == PREG_TYPE_INT) return ready_int[preg.idx];
+    else if (preg.typ == PREG_TYPE_FLOAT) return ready_float[preg.idx];
     else return 1'b1;
   endfunction
 
-  // 同じサイクルにdispatchされたrdとrsの依存を検知
-  function automatic logic block_dispatched_rd(input preg_t p);
-    logic found = 1'b0;
+  // 同じサイクルにdispatchされるrdをまとめておく(無効ならNONE)
+  localparam int DISPATCH_W_ALL = DISPATCH_W_I + DISPATCH_W_MEM + DISPATCH_W_F;
+  localparam preg_t PREG_NONE = '{typ: PREG_TYPE_NONE, idx: '0};
+  preg_t dispatched_rd[DISPATCH_W_ALL];
+  always_comb begin
     for (int i = 0; i < DISPATCH_W_I; i++) begin
-      if (disp_valid_i[i] && disp_uop_i[i].rd == p) found = 1'b1;
+      dispatched_rd[i] = disp_valid_i[i] ? disp_uop_i[i].rd : PREG_NONE;
     end
     for (int i = 0; i < DISPATCH_W_MEM; i++) begin
-      if (disp_valid_mem[i] && disp_uop_mem[i].rd == p) found = 1'b1;
+      dispatched_rd[DISPATCH_W_I+i] = disp_valid_mem[i] ? disp_uop_mem[i].rd : PREG_NONE;
     end
     for (int i = 0; i < DISPATCH_W_F; i++) begin
-      if (disp_valid_f[i] && disp_uop_f[i].rd == p) found = 1'b1;
+      dispatched_rd[DISPATCH_W_I+DISPATCH_W_MEM+i] = disp_valid_f[i] ? disp_uop_f[i].rd : PREG_NONE;
+    end
+  end
+
+  // 同じサイクルにdispatchされたrdとrsの依存を検知
+  function automatic logic block_dispatched_rd(input preg_t p, input preg_t rd[DISPATCH_W_ALL]);
+    logic found = 1'b0;
+    for (int i = 0; i < DISPATCH_W_ALL; i++) begin
+      if (rd[i] == p) found |= 1'b1;
     end
     return p.typ != PREG_TYPE_NONE && found;
   endfunction
 
   always_comb begin
     for (int i = 0; i < DISPATCH_W_I; i++) begin
-      disp_rs1_ready_i[i] = get_preg_ready(disp_uop_i[i].rs1);
-      if (block_dispatched_rd(disp_uop_i[i].rs1)) disp_rs1_ready_i[i] = 1'b0;
-      disp_rs2_ready_i[i] = get_preg_ready(disp_uop_i[i].rs2);
-      if (block_dispatched_rd(disp_uop_i[i].rs2)) disp_rs2_ready_i[i] = 1'b0;
+      disp_rs1_ready_i[i] = get_preg_ready(disp_uop_i[i].rs1, preg_ready_int, preg_ready_float);
+      if (block_dispatched_rd(disp_uop_i[i].rs1, dispatched_rd)) disp_rs1_ready_i[i] = 1'b0;
+      disp_rs2_ready_i[i] = get_preg_ready(disp_uop_i[i].rs2, preg_ready_int, preg_ready_float);
+      if (block_dispatched_rd(disp_uop_i[i].rs2, dispatched_rd)) disp_rs2_ready_i[i] = 1'b0;
     end
     for (int i = 0; i < DISPATCH_W_MEM; i++) begin
-      disp_rs1_ready_mem[i] = get_preg_ready(disp_uop_mem[i].rs1);
-      if (block_dispatched_rd(disp_uop_mem[i].rs1)) disp_rs1_ready_mem[i] = 1'b0;
-      disp_rs2_ready_mem[i] = get_preg_ready(disp_uop_mem[i].rs2);
-      if (block_dispatched_rd(disp_uop_mem[i].rs2)) disp_rs2_ready_mem[i] = 1'b0;
+      disp_rs1_ready_mem[i] = get_preg_ready(disp_uop_mem[i].rs1, preg_ready_int, preg_ready_float);
+      if (block_dispatched_rd(disp_uop_mem[i].rs1, dispatched_rd)) disp_rs1_ready_mem[i] = 1'b0;
+      disp_rs2_ready_mem[i] = get_preg_ready(disp_uop_mem[i].rs2, preg_ready_int, preg_ready_float);
+      if (block_dispatched_rd(disp_uop_mem[i].rs2, dispatched_rd)) disp_rs2_ready_mem[i] = 1'b0;
     end
     for (int i = 0; i < DISPATCH_W_F; i++) begin
-      disp_rs1_ready_f[i] = get_preg_ready(disp_uop_f[i].rs1);
-      if (block_dispatched_rd(disp_uop_f[i].rs1)) disp_rs1_ready_f[i] = 1'b0;
-      disp_rs2_ready_f[i] = get_preg_ready(disp_uop_f[i].rs2);
-      if (block_dispatched_rd(disp_uop_f[i].rs2)) disp_rs2_ready_f[i] = 1'b0;
+      disp_rs1_ready_f[i] = get_preg_ready(disp_uop_f[i].rs1, preg_ready_int, preg_ready_float);
+      if (block_dispatched_rd(disp_uop_f[i].rs1, dispatched_rd)) disp_rs1_ready_f[i] = 1'b0;
+      disp_rs2_ready_f[i] = get_preg_ready(disp_uop_f[i].rs2, preg_ready_int, preg_ready_float);
+      if (block_dispatched_rd(disp_uop_f[i].rs2, dispatched_rd)) disp_rs2_ready_f[i] = 1'b0;
     end
   end
 
