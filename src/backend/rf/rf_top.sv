@@ -104,36 +104,37 @@ module rf_top
   );
 
   // WBからのバイパス
-  function automatic word_t apply_bypass_int(preg_idx_t idx, word_t val);
+  function automatic word_t apply_bypass_int(preg_idx_t idx, word_t val, ex_wb_t wb[W_INT]);
     for (int i = 0; i < W_INT; i++) begin
-      if (wb_int[i].valid && wb_int[i].rd.idx == idx) begin
-        return wb_int[i].value;
+      if (wb[i].valid && wb[i].rd.idx == idx) begin
+        return wb[i].value;
       end
     end
     return val;
   endfunction
 
-  function automatic word_t apply_bypass_float(preg_idx_t idx, word_t val);
+  function automatic word_t apply_bypass_float(preg_idx_t idx, word_t val, ex_wb_t wb[W_FLOAT]);
     for (int i = 0; i < W_FLOAT; i++) begin
-      if (wb_float[i].valid && wb_float[i].rd.idx == idx) begin
-        return wb_float[i].value;
+      if (wb[i].valid && wb[i].rd.idx == idx) begin
+        return wb[i].value;
       end
     end
     return val;
   endfunction
 
-  function automatic word_t get_val_int(preg_t preg, word_t val);
-    return preg.typ == PREG_TYPE_NONE ? '0 : apply_bypass_int(preg.idx, val);
+  function automatic word_t get_val_int(preg_t preg, word_t val, ex_wb_t wb[W_INT]);
+    return preg.typ == PREG_TYPE_NONE ? '0 : apply_bypass_int(preg.idx, val, wb);
   endfunction
 
-  function automatic word_t get_val_float(preg_t preg, word_t val);
-    return preg.typ == PREG_TYPE_NONE ? '0 : apply_bypass_float(preg.idx, val);
+  function automatic word_t get_val_float(preg_t preg, word_t val, ex_wb_t wb[W_FLOAT]);
+    return preg.typ == PREG_TYPE_NONE ? '0 : apply_bypass_float(preg.idx, val, wb);
   endfunction
 
-  function automatic word_t get_val_int_or_float(preg_t preg, word_t val_int, word_t val_float);
+  function automatic word_t get_val_int_or_float(preg_t preg, word_t val_int, word_t val_float, ex_wb_t wb_i[W_INT],
+                                                 ex_wb_t wb_f[W_FLOAT]);
     case (preg.typ)
-      PREG_TYPE_INT: return apply_bypass_int(preg.idx, val_int);
-      PREG_TYPE_FLOAT: return apply_bypass_float(preg.idx, val_float);
+      PREG_TYPE_INT: return apply_bypass_int(preg.idx, val_int, wb_i);
+      PREG_TYPE_FLOAT: return apply_bypass_float(preg.idx, val_float, wb_f);
       default: return '0;  // PREG_TYPE_NONE
     endcase
   endfunction
@@ -144,8 +145,8 @@ module rf_top
     rr_ex_i[0].common.rd = rr_i_ff[0].rd;
     rr_ex_i[0].common.rs1 = rr_i_ff[0].rs1;
     rr_ex_i[0].common.rs2 = rr_i_ff[0].rs2;
-    rr_ex_i[0].common.rs1_val = get_val_int(rr_i_ff[0].rs1, r_data_int[0]);
-    rr_ex_i[0].common.rs2_val = get_val_int(rr_i_ff[0].rs2, r_data_int[1]);
+    rr_ex_i[0].common.rs1_val = get_val_int(rr_i_ff[0].rs1, r_data_int[0], wb_int);
+    rr_ex_i[0].common.rs2_val = get_val_int(rr_i_ff[0].rs2, r_data_int[1], wb_int);
     rr_ex_i[0].common.dest_fu = rr_i_ff[0].dest_fu;
     rr_ex_i[0].common.brmask = apply_br_resolve(rr_i_ff[0].brmask, br_update_ff);
     rr_ex_i[0].payload = rr_payload_i_ff[0];
@@ -155,8 +156,9 @@ module rf_top
     rr_ex_mem[0].common.rd = rr_mem_ff[0].rd;
     rr_ex_mem[0].common.rs1 = rr_mem_ff[0].rs1;
     rr_ex_mem[0].common.rs2 = rr_mem_ff[0].rs2;
-    rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, r_data_int[2]);
-    rr_ex_mem[0].common.rs2_val = get_val_int_or_float(rr_mem_ff[0].rs2, r_data_int[3], r_data_float[0]);
+    rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, r_data_int[2], wb_int);
+    rr_ex_mem[0].common.rs2_val =
+      get_val_int_or_float(rr_mem_ff[0].rs2, r_data_int[3], r_data_float[0], wb_int, wb_float);
     rr_ex_mem[0].common.dest_fu = rr_mem_ff[0].dest_fu;
     rr_ex_mem[0].common.brmask = apply_br_resolve(rr_mem_ff[0].brmask, br_update_ff);
     rr_ex_mem[0].payload = rr_payload_mem_ff[0];
@@ -167,8 +169,8 @@ module rf_top
     rr_ex_f[0].common.rd = rr_f_ff[0].rd;
     rr_ex_f[0].common.rs1 = rr_f_ff[0].rs1;
     rr_ex_f[0].common.rs2 = rr_f_ff[0].rs2;
-    rr_ex_f[0].common.rs1_val = get_val_float(rr_f_ff[0].rs1, r_data_float[1]);
-    rr_ex_f[0].common.rs2_val = get_val_float(rr_f_ff[0].rs2, r_data_float[2]);
+    rr_ex_f[0].common.rs1_val = get_val_float(rr_f_ff[0].rs1, r_data_float[1], wb_float);
+    rr_ex_f[0].common.rs2_val = get_val_float(rr_f_ff[0].rs2, r_data_float[2], wb_float);
     rr_ex_f[0].common.dest_fu = rr_f_ff[0].dest_fu;
     rr_ex_f[0].common.brmask = apply_br_resolve(rr_f_ff[0].brmask, br_update_ff);
     rr_ex_f[0].payload = rr_payload_f_ff[0];
@@ -178,8 +180,8 @@ module rf_top
     rr_ex_f[1].common.rd = rr_f_ff[1].rd;
     rr_ex_f[1].common.rs1 = rr_f_ff[1].rs1;
     rr_ex_f[1].common.rs2 = rr_f_ff[1].rs2;
-    rr_ex_f[1].common.rs1_val = get_val_int_or_float(rr_f_ff[1].rs1, r_data_int[4], r_data_float[3]);
-    rr_ex_f[1].common.rs2_val = get_val_float(rr_f_ff[1].rs2, r_data_float[4]);
+    rr_ex_f[1].common.rs1_val = get_val_int_or_float(rr_f_ff[1].rs1, r_data_int[4], r_data_float[3], wb_int, wb_float);
+    rr_ex_f[1].common.rs2_val = get_val_float(rr_f_ff[1].rs2, r_data_float[4], wb_float);
     rr_ex_f[1].common.dest_fu = rr_f_ff[1].dest_fu;
     rr_ex_f[1].common.brmask = apply_br_resolve(rr_f_ff[1].brmask, br_update_ff);
     rr_ex_f[1].payload = rr_payload_f_ff[1];

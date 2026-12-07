@@ -67,20 +67,22 @@ module iq_core
   endfunction
 
   // まだwakeupされてないソースにだけ当てる
-  function automatic src_reg_t apply_wakeup(input src_reg_t r, input bit use_int, input bit use_float);
+  function automatic src_reg_t apply_wakeup(input src_reg_t r, input bit use_int, input bit use_float,
+                                            input wakeup_t wakeup_int[WAKEUP_W_INT],
+                                            input wakeup_t wakeup_float[WAKEUP_W_FLOAT]);
     src_reg_t ret = r;
     logic is_int = !use_float || r.preg.typ == PREG_TYPE_INT;
     logic is_float = !use_int || r.preg.typ == PREG_TYPE_FLOAT;
     // iのwakeupを見る
     if (use_int && is_int && !r.ready) begin
       for (int i = 0; i < WAKEUP_W_INT; i++) begin
-        if (coming_wakeup_int[i].valid && coming_wakeup_int[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
+        if (wakeup_int[i].valid && wakeup_int[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
       end
     end
     // fのwakeupを見る
     if (use_float && is_float && !r.ready) begin
       for (int i = 0; i < WAKEUP_W_FLOAT; i++) begin
-        if (coming_wakeup_float[i].valid && coming_wakeup_float[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
+        if (wakeup_float[i].valid && wakeup_float[i].preg.idx == r.preg.idx) ret.ready = 1'b1;
       end
     end
     return ret;
@@ -239,8 +241,8 @@ module iq_core
   always_comb begin
     n_iq_ff = iq_ff;
     for (int i = 0; i < SIZE; i++) begin
-      n_iq_ff[i].rs1 = apply_wakeup(n_iq_ff[i].rs1, RS1_INT, RS1_FLOAT);
-      n_iq_ff[i].rs2 = apply_wakeup(n_iq_ff[i].rs2, RS2_INT, RS2_FLOAT);
+      n_iq_ff[i].rs1 = apply_wakeup(n_iq_ff[i].rs1, RS1_INT, RS1_FLOAT, coming_wakeup_int, coming_wakeup_float);
+      n_iq_ff[i].rs2 = apply_wakeup(n_iq_ff[i].rs2, RS2_INT, RS2_FLOAT, coming_wakeup_int, coming_wakeup_float);
       n_iq_ff[i].brmask = apply_br_resolve(iq_ff[i].brmask, br_update_ff);
     end
 
@@ -248,8 +250,10 @@ module iq_core
     for (int i = 0; i < DISP_W; i++) begin
       if (alloc_valid[i]) begin
         n_iq_ff[alloc_slot[i]] = disp_entry[i];
-        n_iq_ff[alloc_slot[i]].rs1 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs1, RS1_INT, RS1_FLOAT);
-        n_iq_ff[alloc_slot[i]].rs2 = apply_wakeup(n_iq_ff[alloc_slot[i]].rs2, RS2_INT, RS2_FLOAT);
+        n_iq_ff[alloc_slot[i]].rs1 =
+          apply_wakeup(n_iq_ff[alloc_slot[i]].rs1, RS1_INT, RS1_FLOAT, coming_wakeup_int, coming_wakeup_float);
+        n_iq_ff[alloc_slot[i]].rs2 =
+          apply_wakeup(n_iq_ff[alloc_slot[i]].rs2, RS2_INT, RS2_FLOAT, coming_wakeup_int, coming_wakeup_float);
         n_iq_ff[alloc_slot[i]].brmask = apply_br_resolve(disp_entry[i].brmask, br_update_ff);
       end
     end
