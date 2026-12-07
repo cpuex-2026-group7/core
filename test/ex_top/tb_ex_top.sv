@@ -26,14 +26,13 @@
 //   - rr_ex は RR で今の br_update と flush を当てた後のもの。brmask は今の kill_mask / resolve_mask と重ねず、
 //     rst と flush のサイクルには何も出さない
 //   - rst は最初の 3 サイクルだけ（途中の rst は EU ごとのテストで見ている）
-//   - F2 に valid な fdiv を出した次のサイクルは、F2 に fdiv 以外を出さない（IQ が止める）
 //
 // negedge で次のサイクルの入力を入れ、1ns 待ってから出力を見る。
 //
 // テストの前提にしている仕様（rr_ex がサイクル t に来たとする）
 //   - imm = imm_type で拡張した imm。A は {imm[19:0], 12'b0}、B は imm[19:0] の符号拡張、
 //     C / D は imm[14:0] の符号拡張
-//   - 書き込みのサイクル：I / MEM / F1 は t+1、F2 は t+2（fdiv は t+3）
+//   - 書き込みのサイクル：I / MEM / F1 は t+1、F2 は t+2（fdiv も）
 //   - その後の各サイクル k で、k の flush か「その時点の brmask & k の kill_mask」で消える。
 //     brmask は各サイクルの resolve_mask でビットを落とす
 //   - F1 は wb_f_float[0] と wb_f_int の両方に同じ valid / rd / rob_idx を出す（どちらの PRF に書くかは rf_top が
@@ -69,8 +68,7 @@ module tb_ex_top
   localparam int NLANE = 4;
 
   // rr_ex から書き込みまでのサイクル数
-  function automatic int lane_lat(int l, logic is_fdiv);
-    if (is_fdiv) return 3;
+  function automatic int lane_lat(int l);
     return (l == L_F2) ? 2 : 1;
   endfunction
 
@@ -233,8 +231,7 @@ module tb_ex_top
       OP_FLI, OP_FLHI, OP_FCSIGN, OP_FMUL: return FU_FSHORT;
       OP_FTOI: return FU_FTOI;
       OP_ITOF: return FU_ITOF;
-      OP_FADD, OP_FSUB, OP_FSQRT: return FU_FADD;
-      OP_FDIV: return FU_FDIV;
+      OP_FADD, OP_FSUB, OP_FSQRT, OP_FDIV: return FU_FADD;
       OP_LOAD, OP_STORE: return FU_MEM;
       default: return FU_IBR;
     endcase
@@ -458,8 +455,6 @@ module tb_ex_top
   int n_two_mis;             // 同じサイクルに 2 本とも mispredict
   int n_oldest_f1;           // 2 本の mispredict で F1 の方が古かった
   int n_flush;
-  int n_fdiv_bubble;         // fdiv の次のサイクルに F2 を空けた
-  logic prev_f2_fdiv;        // 前のサイクルに F2 に valid な fdiv を出した
 
   task automatic fail(string msg);
     errors++;
@@ -680,11 +675,6 @@ module tb_ex_top
     v = rnd(3) != 0;
     if (!v) return;
     op = (rnd(3) == 0) ? OP_FDIV : f2_ops[rnd(NF2)];
-    if (prev_f2_fdiv && op != OP_FDIV) begin
-      n_fdiv_bubble++;
-      v = 1'b0;
-      return;
-    end
     void'(set_age(e, 1'b0));
     r.common.valid = 1'b1;
     r.common.rs1_val = rnd_word();
@@ -844,7 +834,6 @@ module tb_ex_top
     errors = 0;
     exp_upd = '0;
     newest_age = 0;
-    prev_f2_fdiv = 1'b0;
     for (int i = 0; i < MAX_BR; i++) alloc[i] = 1'b0;
   end
 
@@ -884,7 +873,6 @@ module tb_ex_top
       gen_mem(rm, e[L_MEM], v[L_MEM]);
       gen_flong(L_F2, rf[1], e[L_F2], v[L_F2]);
     end
-    prev_f2_fdiv = !r_k && !f_k && v[L_F2] && e[L_F2].op == OP_FDIV;
     rst = r_k;
     flush = f_k;
     in_i = ri;
@@ -914,7 +902,7 @@ module tb_ex_top
     for (int l = 0; l < NLANE; l++) begin
       if (!v[l]) continue;
       e[l].t_in = cyc;
-      e[l].t_wb = cyc + lane_lat(l, e[l].op == OP_FDIV);
+      e[l].t_wb = cyc + lane_lat(l);
       q.push_back(e[l]);
     end
 
@@ -924,7 +912,6 @@ module tb_ex_top
                n_wb[L_F1], n_f1_int, n_wb[L_F2], n_op[OP_FDIV]);
       $display("途中で kill / flush I %0d / MEM %0d / F1 %0d / F2 %0d（flush %0d 回）", n_killed[L_I],
                n_killed[L_MEM], n_killed[L_F1], n_killed[L_F2], n_flush);
-      $display("fdiv の次のサイクルに F2 を空けた %0d", n_fdiv_bubble);
       for (int i = 0; i <= OP_STORE; i++) begin
         op_t o;
         o = op_t'(i);

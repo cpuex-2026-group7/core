@@ -54,7 +54,7 @@ CORE_MODS := core_top async_to_sync seven_seg \
              eu_0_top eu_0_fu_0_top eu_0_fu_1_top add sub sra beq blt pc_plus_1_eu_0 br_target \
              eu_1_top eu_1_fu_0_top agu \
              eu_2_top eu_2_fu_0_top eu_2_fu_1_top eu_2_fu_2_top fbeq fblt fbr_target fcsign flhi fli pc_plus_1_eu_2 \
-             eu_3_top eu_3_fu_0_top eu_3_fu_1_top eu_3_fu_2_top \
+             eu_3_top eu_3_fu_0_top eu_3_fu_1_top \
              lsu_top ldq stq lsu_controller lsu_searcher
 
 MEM_MODS := mem_top recv_loader send_loader imem router d_cache dram_buf dram_controller uart_rx uart_tx

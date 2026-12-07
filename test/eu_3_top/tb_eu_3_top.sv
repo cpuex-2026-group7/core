@@ -13,16 +13,13 @@
 // negedge で次のサイクルの入力（rr_ex / br_update_ff / flush / rst）を入れ、1ns 待ってから出力を見る。
 //
 // テストの前提にしている仕様（rr_ex がサイクル t に来たとする）
-//   - 入口の FF から結果が出るまで fdiv は STAGES_FDIV（= 3）段、ほかは STAGES（= 2）段で、
-//     サイクル t+段数 に to_wb_float に出る
-//   - valid な fdiv がサイクル t に来たら、t+1 には fdiv 以外の valid な命令は来ない（IQ が止める）。
-//     t に rst が立っていれば止めなくてよい
+//   - 入口の FF から結果が出るまでどれも STAGES（= 2）段で、サイクル t+2 に to_wb_float に出る
 //   - サイクル t+1 で生きている条件：rr_ex.valid && !t の rst
 //     その後の各サイクル k で、k の flush か「その時点の brmask & k の kill_mask」で消える。
 //     k の rst で次のサイクルから全部消える。brmask は各サイクルの resolve_mask でビットを落とす
 //   - to_wb_float は書き込みのサイクルの kill / flush まで当てたもの。rd / rob_idx は t の rr_ex のもの
 //   - fu_op は命令の [28:25]（ITOF 1000、FSQRT 1010、FADD 1100、FSUB 1101、FDIV 1111）。
-//     dest_fu は ITOF が FU_ITOF、FADD / FSUB / FSQRT が FU_FADD、FDIV が FU_FDIV
+//     dest_fu は ITOF が FU_ITOF、FADD / FSUB / FSQRT / FDIV が FU_FADD
 //   - rr_ex は RR で今の br_update と flush を当てた後のものなので、brmask は今の kill_mask / resolve_mask と
 //     重ねず、flush のサイクルの rr_ex.valid は 0
 
@@ -40,8 +37,7 @@ module tb_eu_3_top
 
   localparam int MAX_ERRORS = 30;
   localparam int STAGES = 2;  // 入口の FF から結果が出るまで
-  localparam int STAGES_FDIV = 3;
-  localparam int MAX_AGE = STAGES_FDIV - 1;  // pipe の添字は入ってからのサイクル数 - 1
+  localparam int MAX_AGE = STAGES - 1;  // pipe の添字は入ってからのサイクル数 - 1
 
   logic clk = 1'b0;
   always #5 clk = ~clk;
@@ -90,7 +86,7 @@ module tb_eu_3_top
   endfunction
 
   function automatic int op_stages(op_t op);
-    return (op == OP_FDIV) ? STAGES_FDIV : STAGES;
+    return STAGES;
   endfunction
 
   // 書き込みが続いたかを数えるときの種類
@@ -160,19 +156,14 @@ module tb_eu_3_top
     return u;
   endfunction
 
-  // 前のサイクルに valid な fdiv が来たか（rst のサイクルは除く）
-  logic prev_fdiv;
-
   function automatic in_t gen_input(int cyc);
     in_t x;
     x.rst = cyc < 3 || rnd(2000) == 0;
     x.flush = rnd(50) == 0;
     x.upd = gen_br_update();
     x.rr = '0;
-    // fdiv が続くものと、fdiv の次のサイクルに空くものを多めに出す
-    x.op = (rnd(3) == 0) ? OP_FDIV : op_t'(rnd(NOPS));
+    x.op = op_t'(rnd(NOPS));
     x.rr.common.valid = rnd(8) != 0 && !x.flush;
-    if (prev_fdiv && x.op != OP_FDIV) x.rr.common.valid = 1'b0;
     x.rr.common.rs1_val = rnd_word();
     x.rr.common.rs2_val = rnd_word();
     x.rr.common.rs1 = preg_t'{typ: (x.op == OP_ITOF) ? PREG_TYPE_INT : PREG_TYPE_FLOAT, idx: preg_idx_t'(rnd(64))};
@@ -183,7 +174,6 @@ module tb_eu_3_top
     x.rr.common.rd = preg_t'{typ: (rnd(8) == 0) ? PREG_TYPE_NONE : PREG_TYPE_FLOAT, idx: preg_idx_t'(rnd(64))};
     case (x.op)
       OP_ITOF: x.rr.common.dest_fu = FU_ITOF;
-      OP_FDIV: x.rr.common.dest_fu = FU_FDIV;
       default: x.rr.common.dest_fu = FU_FADD;
     endcase
     x.rr.payload.fu_op = op_fu_op(x.op);
@@ -213,7 +203,6 @@ module tb_eu_3_top
   int n_wb;
   int n_op[NOPS];
   int n_back_to_back;  // 違う種類（ITOF / FADD 系 / FDIV）が続けて書いたもの
-  int n_fdiv_then_bubble;  // fdiv の次のサイクルに止めたもの
   int n_inflight_kill;
   int n_inflight_flush;
   op_t last_wb_op;
@@ -281,8 +270,6 @@ module tb_eu_3_top
 
   // 次のサイクルに進める
   task automatic advance();
-    if (prev_fdiv && !cur.rr.common.valid) n_fdiv_then_bubble++;
-    prev_fdiv = !cur.rst && cur.rr.common.valid && cur.op == OP_FDIV;
     if (cur.rst) begin
       for (int a = 0; a <= MAX_AGE; a++) pipe[a].valid = 1'b0;
       return;
@@ -309,7 +296,6 @@ module tb_eu_3_top
     cyc = 0;
     errors = 0;
     last_wb_cyc = -10;
-    prev_fdiv = 1'b0;
     for (int a = 0; a <= MAX_AGE; a++) pipe[a].valid = 1'b0;
   end
 
@@ -330,7 +316,6 @@ module tb_eu_3_top
       $display("書き込みを確かめた命令 %0d", n_wb);
       for (int i = 0; i < NOPS; i++) $display("  %-5s %0d", op_name(op_t'(i)), n_op[i]);
       $display("  違う種類（ITOF / FADD 系 / FDIV）が続けて書いたもの %0d", n_back_to_back);
-      $display("  fdiv の次のサイクルに空けたもの %0d", n_fdiv_then_bubble);
       $display("  途中で kill %0d / flush %0d（段ごとに数えたもの）", n_inflight_kill, n_inflight_flush);
       if (errors == 0) $display("PASS");
       else $display("FAIL（%0d 件）", errors);

@@ -432,7 +432,10 @@ proc project_sv_files {} {
     }
     set fpu [file join $src fpu fpu_repository src]
     if {[file isdirectory $fpu]} {
-        foreach f [find_sv_files $fpu] { lappend want [file normalize $f] }
+        foreach f [find_sv_files $fpu] {
+            if {[regexp -nocase {/archive/} $f]} { continue }
+            lappend want [file normalize $f]
+        }
     } else {
         puts "WARNING: $fpu not found"
     }
