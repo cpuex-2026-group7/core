@@ -37,6 +37,11 @@ package frontend_pkg;
     ftq_bp_data_t bp_data;
   } ftq_data_t;
 
+  typedef struct packed {
+    types::pc_t pc;
+    ftq_bp_data_t bp_data;
+  } ftq_data_imm_t;
+
   typedef isa::instr_t [FETCH_W-1:0] instr_array_t;
   typedef ooo_types::brmask_t [FETCH_W-1:0] brmask_array_t;
   typedef ooo_types::br_tag_t [FETCH_W-1:0] brtag_array_t;

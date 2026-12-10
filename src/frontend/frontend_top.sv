@@ -313,7 +313,6 @@ module frontend_top #(
       .pop(ftq_pop),
       .full(ftq_full),
       .restore_en(!excp && ber),
-      .restore_idx(br_update.ftq_idx),
       .restore_pc_lsb(br_update.pc[frontend_pkg::FETCH_LANE_W-1:0])
   );
 
