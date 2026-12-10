@@ -64,7 +64,6 @@ package frontend_pkg;
 
   typedef struct packed {
     btb_tag_t tag;
-    logic valid;
     types::pc_t target;
   } btb_entry_t;
 

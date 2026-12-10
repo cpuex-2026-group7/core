@@ -19,12 +19,15 @@ module btb
   localparam int BTB_ENTRY_SIZE = frontend_pkg::BTB_ENTRY_SIZE;
   localparam int BTB_TAG_WIDTH  = frontend_pkg::BTB_TAG_WIDTH;
 
+  (* ram_style = "block" *)
   frontend_pkg::btb_entry_t btb_entry[BTB_ENTRY_SIZE];
 
-  frontend_pkg::btb_resp_t lookup_resp_F0;
+  logic [BTB_ENTRY_SIZE-1:0] btb_entry_valid;
+  logic btb_entry_valid_F1;
 
   frontend_pkg::btb_idx_t pc_idx, btb_upd_idx;
   frontend_pkg::btb_tag_t pc_tag, btb_upd_tag;
+  frontend_pkg::btb_tag_t pc_tag_F1;
 
   function automatic frontend_pkg::btb_idx_t get_idx(input types::pc_t in_pc);
     return in_pc[$clog2(BTB_ENTRY_SIZE)-1:0];
@@ -39,31 +42,46 @@ module btb
   assign btb_upd_idx = get_idx(btb_update.pc);
   assign btb_upd_tag = get_tag(btb_update.pc);
 
-  always_comb begin : find_entry
-    lookup_resp_F0 = '0;
-    if (btb_entry[pc_idx].valid && btb_entry[pc_idx].tag == pc_tag) begin
-      lookup_resp_F0.hit = 1'b1;
-      lookup_resp_F0.content = btb_entry[pc_idx];
+  frontend_pkg::btb_entry_t btb_entry_o;
+
+  always_ff @(posedge clk) begin : get_entry
+    if (en) btb_entry_o <= btb_entry[pc_idx];
+  end
+
+  always_ff @(posedge clk) begin : propagate_tag
+    if (en) begin
+      pc_tag_F1 <= pc_tag;
     end
   end
 
-  always_ff @(posedge clk) begin : register_resp
-    if (rst) begin
-      resp <= '0;
-    end else if (en) begin
-      resp <= lookup_resp_F0;
+  always_comb begin : make_resp
+    resp = '0;
+    if (btb_entry_valid_F1 && btb_entry_o.tag == pc_tag_F1) begin
+      resp.hit = 1'b1;
+      resp.content = btb_entry_o;
     end
+  end
+
+  always_ff @(posedge clk) begin : propagate_valid
+    if (rst)
+      btb_entry_valid_F1 <= '0;
+    else if (en)
+      btb_entry_valid_F1 <= btb_entry_valid[pc_idx];
+  end
+
+  always_ff @(posedge clk) begin : update_valid
+    if (rst)
+      btb_entry_valid <= '0;
+    else if (update_en)
+      btb_entry_valid[btb_upd_idx] <= btb_update.valid;
   end
 
   always_ff @(posedge clk) begin : update_btb_entries
-    if (rst) begin
-      for (int i = 0; i < BTB_ENTRY_SIZE; i++) begin
-        btb_entry[i] <= '0;
-      end
-    end else if (update_en) begin
-      btb_entry[btb_upd_idx].tag <= btb_upd_tag;
-      btb_entry[btb_upd_idx].valid <= btb_update.valid;
-      btb_entry[btb_upd_idx].target <= btb_update.target;
+    if (update_en) begin
+      btb_entry[btb_upd_idx] <= '{
+        tag: btb_upd_tag,
+        target: btb_update.target
+      };
     end
   end
 
