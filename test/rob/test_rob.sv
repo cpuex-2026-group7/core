@@ -73,7 +73,6 @@ module test_rob;
       .pop(ftq_pop),
       .full(ftq_full),
       .restore_en(!excp && br_update.mispredict),
-      .restore_idx(br_update.ftq_idx),
       .restore_pc_lsb(br_update.pc[FETCH_LANE_W-1:0])
   );
 
@@ -498,7 +497,7 @@ module test_rob;
 
     // Push FTQ entry for Row 0 bank 0 (BEQ at pc=0x40, lane 0)
     ftq_push = 1'b1;
-    ftq_din  = '{pc: 16'h0040, last_br_lane: 1'b0, bp_data: '{gshare_idx: 7'd5}};
+    ftq_din  = '{pc: 16'h0040, last_br_lane: 1'b0, bp_data: '{gshare_idx: 7'd5, default: '0}};
     // Row 0: [BEQ(pc=0x40, pred NT, brmask=bit2), ADD(pc=0x41, brmask=bit2|bit0)]
     // Resolve bit2 simultaneously on dispatch!
     br_update.resolve_mask = 8'b0000_0100;
@@ -676,7 +675,7 @@ module test_rob;
       // --- 6a: Same FTQ entry, 2 cond branches in same ROB row (lane0 NT, lane1 T) ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0040, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd10}};
+      ftq_din  = '{pc: 16'h0040, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd10, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_beq(16'h0040, 1'b0);   // lane 0, NT
       dis_uops[1] = mk_fbeq(16'h0041, 1'b1);  // lane 1, T
@@ -700,7 +699,7 @@ module test_rob;
       // --- 6b: Same FTQ entry (odd head PC=0x51!), 2 branches split across 2 ROB rows ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0051, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd11}};
+      ftq_din  = '{pc: 16'h0051, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd11, default: '0}};
       // Row 0: [ADD(0x50), BEQ(0x51 -> lane0, NT)]
       dis_mask = 2'b11;
       dis_uops[0] = mk_alu(16'h0050, mk_preg(PREG_TYPE_INT, 1));
@@ -744,11 +743,11 @@ module test_rob;
       do_reset();
       // FTQ#0: pc=0x60, last_br_lane=1 (branch at 0x61)
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0060, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd20}};
+      ftq_din  = '{pc: 16'h0060, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd20, default: '0}};
       tick();
       // FTQ#1: pc=0x62, last_br_lane=0 (branch at 0x62)
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0062, last_br_lane: fetch_lane_t'(0), bp_data: '{gshare_idx: 7'd21}};
+      ftq_din  = '{pc: 16'h0062, last_br_lane: fetch_lane_t'(0), bp_data: '{gshare_idx: 7'd21, default: '0}};
       // Dispatch both into Row 0!
       dis_mask = 2'b11;
       dis_uops[0] = mk_beq(16'h0061, 1'b0);  // FTQ#0, lane 1 (pops FTQ#0)
@@ -779,7 +778,7 @@ module test_rob;
       // --- 6d: JALR (pops FTQ, no GShare/GHR) & JAL (no FTQ/GShare/GHR) ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0070, last_br_lane: fetch_lane_t'(0), bp_data: '{gshare_idx: 7'd30}};
+      ftq_din  = '{pc: 16'h0070, last_br_lane: fetch_lane_t'(0), bp_data: '{gshare_idx: 7'd30, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_jalr(16'h0070, mk_preg(PREG_TYPE_INT, 2));
       dis_uops[1] = mk_jal(16'h0080, mk_preg(PREG_TYPE_INT, 3));
@@ -802,14 +801,14 @@ module test_rob;
       do_reset();
       // FTQ#0: pc=0x90, last_br_lane=1 (lane0=BEQ at 0x90, lane1=BEQ at 0x91)
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0090, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd40}};
+      ftq_din  = '{pc: 16'h0090, last_br_lane: fetch_lane_t'(1), bp_data: '{gshare_idx: 7'd40, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_beq(16'h0090, 1'b0, 8'b0000_0000);  // tag 0, pred NT
       dis_uops[1] = mk_beq(16'h0091, 1'b0, 8'b0000_0001);  // depends on tag 0
       tick();
       // Younger FTQ#1 pushed speculatively
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0092, last_br_lane: fetch_lane_t'(0), bp_data: '{gshare_idx: 7'd41}};
+      ftq_din  = '{pc: 16'h0092, last_br_lane: fetch_lane_t'(0), bp_data: '{gshare_idx: 7'd41, default: '0}};
       dis_mask = 2'b01;
       dis_uops[0] = mk_beq(16'h0092, 1'b0, 8'b0000_0001);
       tick();
@@ -842,10 +841,10 @@ module test_rob;
       // --- 6a (FETCH_W==1): Two branches from DIFFERENT FTQ entries in same ROB row ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0061, last_br_lane: '0, bp_data: '{gshare_idx: 7'd20}};
+      ftq_din  = '{pc: 16'h0061, last_br_lane: '0, bp_data: '{gshare_idx: 7'd20, default: '0}};
       tick();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0062, last_br_lane: '0, bp_data: '{gshare_idx: 7'd21}};
+      ftq_din  = '{pc: 16'h0062, last_br_lane: '0, bp_data: '{gshare_idx: 7'd21, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_beq(16'h0061, 1'b0);   // FTQ#0 (odd PC), NT
       dis_uops[1] = mk_fbeq(16'h0062, 1'b1);  // FTQ#1 (even PC), T (deferred to next cycle)
@@ -877,7 +876,7 @@ module test_rob;
       // --- 6b (FETCH_W==1): Branch + trailing non-branch commit together ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0051, last_br_lane: '0, bp_data: '{gshare_idx: 7'd11}};
+      ftq_din  = '{pc: 16'h0051, last_br_lane: '0, bp_data: '{gshare_idx: 7'd11, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_beq(16'h0051, 1'b1);
       dis_uops[1] = mk_alu(16'h0052, mk_preg(PREG_TYPE_INT, 2));
@@ -899,7 +898,7 @@ module test_rob;
       // --- 6c (FETCH_W==1): JALR (pops FTQ, no GShare/GHR) & JAL (no FTQ/GShare/GHR) ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0071, last_br_lane: '0, bp_data: '{gshare_idx: 7'd30}};
+      ftq_din  = '{pc: 16'h0071, last_br_lane: '0, bp_data: '{gshare_idx: 7'd30, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_jalr(16'h0071, mk_preg(PREG_TYPE_INT, 2));
       dis_uops[1] = mk_jal(16'h0080, mk_preg(PREG_TYPE_INT, 3));
@@ -921,13 +920,13 @@ module test_rob;
       // --- 6d (FETCH_W==1): Odd-PC mispredict restore keeps last_br_lane==0 and rewinds FTQ ---
       do_reset();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0091, last_br_lane: '0, bp_data: '{gshare_idx: 7'd40}};
+      ftq_din  = '{pc: 16'h0091, last_br_lane: '0, bp_data: '{gshare_idx: 7'd40, default: '0}};
       dis_mask = 2'b11;
       dis_uops[0] = mk_beq(16'h0091, 1'b0, 8'b0000_0000);
       dis_uops[1] = mk_alu(16'h0092, mk_preg(PREG_TYPE_INT, 5), 8'b0000_0001);
       tick();
       ftq_push = 1'b1;
-      ftq_din  = '{pc: 16'h0093, last_br_lane: '0, bp_data: '{gshare_idx: 7'd41}};
+      ftq_din  = '{pc: 16'h0093, last_br_lane: '0, bp_data: '{gshare_idx: 7'd41, default: '0}};
       dis_mask = 2'b01;
       dis_uops[0] = mk_beq(16'h0093, 1'b0, 8'b0000_0001);
       tick();
