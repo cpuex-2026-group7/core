@@ -29,6 +29,8 @@ package frontend_pkg;
 
   typedef struct packed {
     gshare_idx_t gshare_idx;
+    logic [FETCH_W-1:0] p;
+    logic [FETCH_W-1:0] h;
   } ftq_bp_data_t;
 
   typedef struct packed {
@@ -85,6 +87,7 @@ package frontend_pkg;
 
   typedef struct packed {
     logic [FETCH_W-1:0] taken;
+    logic [FETCH_W-1:0] h;
     gshare_idx_t gshare_idx;
   } bpd_resp_t;
 
