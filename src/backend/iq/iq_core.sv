@@ -132,7 +132,14 @@ module iq_core
     .slot  (alloc_slot)
   );
 
-  assign disp_full = ~empty_found[DISP_W-1];
+  always_comb begin
+    logic [$clog2(SIZE+1)-1:0] cnt;
+    cnt = '0;
+    for (int i = 0; i < SIZE; i++) begin
+      if (!or_bitmaps[i]) cnt++;
+    end
+    disp_full = cnt < ($bits(cnt))'(DISP_W);  // 保守的に
+  end
 
   // 空きにミスった分岐由来でないやつを入れる
   logic alloc_valid[DISP_W];
