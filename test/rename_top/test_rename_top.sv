@@ -34,7 +34,6 @@ module test_rename_top;
   rf_idx_t       rd_reqr[DW];
   rf_idx_t       rs1_reqr[DW];
   rf_idx_t       rs2_reqr[DW];
-  brmask_t       br_alive[DW];
   logic          snapshot[DW];
   br_tag_t       ss_brtag[DW];
   preg_type_t    req_alloc[DW];
@@ -95,7 +94,6 @@ module test_rename_top;
       .rd_reqr(rd_reqr),
       .rs1_reqr(rs1_reqr),
       .rs2_reqr(rs2_reqr),
-      .br_alive(br_alive),
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),
       .req_alloc(req_alloc)
@@ -114,7 +112,6 @@ module test_rename_top;
       .rd_reqr(rd_reqr),
       .rs1_reqr(rs1_reqr),
       .rs2_reqr(rs2_reqr),
-      .br_alive(br_alive),
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),
       .req_alloc(req_alloc),
