@@ -89,9 +89,8 @@ module lsu_controller
     ld_req = '0;
     for (int i = 0; i < LDQ_SIZE; i++) begin
       // forward待ちはD$にreqしない
-      // flushのときはloadは消す
       ld_cand[i] = ldq[i].valid && ldq[i].addr_valid && !ldq[i].ld_requested && !ldq[i].gone_to_wb &&
-        !ldq[i].fwd_hit && !br_kill_check(ldq[i].brmask, br_update_ff) && !flush;
+        !ldq[i].fwd_hit && !br_kill_check(ldq[i].brmask, br_update_ff);
       ld_cand_half[i] = ld_cand[i] && ldq_idx_t'(i) >= ldq_head_idx;
     end
 
@@ -116,20 +115,15 @@ module lsu_controller
   // fwdのreq
   fwd_cand_t fwd_req;
   always_comb begin
-    ldq_mask_t fwd_cand, fwd_cand_half, fwd_grant;
+    ldq_mask_t fwd_cand, fwd_grant;
     fwd_req = '0;
     for (int i = 0; i < LDQ_SIZE; i++) begin
       // 今のサイクルのkillとflushは当てずにWBに回すがまあok
       fwd_cand[i] = ldq[i].fwd_ready;
-      fwd_cand_half[i] = fwd_cand[i] && ldq_idx_t'(i) >= ldq_head_idx;
     end
 
-    // 条件満たす一番古いものをgrant
-    if (|fwd_cand_half) begin
-      fwd_grant = fwd_cand_half & -fwd_cand_half;
-    end else begin
-      fwd_grant = fwd_cand & -fwd_cand;
-    end
+    // 条件満たすものを1つgrant
+    fwd_grant = fwd_cand & -fwd_cand;
 
     for (int i = 0; i < LDQ_SIZE; i++) begin
       if (fwd_grant[i]) begin
@@ -158,7 +152,7 @@ module lsu_controller
 
     if (!n_dc_req_ff.valid || dc_accepted) begin
       n_dc_req_ff.valid = 1'b0;
-      if (ld_req.valid && !(pri_store && store_req.valid)) begin
+      if (ld_req.valid && !(pri_store && store_req.valid) && !flush) begin
         // loadをreq
         n_dc_req_ff = ld_req;
         ld_requested.valid = 1'b1;

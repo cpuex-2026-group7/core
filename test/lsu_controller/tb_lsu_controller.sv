@@ -9,12 +9,12 @@
 //
 // controller が持つ状態は dc_req_ff だけなので、LDQ / STQ の見え方は毎サイクルでたらめに作る。
 // 次のサイクルの入力を決めておき、negedge で DUT に写して、1ns 待ってから出力をモデルと比べる。
-// モデルは load を head からの古い順に並べて選ぶ（RTL のポインタの回し方は使わない）。
+// モデルは D$ に出す load を head からの古い順に並べて選ぶ（RTL のポインタの回し方は使わない）。
 //
 // テストの前提にしている仕様
 //   - 出せる load：valid、addr_valid、ld_requested でない、gone_to_wb でない
 //   - D$ に出すのは fwd_hit でない load のうち一番古いもの。このサイクルに kill される load と flush のサイクルは出さない
-//   - forward するのは fwd_hit かつ forward 元の data_valid な load のうち一番古いもの
+//   - forward するのは fwd_hit かつ forward 元の data_valid な load のうち番号が一番小さいもの（古い順ではない）
 //     fwd_hit で data がまだの load は飛ばす
 //     forward にはこのサイクルの kill と flush を当てない（kill された load も WB に出る。RTL のタイミングのため）
 //     fwd_ready は LDQ が作る FF で、kill と flush 以外の条件を全部含む（テストはその形で LDQ の見え方を作る）
@@ -321,11 +321,13 @@ module tb_lsu_controller
           dc_cand = idx;
           if (waiting_older) n_skip_wait++;
         end
-      end else if (f[l[idx].fwd_stq_idx].data_valid) begin
-        if (fw_cand < 0) fw_cand = idx;
-      end else begin
+      end else if (!f[l[idx].fwd_stq_idx].data_valid) begin
         if (dc_cand < 0 && !killed) waiting_older = 1'b1;
       end
+    end
+    for (int i = 0; i < LN; i++) begin
+      if (fw_cand < 0 && l[i].valid && l[i].addr_valid && !l[i].ld_requested && !l[i].gone_to_wb &&
+          l[i].fwd_hit && f[l[i].fwd_stq_idx].data_valid) fw_cand = i;
     end
 
     // ---- D$ への要求 ----
