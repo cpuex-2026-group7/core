@@ -11,7 +11,7 @@
 //
 // 参照モデルは各ソースが「何サイクル目から使えるか」を絶対時刻で持つ。
 // 毎サイクル次のものを独立に計算して DUT と突き合わせる
-//   - sending_wakeup / disp_full（組み合わせ出力）、内部の dut.grant / dut.iq_ff[dut.issued_slot].dest_fu
+//   - sending_wakeup（組み合わせ出力）、disp_full_ff（前のサイクルの状態と dispatch から作る FF）、内部の dut.grant / dut.iq_ff[dut.issued_slot].dest_fu
 //   - 次のサイクルの rr_ff / rr_payload / rr_issue_part
 //
 // FU はテストの中では通し番号 f（0〜DEST_FU_NUM-1、FU_LISTEN_PORT で port を 1 つ持つ）で扱う。
@@ -32,6 +32,8 @@
 //     select は kill 前の中身で行うので、そのサイクルに選ばれることはある（issued と wakeup は出て、rr_ff.valid は 0）
 //   - 当たった分岐は brmask のビットを落とす（rr_ff に出るものも含む）
 //   - レーン i の dispatch は、サイクル頭の空きが i+1 個以上のときだけ入る。入らなかったものは捨てられる
+//   - disp_full_ff は「サイクル頭の空き < DISPATCH_W + そのサイクルの disp_valid の数」を次のサイクルに出す
+//     （issue / kill / flush で空いた分は 1 サイクル遅れて見える。rst の次は 0）
 //   - flush のサイクルは issue せず（中で grant が立っても wakeup と rr_ff は出ない）、中身も同じサイクルの
 //     dispatch も全部消える
 //   - rst は最初にしか使わない（rst 中の issued は見ない）
@@ -109,7 +111,8 @@ module tb_iq_core
   wrapper_ff_t disp_entry[DISPATCH_W];
   logic [PAYLOAD_W-1:0] disp_payload[DISPATCH_W];
   logic [1:0] disp_part[DISPATCH_W];
-  logic disp_full;
+  logic disp_full_ff;
+  logic exp_full_ff;  // 前のサイクルに作った disp_full_ff の期待値
   wakeup_t coming_wakeup[WAKEUP_W];
   delayed_wakeup_t sending_wakeup[ISSUE_W];
   wakeup_t ext_wakeup[EXT_W];
@@ -200,7 +203,7 @@ module tb_iq_core
     .disp_entry(d_disp_entry),
     .disp_payload(d_disp_payload),
     .to_issue_part(d_disp_part),
-    .disp_full(disp_full),
+    .disp_full_ff(disp_full_ff),
     .coming_wakeup_int(coming_wakeup_int),
     .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(sending_wakeup),
@@ -408,12 +411,19 @@ module tb_iq_core
     logic  exp_full;
     logic  exp_wv;
     ment_t e;
-    if (rst) return;
-    exp_full = (SIZE - occupancy()) < DISPATCH_W;
+    int n_disp;
+    if (rst) begin
+      exp_full_ff = 1'b0;
+      return;
+    end
+    exp_full = exp_full_ff;
     if (exp_full) st_full_cycles++;
     checks++;
-    if (disp_full !== exp_full)
-      fail($sformatf("disp_full=%0b 期待=%0b（中身 %0d/%0d）", disp_full, exp_full, occupancy(), SIZE));
+    if (disp_full_ff !== exp_full)
+      fail($sformatf("disp_full_ff=%0b 期待=%0b（中身 %0d/%0d）", disp_full_ff, exp_full, occupancy(), SIZE));
+    n_disp = 0;
+    for (int i = 0; i < DISPATCH_W; i++) if (disp_valid[i]) n_disp++;
+    exp_full_ff = (SIZE - occupancy()) < DISPATCH_W + n_disp;
     for (int p = 0; p < ISSUE_W; p++) begin
       checks++;
       // flush のサイクルは中で grant が立ってもよい（外には何も出ない）
@@ -1091,16 +1101,16 @@ module tb_iq_core
       put(0, ent(pn(), s_wait(pi(2)), s_none(), fu_any, bit_of(1)), fill[k]);
       cycle();
     end
-    expect_true(disp_full === 1'b1, "SIZE 個入れたのに disp_full が立たない");
+    expect_true(disp_full_ff === 1'b1, "SIZE 個入れたのに disp_full_ff が立たない");
     tk = cyc;
     clear_inputs();
     mispredict(1);
     cycle();
-    expect_true(disp_full === 1'b0, "mispredict で全部消えたのに disp_full が下がらない");
     f = nid();
     clear_inputs();
     put(0, ent(pi(44), s_none(), s_none(), fu_any, '0), f);
     cycle();
+    expect_true(disp_full_ff === 1'b0, "mispredict で全部消えたのに次のサイクルにも disp_full_ff が下がらない");
     clear_inputs();
     ext(0, pi(2));
     cycle();
@@ -1167,14 +1177,14 @@ module tb_iq_core
     int fill[$];
     int x, y, z;
     cyc_t tw;
-    begin_test("満杯のときは disp_full が立ち、来たものは入らない");
+    begin_test("満杯のときは disp_full_ff が立ち、来たものは入らない");
     for (int k = 0; k < SIZE; k++) begin
       fill.push_back(nid());
       clear_inputs();
       put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), fill[k]);
       cycle();
     end
-    expect_true(disp_full === 1'b1, "SIZE 個入れたのに disp_full が立たない");
+    expect_true(disp_full_ff === 1'b1, "SIZE 個入れたのに disp_full_ff が立たない");
     x = nid();
     clear_inputs();
     put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), x);
@@ -1198,7 +1208,7 @@ module tb_iq_core
       put(0, ent(pn(), s_wait(pi(3)), s_none(), fu_any, '0), fill[k]);
       cycle();
     end
-    expect_true(disp_full === 1'b1, "空きが 1 個（< DISPATCH_W）なのに disp_full が立たない");
+    expect_true(disp_full_ff === 1'b1, "空きが 1 個（< DISPATCH_W）なのに disp_full_ff が立たない");
     y = nid();
     z = nid();
     clear_inputs();
@@ -1234,12 +1244,12 @@ module tb_iq_core
     flush = 1'b1;
     put(0, ent(pi(42), s_none(), s_none(), fu_any, '0), c);
     cycle();
-    expect_true(disp_full === 1'b0, "flush の後に disp_full が立っている");
     for (int p = 0; p < ISSUE_W; p++)
       expect_true(rr_ff[p].valid === 1'b0, "flush の次のサイクルに rr_ff.valid が立っている");
     clear_inputs();
     ext(0, pi(1));
     cycle();
+    expect_true(disp_full_ff === 1'b0, "flush の後に disp_full_ff が立っている");
     run_idle(3);
     expect_never(a);
     expect_never(b);
@@ -1496,7 +1506,7 @@ module tb_iq_core
       cycle();
     end
     run_idle(2);
-    expect_true(disp_full === 1'b1, "STA だけ出したエントリで埋まっているのに disp_full が立たない");
+    expect_true(disp_full_ff === 1'b1, "STA だけ出したエントリで埋まっているのに disp_full_ff が立たない");
     x = nid();
     clear_inputs();
     put_part(0, ent(pn(), s_none(), s_none(), fu_any, '0), x, 2'b11);

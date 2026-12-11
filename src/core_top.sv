@@ -168,15 +168,15 @@ module core_top #(
   // rename(dispatch) <-> backend(iq)
   logic disp_valid_i[DISPATCH_W];
   uop_types::disp_uop_t disp_uop_i[DISPATCH_W];
-  logic disp_full_i;
+  logic disp_full_i_ff;
 
   logic disp_valid_mem[DISPATCH_W];
   uop_types::disp_uop_t disp_uop_mem[DISPATCH_W];
-  logic disp_full_mem;
+  logic disp_full_mem_ff;
 
   logic disp_valid_f[DISPATCH_W];
   uop_types::disp_uop_t disp_uop_f[DISPATCH_W];
-  logic disp_full_f;
+  logic disp_full_f_ff;
 
   // rename(dispatch) <-> backend(lsu)
   lsu_types::disp_ldq_t disp_ld[DISPATCH_W];
@@ -397,13 +397,13 @@ module core_top #(
       .rename_stall(rename_stall),
       .disp_valid_i(disp_valid_i),
       .disp_uop_i(disp_uop_i),
-      .disp_full_i(disp_full_i),
+      .disp_full_i(disp_full_i_ff),
       .disp_valid_mem(disp_valid_mem),
       .disp_uop_mem(disp_uop_mem),
-      .disp_full_mem(disp_full_mem),
+      .disp_full_mem(disp_full_mem_ff),
       .disp_valid_f(disp_valid_f),
       .disp_uop_f(disp_uop_f),
-      .disp_full_f(disp_full_f),
+      .disp_full_f(disp_full_f_ff),
       .disp_ld(disp_ld),
       .disp_ldq_idx(disp_ldq_idx),
       .disp_ld_full(disp_ld_full_all),
@@ -475,13 +475,13 @@ module core_top #(
       .flush(excp),
       .disp_valid_i(disp_valid_i),
       .disp_uop_i(disp_uop_i),
-      .disp_full_i(disp_full_i),
+      .disp_full_i_ff(disp_full_i_ff),
       .disp_valid_mem(disp_valid_mem),
       .disp_uop_mem(disp_uop_mem),
-      .disp_full_mem(disp_full_mem),
+      .disp_full_mem_ff(disp_full_mem_ff),
       .disp_valid_f(disp_valid_f),
       .disp_uop_f(disp_uop_f),
-      .disp_full_f(disp_full_f),
+      .disp_full_f_ff(disp_full_f_ff),
       .disp_ld(disp_ld),
       .disp_ldq_idx(disp_ldq_idx),
       .disp_ld_full(disp_ld_full),

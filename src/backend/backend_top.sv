@@ -28,15 +28,15 @@ module backend_top
   // dispatchからIQへ
   input wire logic disp_valid_i[DISPATCH_W_I],
   input wire disp_uop_t disp_uop_i[DISPATCH_W_I],
-  output logic disp_full_i,
+  output logic disp_full_i_ff,
 
   input wire logic disp_valid_mem[DISPATCH_W_MEM],
   input wire disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
-  output logic disp_full_mem,
+  output logic disp_full_mem_ff,
 
   input wire logic disp_valid_f[DISPATCH_W_F],
   input wire disp_uop_t disp_uop_f[DISPATCH_W_F],
-  output logic disp_full_f,
+  output logic disp_full_f_ff,
 
   // dispatchからLSUへ(スロットが小さい方が古い)
   input wire disp_ldq_t disp_ld[LSU_DISP_W],
@@ -120,13 +120,13 @@ module backend_top
     .flush(flush),
     .disp_valid_i(disp_valid_i),
     .disp_uop_i(disp_uop_i),
-    .disp_full_i(disp_full_i),
+    .disp_full_i_ff(disp_full_i_ff),
     .disp_valid_mem(disp_valid_mem),
     .disp_uop_mem(disp_uop_mem),
-    .disp_full_mem(disp_full_mem),
+    .disp_full_mem_ff(disp_full_mem_ff),
     .disp_valid_f(disp_valid_f),
     .disp_uop_f(disp_uop_f),
-    .disp_full_f(disp_full_f),
+    .disp_full_f_ff(disp_full_f_ff),
     .slow_wakeup_mem(slow_wakeup_mem),
     .br_update_ff(br_update_ff),
     .rr_i_ff(rr_i_ff),

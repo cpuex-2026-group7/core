@@ -22,15 +22,15 @@ module iq_top
   // dispatch
   input wire logic disp_valid_i[DISPATCH_W_I],
   input wire disp_uop_t disp_uop_i[DISPATCH_W_I],
-  output logic disp_full_i,
+  output logic disp_full_i_ff,
 
   input wire logic disp_valid_mem[DISPATCH_W_MEM],
   input wire disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
-  output logic disp_full_mem,
+  output logic disp_full_mem_ff,
 
   input wire logic disp_valid_f[DISPATCH_W_F],
   input wire disp_uop_t disp_uop_f[DISPATCH_W_F],
-  output logic disp_full_f,
+  output logic disp_full_f_ff,
 
   // slow wakeup
   input wire wakeup_t slow_wakeup_mem,
@@ -88,7 +88,7 @@ module iq_top
     .disp_uop(disp_uop_i),
     .disp_rs1_ready(disp_rs1_ready_i),
     .disp_rs2_ready(disp_rs2_ready_i),
-    .disp_full(disp_full_i),
+    .disp_full_ff(disp_full_i_ff),
 
     // wakeup bus
     .coming_wakeup_int(wakeup_int),
@@ -118,7 +118,7 @@ module iq_top
     .disp_uop(disp_uop_mem),
     .disp_rs1_ready(disp_rs1_ready_mem),
     .disp_rs2_ready(disp_rs2_ready_mem),
-    .disp_full(disp_full_mem),
+    .disp_full_ff(disp_full_mem_ff),
 
     // wakeup bus
     .coming_wakeup_int(wakeup_int),
@@ -149,7 +149,7 @@ module iq_top
     .disp_uop(disp_uop_f),
     .disp_rs1_ready(disp_rs1_ready_f),
     .disp_rs2_ready(disp_rs2_ready_f),
-    .disp_full(disp_full_f),
+    .disp_full_ff(disp_full_f_ff),
 
     // wakeup bus
     .coming_wakeup_int(wakeup_int),

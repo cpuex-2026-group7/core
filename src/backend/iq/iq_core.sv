@@ -32,7 +32,7 @@ module iq_core
   input wire wrapper_ff_t disp_entry[DISP_W],  // wrapper -> ff
   input wire logic [PAYLOAD_W-1:0] disp_payload[DISP_W],
   input wire logic [1:0] to_issue_part[DISP_W],  // ALLOW_SPLIT_ISSUEの場合専用。loadは2'b01、storeは2'b11
-  output logic disp_full,
+  output logic disp_full_ff,
 
   // wakeup bus
   input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
@@ -132,13 +132,32 @@ module iq_core
     .slot  (alloc_slot)
   );
 
+  logic n_disp_full;
   always_comb begin
-    logic [$clog2(SIZE+1)-1:0] cnt;
-    cnt = '0;
+    logic [$clog2(SIZE+1)-1:0] free_cnt;  // 今のサイクルのdispが入る前のfree_cnt
+    logic full_after_disp[DISP_W+1];
+    logic [$clog2(DISP_W+1)-1:0] disp_num;
+    free_cnt = '0;
+    disp_num = '0;
+
     for (int i = 0; i < SIZE; i++) begin
-      if (!or_bitmaps[i]) cnt++;
+      if (!or_bitmaps[i]) free_cnt++;
     end
-    disp_full = cnt < ($bits(cnt))'(DISP_W);  // 保守的に
+
+    for (int i = 0; i <= DISP_W; i++) begin
+      full_after_disp[i] = free_cnt < ($bits(free_cnt))'(DISP_W + i);
+    end
+
+    for (int i = 0; i < DISP_W; i++) begin
+      if (disp_valid[i]) disp_num++;
+    end
+
+    n_disp_full = full_after_disp[disp_num];
+  end
+
+  always_ff @(posedge clk) begin
+    disp_full_ff <= n_disp_full;
+    if (rst) disp_full_ff <= 1'b0;
   end
 
   // 空きにミスった分岐由来でないやつを入れる

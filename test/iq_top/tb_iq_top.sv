@@ -13,7 +13,7 @@
 // 参照モデルは busy table も IQ のソースも「何サイクル目から使えるか」を絶対時刻で持ち、wakeup のバスは
 // RTL と同じ段で組み立てる（F2 の wakeup を遅らせる FF もモデルに持つ）。
 // 毎サイクル次のものを独立に計算して DUT と突き合わせる
-//   - disp_full_*（組み合わせ出力）、各 IQ 内部の grant / issued_slot の dest_fu
+//   - disp_full_*_ff（前のサイクルの状態と dispatch から作る FF）、各 IQ 内部の grant / issued_slot の dest_fu
 //   - 各 IQ の issue 時の wakeup（iq_core の sending_wakeup、F は delay も）と、遅らせた F2 の wakeup（wakeup_float[2]）
 //   - 次のサイクルの rr_*_ff / rr_payload_*_ff / rr_issue_part_mem_ff
 //
@@ -41,7 +41,9 @@
 //       busy table で結果待ちなら結果待ち（同じサイクルの wakeup は当たる）
 //       そうでなければ d+1 から使える
 //   - IQ の中の振る舞いは iq_core のテスト（test/iq_core）と同じ
-//   - テストは disp_full_* が立っている IQ には dispatch しない
+//   - disp_full_*_ff は「サイクル頭の空き < dispatch 幅 + そのサイクルにその IQ に dispatch した数」を次のサイクルに出す
+//     （issue / kill / flush で空いた分は 1 サイクル遅れて見える。rst の次は 0）
+//   - テストは disp_full_*_ff が立っている IQ には dispatch しない（それで満杯の IQ に入れないことも確かめる）
 //   - 遅らせた wakeup が出る前に同じ物理レジスタを rd にしない（実機では起きない前提）。テストもしない
 
 module tb_iq_top
@@ -197,6 +199,7 @@ module tb_iq_top
   end
 
   logic full_int, full_mem, full_fpu;
+  logic exp_full_ff[NQ];  // 前のサイクルに作った disp_full_*_ff の期待値
   iq_rr_t rr_int[1];
   iq_rr_t rr_mem[1];
   iq_rr_t rr_fpu[2];
@@ -218,13 +221,13 @@ module tb_iq_top
     .flush(d_flush),
     .disp_valid_i(dv_int),
     .disp_uop_i(du_int),
-    .disp_full_i(full_int),
+    .disp_full_i_ff(full_int),
     .disp_valid_mem(dv_mem),
     .disp_uop_mem(du_mem),
-    .disp_full_mem(full_mem),
+    .disp_full_mem_ff(full_mem),
     .disp_valid_f(dv_fpu),
     .disp_uop_f(du_fpu),
-    .disp_full_f(full_fpu),
+    .disp_full_f_ff(full_fpu),
     .slow_wakeup_mem(d_ext_w[EXT_MEM]),
     .br_update_ff(d_br),
     .rr_i_ff(rr_int),
@@ -489,13 +492,21 @@ module tb_iq_top
     logic xf;
     delayed_wakeup_t bw;
     wakeup_t dw;
+    logic xf_now[NQ];
+    int n_disp;
+    for (int q = 0; q < NQ; q++) begin
+      xf_now[q] = exp_full_ff[q];
+      n_disp = 0;
+      for (int l = 0; l < q_dw(q); l++) if (tvalid[q][l]) n_disp++;
+      exp_full_ff[q] = rst ? 1'b0 : (q_size(q) - occ(q)) < q_dw(q) + n_disp;
+    end
     if (!checking) return;
     for (int q = 0; q < NQ; q++) begin
-      xf = model_full(q);
+      xf = xf_now[q];
       if (xf) st_full[q]++;
       checks++;
       if (o_full(q) !== xf)
-        fail($sformatf("disp_full_%s=%0b 期待=%0b（中身 %0d/%0d）", q_name(q), o_full(q), xf, occ(q), q_size(q)));
+        fail($sformatf("disp_full_%s_ff=%0b 期待=%0b（中身 %0d/%0d）", q_name(q), o_full(q), xf, occ(q), q_size(q)));
       for (int p = 0; p < q_ports(q); p++) begin
         checks++;
         bw = o_send(q, p);
@@ -1602,7 +1613,7 @@ module tb_iq_top
     int l;
     int fill[$];
     cyc_t tw;
-    begin_test("disp_full は IQ ごとに独立に立つ");
+    begin_test("disp_full_*_ff は IQ ごとに独立に立つ");
     for (int q = 0; q < NQ; q++) begin
       quiet();
       fill.delete();
@@ -1624,9 +1635,9 @@ module tb_iq_top
       expect_true(model_full(q), $sformatf("%s が満杯にならない（中身 %0d/%0d）", q_name(q), occ(q), q_size(q)));
       clear_inputs();
       cycle();
-      expect_true(o_full(q) === 1'b1, $sformatf("%s が満杯なのに disp_full が立たない", q_name(q)));
+      expect_true(o_full(q) === 1'b1, $sformatf("%s が満杯なのに disp_full_ff が立たない", q_name(q)));
       for (int q2 = 0; q2 < NQ; q2++)
-        if (q2 != q) expect_true(o_full(q2) === 1'b0, $sformatf("%s が満杯なだけで %s の disp_full が立った", q_name(q), q_name(q2)));
+        if (q2 != q) expect_true(o_full(q2) === 1'b0, $sformatf("%s が満杯なだけで %s の disp_full_ff が立った", q_name(q), q_name(q2)));
       tw = cyc;
       clear_inputs();
       ext(EXT_MEM, pi(54));
@@ -1939,7 +1950,7 @@ module tb_iq_top
 
     if (!dispatch_on) return;
     for (int q = 0; q < NQ; q++) begin
-      if (model_full(q)) continue;
+      if (exp_full_ff[q]) continue;
       for (int l = 0; l < q_dw(q); l++) begin
         if (rnd(100) >= (stall ? 90 : 55)) continue;
         gen_uop(q, u);
