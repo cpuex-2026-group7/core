@@ -5,8 +5,11 @@ module test_freelist;
   import ooo_types::*;
 
   localparam int TB_NUM_PREG = 16;
-  localparam int W_DEF  = ooo_types::DISPATCH_W;
-  localparam int W_3    = 3;
+  localparam int TB_IDX_W    = $clog2(TB_NUM_PREG);
+  localparam int TB_EXTIDX_W = TB_IDX_W + 1;
+  localparam int W_1         = 1;
+  localparam int W_DEF       = ooo_types::DISPATCH_W;
+  localparam int W_3         = 3;
 
   logic clk;
   initial clk = 1'b0;
@@ -14,7 +17,7 @@ module test_freelist;
 
   logic rst;
 
-  // DUT 1: DISPATCH_W = 2, NUM_PREG = 16
+  // DUT 1: DISPATCH_W = 2 (default), NUM_PREG = 16
   logic                   mis_2;
   br_tag_t                brtag_2;
   logic                   excp_2;
@@ -50,7 +53,7 @@ module test_freelist;
       .ready(ready_2)
   );
 
-  // DUT 2: DISPATCH_W = 3, NUM_PREG = 16
+  // DUT 2: DISPATCH_W = 3 (non-power-of-2), NUM_PREG = 16
   logic                   mis_3;
   br_tag_t                brtag_3;
   logic                   excp_3;
@@ -84,6 +87,42 @@ module test_freelist;
       .req_return(req_return_3),
       .com_payout(com_payout_3),
       .ready(ready_3)
+  );
+
+  // DUT 3: DISPATCH_W = 1 (single-bank), NUM_PREG = 16
+  logic                   mis_1;
+  br_tag_t                brtag_1;
+  logic                   excp_1;
+  brmask_t                br_alive_1[W_1];
+  logic                   snap_1[W_1];
+  br_tag_t                ss_tag_1[W_1];
+  logic                   alloc_en_1;
+  preg_type_t             req_alloc_1[W_1];
+  preg_t                  resp_alloc_1[W_1];
+  logic [W_1-1:0]         resp_valid_1;
+  preg_t                  req_return_1[W_1];
+  preg_t                  com_payout_1[W_1];
+  logic                   ready_1;
+
+  freelist #(
+      .NUM_PREG(TB_NUM_PREG),
+      .DISPATCH_W(W_1)
+  ) dut_1 (
+      .rst(rst),
+      .clk(clk),
+      .mispredict(mis_1),
+      .brtag(brtag_1),
+      .excp(excp_1),
+      .br_alive(br_alive_1),
+      .snapshot(snap_1),
+      .ss_brtag(ss_tag_1),
+      .alloc_en(alloc_en_1),
+      .req_alloc(req_alloc_1),
+      .resp_alloc(resp_alloc_1),
+      .resp_valid(resp_valid_1),
+      .req_return(req_return_1),
+      .com_payout(com_payout_1),
+      .ready(ready_1)
   );
 
   int checks = 0;
@@ -123,20 +162,44 @@ module test_freelist;
     end
   endtask
 
-  function automatic logic [TB_NUM_PREG-1:1] bit_of(input int idx);
-    logic [TB_NUM_PREG-1:1] m;
-    m = '0;
-    if (idx >= 1 && idx < TB_NUM_PREG) m[idx] = 1'b1;
-    return m;
-  endfunction
+  task automatic idle_1();
+    mis_1      = 1'b0;
+    brtag_1    = '0;
+    excp_1     = 1'b0;
+    alloc_en_1 = 1'b0;
+    br_alive_1[0]   = '0;
+    snap_1[0]       = 1'b0;
+    ss_tag_1[0]     = '0;
+    req_alloc_1[0]  = PREG_TYPE_NONE;
+    req_return_1[0] = '{typ: PREG_TYPE_NONE, idx: '0};
+    com_payout_1[0] = '{typ: PREG_TYPE_NONE, idx: '0};
+  endtask
 
-  // Golden state for random stress test (DUT 1)
-  logic [TB_NUM_PREG-1:1] g_free_I;
-  logic [TB_NUM_PREG-1:1] g_free_F;
-  logic [TB_NUM_PREG-1:1] g_comm_free_I;
-  logic [TB_NUM_PREG-1:1] g_comm_free_F;
-  logic [TB_NUM_PREG-1:1] g_alloc_I[MAX_BR];
-  logic [TB_NUM_PREG-1:1] g_alloc_F[MAX_BR];
+  task automatic reset_all();
+    rst = 1'b1;
+    idle_1();
+    idle_2();
+    idle_3();
+    tick();
+    rst = 1'b0;
+  endtask
+
+  // Golden FIFO model for randomized stress test (DUT 1)
+  preg_idx_t g_fifo_I[TB_NUM_PREG];
+  preg_idx_t g_fifo_F[TB_NUM_PREG];
+  logic [TB_EXTIDX_W-1:0] g_head_I, g_tail_I, g_com_I;
+  logic [TB_EXTIDX_W-1:0] g_head_F, g_tail_F, g_com_F;
+  logic [TB_EXTIDX_W-1:0] g_ss_I[MAX_BR];
+  logic [TB_EXTIDX_W-1:0] g_ss_F[MAX_BR];
+
+  // Track in-order allocated pregs & branch checkpoints for realistic commit/return/mispredict
+  preg_idx_t inflight_I[$];
+  preg_idx_t inflight_F[$];
+  preg_idx_t committed_I[$];
+  preg_idx_t committed_F[$];
+  bit        tag_active[MAX_BR];
+  int        tag_inflight_I[MAX_BR];
+  int        tag_inflight_F[MAX_BR];
 
   int unsigned rng_state = 32'hcafe_babe;
   function automatic int unsigned next_rng();
@@ -147,210 +210,323 @@ module test_freelist;
   endfunction
 
   initial begin
-    preg_idx_t p_jalr, p_add, p_f1, p_i2, p_old, p_new;
+    preg_idx_t p0, p1, p_jalr, p_add, p_f0, p_f1, p_old, p_new;
     preg_idx_t p3_0, p3_1, p3_2;
-    logic [TB_NUM_PREG-1:1] snap_free_I, snap_free_F;
+    logic [TB_EXTIDX_W-1:0] snap_hI, snap_hF;
 
-    rst = 1'b1;
-    idle_2();
-    idle_3();
-    tick();
-    rst = 1'b0;
-
-    // 1. After reset: ready=1, all non-zero pregs free
-    if (!ready_2 || dut_2.free_list_I !== '1 || dut_2.free_list_F !== '1) begin
-      $fatal(1, "[reset] unexpected ready=%b freeI=%h freeF=%h",
-             ready_2, dut_2.free_list_I, dut_2.free_list_F);
+    // -------------------------------------------------------------------------
+    // 1. Reset & initial allocation includes physical register 0 (0 .. NUM_PREG-1)
+    // -------------------------------------------------------------------------
+    reset_all();
+    if (!ready_2 || !ready_3 || !ready_1 ||
+        dut_2.count_I !== TB_EXTIDX_W'(TB_NUM_PREG) ||
+        dut_2.count_F !== TB_EXTIDX_W'(TB_NUM_PREG)) begin
+      $fatal(1, "[reset] unexpected ready=%b/%b/%b countI=%0d countF=%0d",
+             ready_1, ready_2, ready_3, dut_2.count_I, dut_2.count_F);
     end
     checks++;
 
-    // 2. Per-lane brmask with JALR + younger instruction in same cycle:
-    //    lane0 = jalr (alloc INT, snapshot tag 2, br_alive[0] = 0)
-    //    lane1 = add  (alloc INT, br_alive[1] = bit 2)
+    // Allocate all 16 INT pregs (8 cycles x 2): must yield 0..15, then !ready & resp_valid==0
+    for (int c = 0; c < TB_NUM_PREG / 2; c++) begin
+      idle_2();
+      alloc_en_2     = 1'b1;
+      req_alloc_2[0] = PREG_TYPE_INT;
+      req_alloc_2[1] = PREG_TYPE_INT;
+      #1;
+      if (!ready_2 || resp_valid_2 !== 2'b11 ||
+          resp_alloc_2[0].idx !== preg_idx_t'(c * 2) ||
+          resp_alloc_2[1].idx !== preg_idx_t'(c * 2 + 1)) begin
+        $fatal(1, "[init_seq c=%0d] ready=%b v=%b idx=%0d,%0d",
+               c, ready_2, resp_valid_2, resp_alloc_2[0].idx, resp_alloc_2[1].idx);
+      end
+      checks++;
+      tick();
+    end
+
+    // Now INT has 0 free, FLOAT has 16 free -> ready_2 MUST be 0 (not !(emptyI && emptyF)!)
     idle_2();
     alloc_en_2     = 1'b1;
     req_alloc_2[0] = PREG_TYPE_INT;
-    br_alive_2[0]  = 8'b0000_0000;
+    req_alloc_2[1] = PREG_TYPE_FLOAT;
+    #1;
+    if (ready_2 !== 1'b0 || resp_valid_2 !== 2'b00) begin
+      $fatal(1, "[empty_I] expected ready=0 resp_valid=00, got ready=%b v=%b",
+             ready_2, resp_valid_2);
+    end
+    checks++;
+
+    // Return 1 INT -> count_I=1 (< DISPATCH_W=2) -> still !ready
+    idle_2();
+    req_return_2[0] = '{typ: PREG_TYPE_INT, idx: preg_idx_t'(0)};
+    tick();
+    if (ready_2 !== 1'b0 || dut_2.count_I !== TB_EXTIDX_W'(1)) begin
+      $fatal(1, "[count_1] expected ready=0 count=1, got ready=%b count=%0d",
+             ready_2, dut_2.count_I);
+    end
+    // Return 1 more INT -> count_I=2 (== DISPATCH_W=2) -> MUST be ready!
+    idle_2();
+    req_return_2[1] = '{typ: PREG_TYPE_INT, idx: preg_idx_t'(7)};
+    tick();
+    if (ready_2 !== 1'b1 || dut_2.count_I !== TB_EXTIDX_W'(2)) begin
+      $fatal(1, "[count_2] expected ready=1 count=2, got ready=%b count=%0d",
+             ready_2, dut_2.count_I);
+    end
+    checks++;
+
+    // Allocate the 2 returned INT pregs -> must get 0 and 7 back in FIFO order!
+    idle_2();
+    alloc_en_2     = 1'b1;
+    req_alloc_2[0] = PREG_TYPE_INT;
+    req_alloc_2[1] = PREG_TYPE_INT;
+    #1;
+    if (resp_valid_2 !== 2'b11 ||
+        resp_alloc_2[0].idx !== preg_idx_t'(0) ||
+        resp_alloc_2[1].idx !== preg_idx_t'(7)) begin
+      $fatal(1, "[fifo_order] expected 0,7 got %0d,%0d",
+             resp_alloc_2[0].idx, resp_alloc_2[1].idx);
+    end
+    checks++;
+    tick();
+
+    // -------------------------------------------------------------------------
+    // 2. JALR + younger ADD snapshot & mispredict, plus NONE-alloc branch (BEQ) snapshot
+    // -------------------------------------------------------------------------
+    reset_all();
+
+    // Cycle 0: lane0 = jalr (alloc INT p0=0, snapshot tag 2), lane1 = add (alloc INT p1=1)
+    idle_2();
+    alloc_en_2     = 1'b1;
+    req_alloc_2[0] = PREG_TYPE_INT;
     snap_2[0]      = 1'b1;
     ss_tag_2[0]    = 3'd2;
     req_alloc_2[1] = PREG_TYPE_INT;
-    br_alive_2[1]  = 8'b0000_0100;
     #1;
-    if (resp_valid_2 !== 2'b11 || resp_alloc_2[0].idx == '0 ||
-        resp_alloc_2[1].idx == '0 || resp_alloc_2[0].idx == resp_alloc_2[1].idx) begin
-      $fatal(1, "[jalr_pair] invalid alloc resp_valid=%b idx0=%0d idx1=%0d",
-             resp_valid_2, resp_alloc_2[0].idx, resp_alloc_2[1].idx);
-    end
     p_jalr = resp_alloc_2[0].idx;
     p_add  = resp_alloc_2[1].idx;
-    checks++;
+    if (p_jalr !== preg_idx_t'(0) || p_add !== preg_idx_t'(1)) begin
+      $fatal(1, "[jalr_pair] expected 0,1 got %0d,%0d", p_jalr, p_add);
+    end
     tick();
 
-    // Next cycle: allocate 1 FLOAT and 1 INT both under tag 2
+    // Cycle 1: lane0 = FADD (alloc FLOAT p_f0=0), lane1 = BEQ (req_alloc=NONE, snapshot tag 3)
+    //          Tag 3 snapshot MUST capture head_I=2 (after p_add) AND head_F=1 (after p_f0)!
     idle_2();
     alloc_en_2     = 1'b1;
     req_alloc_2[0] = PREG_TYPE_FLOAT;
-    br_alive_2[0]  = 8'b0000_0100;
-    req_alloc_2[1] = PREG_TYPE_INT;
-    br_alive_2[1]  = 8'b0000_0100;
+    req_alloc_2[1] = PREG_TYPE_NONE;
+    snap_2[1]      = 1'b1;
+    ss_tag_2[1]    = 3'd3;
     #1;
-    p_f1 = resp_alloc_2[0].idx;
-    p_i2 = resp_alloc_2[1].idx;
+    p_f0 = resp_alloc_2[0].idx;
     tick();
 
-    // Verify all allocated pregs are currently marked used (0)
-    if (dut_2.free_list_I[p_jalr] !== 1'b0 || dut_2.free_list_I[p_add] !== 1'b0 ||
-        dut_2.free_list_I[p_i2] !== 1'b0 || dut_2.free_list_F[p_f1] !== 1'b0) begin
-      $fatal(1, "[before_mis] expected allocated bits to be 0");
-    end
-    checks++;
-
-    // Mispredict on tag 2: p_add, p_i2, p_f1 must return; p_jalr must stay allocated!
-    idle_2();
-    mis_2   = 1'b1;
-    brtag_2 = 3'd2;
-    tick();
-    if (dut_2.free_list_I[p_jalr] !== 1'b0 || dut_2.free_list_I[p_add] !== 1'b1 ||
-        dut_2.free_list_I[p_i2] !== 1'b1 || dut_2.free_list_F[p_f1] !== 1'b1) begin
-      $fatal(1, "[after_mis] jalr_bit=%b add_bit=%b i2_bit=%b f1_bit=%b",
-             dut_2.free_list_I[p_jalr], dut_2.free_list_I[p_add],
-             dut_2.free_list_I[p_i2], dut_2.free_list_F[p_f1]);
-    end
-    checks++;
-
-    // 3. Tag reuse with snapshot clear:
-    //    Old branch on tag 4 allocates p_old -> resolves -> tag 4 reused with snapshot
-    //    + same-cycle younger lane allocates p_new -> mispredict tag 4 must NOT free p_old!
-    idle_2();
-    alloc_en_2     = 1'b1;
-    req_alloc_2[0] = PREG_TYPE_INT;
-    br_alive_2[0]  = 8'b0001_0000;  // tag 4
-    #1;
-    p_old = resp_alloc_2[0].idx;
-    tick();
-
-    // Reuse tag 4: lane0 takes snapshot on tag 4, lane1 allocates p_new under tag 4
-    idle_2();
-    alloc_en_2     = 1'b1;
-    snap_2[0]      = 1'b1;
-    ss_tag_2[0]    = 3'd4;
-    req_alloc_2[1] = PREG_TYPE_INT;
-    br_alive_2[1]  = 8'b0001_0000;
-    #1;
-    p_new = resp_alloc_2[1].idx;
-    tick();
-
-    // Mispredict on reused tag 4
-    idle_2();
-    mis_2   = 1'b1;
-    brtag_2 = 3'd4;
-    tick();
-    if (dut_2.free_list_I[p_old] !== 1'b0 || dut_2.free_list_I[p_new] !== 1'b1) begin
-      $fatal(1, "[tag_reuse] expected p_old(%0d)=0 p_new(%0d)=1, got %b %b",
-             p_old, p_new, dut_2.free_list_I[p_old], dut_2.free_list_I[p_new]);
-    end
-    checks++;
-
-    // 4. Stall (!alloc_en) suppresses both freelist alloc and alloclist snapshot/update
-    //    First populate tag 5 with an allocation, then attempt stalled snapshot on tag 5.
+    // Cycle 2: speculative INT + FLOAT under tag 3
     idle_2();
     alloc_en_2     = 1'b1;
     req_alloc_2[0] = PREG_TYPE_FLOAT;
-    br_alive_2[0]  = 8'b0010_0000;  // tag 5
+    req_alloc_2[1] = PREG_TYPE_INT;
     #1;
     p_f1 = resp_alloc_2[0].idx;
+    p0   = resp_alloc_2[1].idx;
     tick();
 
-    snap_free_I = dut_2.free_list_I;
-    snap_free_F = dut_2.free_list_F;
-
-    idle_2();
-    alloc_en_2     = 1'b0;  // STALLED
-    snap_2[0]      = 1'b1;
-    ss_tag_2[0]    = 3'd5;  // must NOT clear tag 5!
-    req_alloc_2[0] = PREG_TYPE_INT;
-    br_alive_2[0]  = 8'b0010_0000;
-    tick();
-
-    if (dut_2.free_list_I !== snap_free_I || dut_2.free_list_F !== snap_free_F) begin
-      $fatal(1, "[stall] freelist changed while alloc_en=0");
-    end
-    // Confirm tag 5 still frees p_f1 on mispredict (snapshot was suppressed during stall)
+    // Mispredict on tag 3 (BEQ): must keep p_jalr, p_add, p_f0 and rewind only p_f1, p0!
     idle_2();
     mis_2   = 1'b1;
-    brtag_2 = 3'd5;
+    brtag_2 = 3'd3;
     tick();
-    if (dut_2.free_list_F[p_f1] !== 1'b1) begin
-      $fatal(1, "[stall_snap] tag 5 was cleared despite alloc_en=0");
+    if (dut_2.head_ptr_I !== TB_EXTIDX_W'(2) || dut_2.head_ptr_F !== TB_EXTIDX_W'(1)) begin
+      $fatal(1, "[beq_mis] expected headI=2 headF=1, got %0d %0d",
+             dut_2.head_ptr_I, dut_2.head_ptr_F);
     end
     checks++;
 
-    // 5. Commit return (req_return) frees previously allocated p_jalr and p_old
+    // Mispredict on tag 2 (JALR) WITH simultaneous commit return of an INT preg (idx=15):
+    // head_I must rewind to 1, head_F to 0, AND tail_I must advance by 1!
     idle_2();
-    req_return_2[0] = '{typ: PREG_TYPE_INT, idx: p_jalr};
-    req_return_2[1] = '{typ: PREG_TYPE_INT, idx: p_old};
+    mis_2           = 1'b1;
+    brtag_2         = 3'd2;
+    req_return_2[1] = '{typ: PREG_TYPE_INT, idx: preg_idx_t'(15)};
     tick();
-    if (dut_2.free_list_I[p_jalr] !== 1'b1 || dut_2.free_list_I[p_old] !== 1'b1) begin
-      $fatal(1, "[return] expected p_jalr and p_old to be freed");
+    if (dut_2.head_ptr_I !== TB_EXTIDX_W'(1) || dut_2.head_ptr_F !== TB_EXTIDX_W'(0) ||
+        dut_2.tail_ptr_I !== TB_EXTIDX_W'(TB_NUM_PREG + 1)) begin
+      $fatal(1, "[mis_plus_ret] headI=%0d headF=%0d tailI=%0d",
+             dut_2.head_ptr_I, dut_2.head_ptr_F, dut_2.tail_ptr_I);
     end
     checks++;
 
-    // 6. 3-way multi-dispatch nested branches on dut_3:
-    //    lane0 = add (under B0), lane1 = jalr(B1, under B0), lane2 = add (under B0, B1)
+    // -------------------------------------------------------------------------
+    // 3. Stall (!alloc_en) suppresses both head advance and snapshot overwrite
+    // -------------------------------------------------------------------------
+    snap_hI = dut_2.head_ptr_I;
+    snap_hF = dut_2.head_ptr_F;
+    idle_2();
+    alloc_en_2     = 1'b0;
+    snap_2[0]      = 1'b1;
+    ss_tag_2[0]    = 3'd2;
+    req_alloc_2[0] = PREG_TYPE_INT;
+    req_alloc_2[1] = PREG_TYPE_FLOAT;
+    tick();
+    if (dut_2.head_ptr_I !== snap_hI || dut_2.head_ptr_F !== snap_hF) begin
+      $fatal(1, "[stall] pointers changed during stall");
+    end
+    checks++;
+
+    // -------------------------------------------------------------------------
+    // 4. Mixed INT/FLOAT return compaction + wrap-around past NUM_PREG returns
+    // -------------------------------------------------------------------------
+    reset_all();
+    // Allocate 14 mixed INT+FLOAT (0..13), then final 2 INT (14,15) and 2 FLOAT (14,15)
+    for (int k = 0; k < TB_NUM_PREG - 2; k++) begin
+      idle_2();
+      alloc_en_2 = 1'b1;
+      if ((k % 2) == 0) begin
+        req_alloc_2[0] = PREG_TYPE_INT;
+        req_alloc_2[1] = PREG_TYPE_FLOAT;
+      end else begin
+        req_alloc_2[0] = PREG_TYPE_FLOAT;
+        req_alloc_2[1] = PREG_TYPE_INT;
+      end
+      #1;
+      if (resp_alloc_2[0].idx !== preg_idx_t'(k) || resp_alloc_2[1].idx !== preg_idx_t'(k))
+        $fatal(1, "[mixed_alloc k=%0d] got %0d,%0d", k, resp_alloc_2[0].idx, resp_alloc_2[1].idx);
+      tick();
+    end
+    // Last 2 INT (14, 15) while FLOAT still has 2 -> ready=1
+    idle_2();
+    alloc_en_2     = 1'b1;
+    req_alloc_2[0] = PREG_TYPE_INT;
+    req_alloc_2[1] = PREG_TYPE_INT;
+    #1;
+    if (resp_alloc_2[0].idx !== preg_idx_t'(14) || resp_alloc_2[1].idx !== preg_idx_t'(15))
+      $fatal(1, "[mixed_alloc tailI] got %0d,%0d", resp_alloc_2[0].idx, resp_alloc_2[1].idx);
+    tick();
+    // Return 16 INT & 14 FLOAT in reverse order (alternating lanes), saturating return_count_I at 16!
+    for (int k = TB_NUM_PREG - 1; k >= 0; k--) begin
+      idle_2();
+      if ((k % 2) == 0) begin
+        if (k < TB_NUM_PREG - 2) req_return_2[0] = '{typ: PREG_TYPE_FLOAT, idx: preg_idx_t'(k)};
+        req_return_2[1] = '{typ: PREG_TYPE_INT, idx: preg_idx_t'(k)};
+      end else begin
+        req_return_2[0] = '{typ: PREG_TYPE_INT, idx: preg_idx_t'(k)};
+        if (k < TB_NUM_PREG - 2) req_return_2[1] = '{typ: PREG_TYPE_FLOAT, idx: preg_idx_t'(k)};
+      end
+      tick();
+    end
+    // Now return_count_I saturated at 16 (LUTRAM holds 15..0); FLOAT has [14,15] initial + [13..0] in LUTRAM!
+    for (int k = 0; k < TB_NUM_PREG - 2; k++) begin
+      preg_idx_t exp_I, exp_F;
+      exp_I = preg_idx_t'(TB_NUM_PREG - 1 - k);  // 15, 14, ..., 2
+      exp_F = (k < 2) ? preg_idx_t'(14 + k) : preg_idx_t'(TB_NUM_PREG - 1 - k);  // 14, 15, 13, 12, ..., 2
+      idle_2();
+      alloc_en_2     = 1'b1;
+      req_alloc_2[0] = PREG_TYPE_INT;
+      req_alloc_2[1] = PREG_TYPE_FLOAT;
+      #1;
+      if (resp_alloc_2[0].idx !== exp_I || resp_alloc_2[1].idx !== exp_F) begin
+        $fatal(1, "[wrap_read k=%0d] exp %0d,%0d got %0d,%0d",
+               k, exp_I, exp_F, resp_alloc_2[0].idx, resp_alloc_2[1].idx);
+      end
+      checks++;
+      tick();
+    end
+    // Final 2 INT (1, 0) from LUTRAM
+    idle_2();
+    alloc_en_2     = 1'b1;
+    req_alloc_2[0] = PREG_TYPE_INT;
+    req_alloc_2[1] = PREG_TYPE_INT;
+    #1;
+    if (resp_alloc_2[0].idx !== preg_idx_t'(1) || resp_alloc_2[1].idx !== preg_idx_t'(0)) begin
+      $fatal(1, "[wrap_read tailI] exp 1,0 got %0d,%0d", resp_alloc_2[0].idx, resp_alloc_2[1].idx);
+    end
+    checks++;
+    tick();
+
+    // -------------------------------------------------------------------------
+    // 5. DISPATCH_W = 3 (non-power-of-2, 4 banks) nested branch rollback
+    // -------------------------------------------------------------------------
+    reset_all();
+    // Pre-snapshot B0 at head=0 via dummy NONE branch
+    idle_3();
+    alloc_en_3   = 1'b1;
+    snap_3[0]    = 1'b1;
+    ss_tag_3[0]  = 3'd0;
+    tick();
+
+    // lane0 = add (under B0), lane1 = jalr(B1, under B0), lane2 = add (under B0, B1)
     idle_3();
     alloc_en_3     = 1'b1;
     req_alloc_3[0] = PREG_TYPE_INT;
-    br_alive_3[0]  = 8'b0000_0001;  // B0
     req_alloc_3[1] = PREG_TYPE_INT;
-    br_alive_3[1]  = 8'b0000_0001;  // B0
     snap_3[1]      = 1'b1;
-    ss_tag_3[1]    = 3'd1;          // B1
+    ss_tag_3[1]    = 3'd1;
     req_alloc_3[2] = PREG_TYPE_INT;
-    br_alive_3[2]  = 8'b0000_0011;  // B0, B1
     #1;
-    if (resp_valid_3 !== 3'b111) begin
-      $fatal(1, "[w3] expected resp_valid=111, got %b", resp_valid_3);
-    end
+    if (resp_valid_3 !== 3'b111) $fatal(1, "[w3] expected resp_valid=111, got %b", resp_valid_3);
     p3_0 = resp_alloc_3[0].idx;
     p3_1 = resp_alloc_3[1].idx;
     p3_2 = resp_alloc_3[2].idx;
+    if (p3_0 !== preg_idx_t'(0) || p3_1 !== preg_idx_t'(1) || p3_2 !== preg_idx_t'(2))
+      $fatal(1, "[w3] expected 0,1,2 got %0d,%0d,%0d", p3_0, p3_1, p3_2);
     tick();
 
-    // Mispredict B1 -> only p3_2 freed; p3_0 and p3_1 remain allocated
+    // Mispredict B1 -> rewind to 2 (only p3_2 freed)
     idle_3();
     mis_3   = 1'b1;
     brtag_3 = 3'd1;
     tick();
-    if (dut_3.free_list_I[p3_0] !== 1'b0 || dut_3.free_list_I[p3_1] !== 1'b0 ||
-        dut_3.free_list_I[p3_2] !== 1'b1) begin
-      $fatal(1, "[w3_mis_B1] got p3_0=%b p3_1=%b p3_2=%b",
-             dut_3.free_list_I[p3_0], dut_3.free_list_I[p3_1], dut_3.free_list_I[p3_2]);
-    end
+    if (dut_3.head_ptr_I !== TB_EXTIDX_W'(2))
+      $fatal(1, "[w3_mis_B1] exp head=2 got %0d", dut_3.head_ptr_I);
     checks++;
 
-    // Mispredict B0 -> p3_0 and p3_1 are now freed as well
+    // Mispredict B0 -> rewind to 0 (all freed)
     idle_3();
     mis_3   = 1'b1;
     brtag_3 = 3'd0;
     tick();
-    if (dut_3.free_list_I !== '1) begin
-      $fatal(1, "[w3_mis_B0] expected all free, got %h", dut_3.free_list_I);
-    end
+    if (dut_3.head_ptr_I !== TB_EXTIDX_W'(0) || dut_3.count_I !== TB_EXTIDX_W'(TB_NUM_PREG))
+      $fatal(1, "[w3_mis_B0] exp head=0 count=16 got %0d %0d", dut_3.head_ptr_I, dut_3.count_I);
     checks++;
 
-    // 6b. excp recovery: comm_free_list tracking (including same-cycle commit WAW) + alloclist clear
-    rst = 1'b1;
-    idle_2();
+    // -------------------------------------------------------------------------
+    // 6. DISPATCH_W = 1 (single-bank) alloc, return, wrap, snapshot & rollback
+    // -------------------------------------------------------------------------
+    reset_all();
+    idle_1();
+    alloc_en_1     = 1'b1;
+    req_alloc_1[0] = PREG_TYPE_INT;
+    snap_1[0]      = 1'b1;
+    ss_tag_1[0]    = 3'd5;
+    #1;
+    if (!ready_1 || resp_valid_1 !== 1'b1 || resp_alloc_1[0].idx !== preg_idx_t'(0))
+      $fatal(1, "[w1_a0] ready=%b v=%b idx=%0d", ready_1, resp_valid_1, resp_alloc_1[0].idx);
     tick();
-    rst = 1'b0;
 
-    // Speculatively allocate 2 INT (p_old, p_new) and 1 FLOAT (p_f1) under tag 3
+    idle_1();
+    alloc_en_1     = 1'b1;
+    req_alloc_1[0] = PREG_TYPE_INT;
+    #1;
+    if (resp_alloc_1[0].idx !== preg_idx_t'(1))
+      $fatal(1, "[w1_a1] exp 1 got %0d", resp_alloc_1[0].idx);
+    tick();
+
+    idle_1();
+    mis_1   = 1'b1;
+    brtag_1 = 3'd5;
+    tick();
+    if (dut_1.head_ptr_I !== TB_EXTIDX_W'(1))
+      $fatal(1, "[w1_mis] exp head=1 got %0d", dut_1.head_ptr_I);
+    checks++;
+
+    // -------------------------------------------------------------------------
+    // 7. excp recovery: committed stays allocated, speculative freed, old snapshots reset
+    // -------------------------------------------------------------------------
+    reset_all();
+    // Speculatively allocate 2 INT (p_old=0, p_new=1) and 1 FLOAT (p_f0=0), 1 INT (p1=2)
     idle_2();
     alloc_en_2     = 1'b1;
     req_alloc_2[0] = PREG_TYPE_INT;
-    br_alive_2[0]  = 8'b0000_1000;
     req_alloc_2[1] = PREG_TYPE_INT;
-    br_alive_2[1]  = 8'b0000_1000;
     #1;
     p_old = resp_alloc_2[0].idx;
     p_new = resp_alloc_2[1].idx;
@@ -359,16 +535,13 @@ module test_freelist;
     idle_2();
     alloc_en_2     = 1'b1;
     req_alloc_2[0] = PREG_TYPE_FLOAT;
-    br_alive_2[0]  = 8'b0000_1000;
     req_alloc_2[1] = PREG_TYPE_INT;
-    br_alive_2[1]  = 8'b0000_1000;
     #1;
-    p_f1 = resp_alloc_2[0].idx;
-    p_i2 = resp_alloc_2[1].idx;
+    p_f0 = resp_alloc_2[0].idx;
+    p1   = resp_alloc_2[1].idx;
     tick();
 
-    // Same-cycle commit WAW on INT: lane0 commits p_old (stale=NONE), lane1 commits p_new (stale=p_old)
-    // Also p_f1 and p_i2 remain uncommitted (speculative).
+    // Commit p_old (stale=NONE) and p_new (stale=p_old) in same cycle
     idle_2();
     com_payout_2[0] = '{typ: PREG_TYPE_INT, idx: p_old};
     req_return_2[0] = '{typ: PREG_TYPE_NONE, idx: '0};
@@ -376,240 +549,274 @@ module test_freelist;
     req_return_2[1] = '{typ: PREG_TYPE_INT, idx: p_old};
     tick();
 
-    // Trigger excp: free_list must recover to comm_free_list (only p_new used; p_old, p_i2, p_f1 free)
-    // and alloclist must be cleared.
+    // Trigger excp: head_I -> 2, tail_I = 17 (count_I = 15: only p_new used); head_F -> 0 (count_F = 16)
     idle_2();
     excp_2 = 1'b1;
     tick();
-
-    if (dut_2.free_list_I !== (~bit_of(int'(p_new))) || dut_2.free_list_F !== '1) begin
-      $fatal(1, "[excp_recov] exp I=%h F=%h, got I=%h F=%h",
-             ~bit_of(int'(p_new)), {TB_NUM_PREG-1{1'b1}}, dut_2.free_list_I, dut_2.free_list_F);
+    if (dut_2.head_ptr_I !== TB_EXTIDX_W'(2) || dut_2.count_I !== TB_EXTIDX_W'(TB_NUM_PREG - 1) ||
+        dut_2.head_ptr_F !== TB_EXTIDX_W'(0) || dut_2.count_F !== TB_EXTIDX_W'(TB_NUM_PREG)) begin
+      $fatal(1, "[excp_recov] headI=%0d cntI=%0d headF=%0d cntF=%0d",
+             dut_2.head_ptr_I, dut_2.count_I, dut_2.head_ptr_F, dut_2.count_F);
     end
     checks++;
 
-    // Verify alloclist was cleared on excp: mispredict on tag 3 must NOT free committed p_new!
+    // Mispredict on old tag 3 after excp must NOT free committed p_new
     idle_2();
     mis_2   = 1'b1;
     brtag_2 = 3'd3;
     tick();
-    if (dut_2.free_list_I !== (~bit_of(int'(p_new)))) begin
-      $fatal(1, "[excp_alloclist_clr] p_new was freed after excp! free_list_I=%h", dut_2.free_list_I);
+    if (dut_2.head_ptr_I !== TB_EXTIDX_W'(2)) begin
+      $fatal(1, "[excp_ss_clr] head_I moved after excp! got %0d", dut_2.head_ptr_I);
     end
     checks++;
 
-    // 7. Randomized golden model test (200 cycles on dut_2, including exhaustion, mispredict & excp)
-    rst = 1'b1;
-    idle_2();
-    tick();
-    rst = 1'b0;
-    g_free_I      = '1;
-    g_free_F      = '1;
-    g_comm_free_I = '1;
-    g_comm_free_F = '1;
-    for (int t = 0; t < MAX_BR; t++) begin
-      g_alloc_I[t] = '0;
-      g_alloc_F[t] = '0;
+    // -------------------------------------------------------------------------
+    // 8. 500-cycle randomized golden FIFO + invariant stress test (DUT 1)
+    // -------------------------------------------------------------------------
+    reset_all();
+    for (int p = 0; p < TB_NUM_PREG; p++) begin
+      g_fifo_I[p] = preg_idx_t'(p);
+      g_fifo_F[p] = preg_idx_t'(p);
     end
+    g_head_I = '0;
+    g_tail_I = TB_EXTIDX_W'(TB_NUM_PREG);
+    g_com_I  = '0;
+    g_head_F = '0;
+    g_tail_F = TB_EXTIDX_W'(TB_NUM_PREG);
+    g_com_F  = '0;
+    for (int t = 0; t < MAX_BR; t++) begin
+      g_ss_I[t]         = '0;
+      g_ss_F[t]         = '0;
+      tag_active[t]     = 1'b0;
+      tag_inflight_I[t] = 0;
+      tag_inflight_F[t] = 0;
+    end
+    inflight_I.delete();
+    inflight_F.delete();
+    committed_I.delete();
+    committed_F.delete();
 
-    for (int cyc = 0; cyc < 200; cyc++) begin
+    for (int cyc = 0; cyc < 500; cyc++) begin
+      logic [TB_EXTIDX_W-1:0] g_cnt_I, g_cnt_F;
       logic g_ready, g_do_alloc;
-      int candI[W_DEF], candF[W_DEF];
-      int foundI, foundF;
-      int idxI, idxF;
-      logic [TB_NUM_PREG-1:1] aI[W_DEF], aF[W_DEF], aI_all, aF_all;
-      logic [TB_NUM_PREG-1:1] retI, retF, payI, payF;
-      brmask_t clr;
+      int aI_cnt, aF_cnt;
+      int aI_after[W_DEF], aF_after[W_DEF];
+      int chosen_tag;
+      bit has_active_tag;
+      logic [TB_NUM_PREG-1:0] seen_I, seen_F;
 
-      // Drive randomized inputs
-      excp_2     = ((next_rng() % 19) == 0);
-      mis_2      = ((next_rng() % 9) == 0);
-      brtag_2    = br_tag_t'(next_rng() % MAX_BR);
-      alloc_en_2 = ((next_rng() % 5) != 0);
+      idle_2();
 
-      for (int k = 0; k < W_DEF; k++) begin
-        int rtyp;
-        rtyp = int'(next_rng() % 3);
-        req_alloc_2[k] = (rtyp == 0) ? PREG_TYPE_INT :
-                         (rtyp == 1) ? PREG_TYPE_FLOAT : PREG_TYPE_NONE;
-        br_alive_2[k]  = brmask_t'(next_rng());
-        snap_2[k]      = ((next_rng() % 6) == 0);
-        ss_tag_2[k]    = br_tag_t'(next_rng() % MAX_BR);
-
-        // Occasionally return a random non-zero preg
-        rtyp = int'(next_rng() % 6);
-        if (rtyp == 0) begin
-          req_return_2[k] = '{typ: PREG_TYPE_INT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
-        end else if (rtyp == 1) begin
-          req_return_2[k] = '{typ: PREG_TYPE_FLOAT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
-        end else begin
-          req_return_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
-        end
-
-        // Occasionally commit-payout a random non-zero preg
-        rtyp = int'(next_rng() % 6);
-        if (rtyp == 0) begin
-          com_payout_2[k] = '{typ: PREG_TYPE_INT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
-        end else if (rtyp == 1) begin
-          com_payout_2[k] = '{typ: PREG_TYPE_FLOAT,
-                              idx: preg_idx_t'(1 + int'(next_rng() % (TB_NUM_PREG - 1)))};
-        end else begin
-          com_payout_2[k] = '{typ: PREG_TYPE_NONE, idx: '0};
+      // Decide event: excp (rare), mispredict (on an active tag), or normal alloc/stall
+      has_active_tag = 1'b0;
+      chosen_tag = 0;
+      for (int t = 0; t < MAX_BR; t++) begin
+        if (tag_active[t]) begin
+          has_active_tag = 1'b1;
+          chosen_tag = t;
+          break;
         end
       end
 
-      // Compute golden combinational outputs (matches find_empty_slot: low & high for W=2)
-      foundI = 0;
-      foundF = 0;
-      for (int k = 0; k < W_DEF; k++) begin
-        candI[k] = 0;
-        candF[k] = 0;
-      end
-      if (W_DEF == 2) begin
-        for (int p = 1; p < TB_NUM_PREG; p++) begin
-          if (g_free_I[p]) begin
-            candI[0] = p;
-            foundI++;
-            break;
-          end
-        end
-        for (int p = TB_NUM_PREG - 1; p >= 1; p--) begin
-          if (g_free_I[p] && (foundI == 1) && (p != candI[0])) begin
-            candI[1] = p;
-            foundI++;
-            break;
-          end
-        end
-        for (int p = 1; p < TB_NUM_PREG; p++) begin
-          if (g_free_F[p]) begin
-            candF[0] = p;
-            foundF++;
-            break;
-          end
-        end
-        for (int p = TB_NUM_PREG - 1; p >= 1; p--) begin
-          if (g_free_F[p] && (foundF == 1) && (p != candF[0])) begin
-            candF[1] = p;
-            foundF++;
-            break;
-          end
-        end
+      if ((next_rng() % 37) == 0) begin
+        excp_2 = 1'b1;
+      end else if (has_active_tag && ((next_rng() % 11) == 0)) begin
+        mis_2   = 1'b1;
+        brtag_2 = br_tag_t'(chosen_tag);
       end else begin
-        for (int p = 1; p < TB_NUM_PREG; p++) begin
-          if (g_free_I[p] && foundI < W_DEF) begin
-            candI[foundI] = p;
-            foundI++;
-          end
-          if (g_free_F[p] && foundF < W_DEF) begin
-            candF[foundF] = p;
-            foundF++;
+        alloc_en_2 = ((next_rng() % 5) != 0);
+        for (int k = 0; k < W_DEF; k++) begin
+          int rtyp;
+          rtyp = int'(next_rng() % 3);
+          req_alloc_2[k] = (rtyp == 0) ? PREG_TYPE_INT :
+                           (rtyp == 1) ? PREG_TYPE_FLOAT : PREG_TYPE_NONE;
+          // Occasionally take snapshot on a free tag
+          if ((next_rng() % 5) == 0) begin
+            for (int t = 0; t < MAX_BR; t++) begin
+              if (!tag_active[t] && !(k == 1 && snap_2[0] && ss_tag_2[0] == br_tag_t'(t))) begin
+                snap_2[k]   = 1'b1;
+                ss_tag_2[k] = br_tag_t'(t);
+                break;
+              end
+            end
           end
         end
       end
-      g_ready = (foundI >= W_DEF) && (foundF >= W_DEF);
+
+      // Generate realistic in-order commits (com_payout) and returns (req_return) when !excp
+      // Only commit items older than ALL active speculative branches
+      if (!excp_2) begin
+        int max_com_I, max_com_F;
+        max_com_I = inflight_I.size();
+        max_com_F = inflight_F.size();
+        for (int t = 0; t < MAX_BR; t++) begin
+          if (tag_active[t]) begin
+            if (tag_inflight_I[t] < max_com_I) max_com_I = tag_inflight_I[t];
+            if (tag_inflight_F[t] < max_com_F) max_com_F = tag_inflight_F[t];
+          end
+        end
+        for (int k = 0; k < W_DEF; k++) begin
+          int rcom;
+          rcom = int'(next_rng() % 3);
+          if (rcom == 0 && max_com_I > 0) begin
+            com_payout_2[k] = '{typ: PREG_TYPE_INT, idx: inflight_I[0]};
+            max_com_I--;
+            // When committed pool gets > 4, return oldest committed preg as stale_pdst
+            if (committed_I.size() > 4) begin
+              req_return_2[k] = '{typ: PREG_TYPE_INT, idx: committed_I[0]};
+              void'(committed_I.pop_front());
+            end
+            committed_I.push_back(inflight_I.pop_front());
+            for (int t = 0; t < MAX_BR; t++) if (tag_active[t]) tag_inflight_I[t]--;
+          end else if (rcom == 1 && max_com_F > 0) begin
+            com_payout_2[k] = '{typ: PREG_TYPE_FLOAT, idx: inflight_F[0]};
+            max_com_F--;
+            if (committed_F.size() > 4) begin
+              req_return_2[k] = '{typ: PREG_TYPE_FLOAT, idx: committed_F[0]};
+              void'(committed_F.pop_front());
+            end
+            committed_F.push_back(inflight_F.pop_front());
+            for (int t = 0; t < MAX_BR; t++) if (tag_active[t]) tag_inflight_F[t]--;
+          end
+        end
+      end
+
+      // Golden combinational check
+      g_cnt_I    = g_tail_I - g_head_I;
+      g_cnt_F    = g_tail_F - g_head_F;
+      g_ready    = (g_cnt_I >= TB_EXTIDX_W'(W_DEF)) && (g_cnt_F >= TB_EXTIDX_W'(W_DEF));
       g_do_alloc = alloc_en_2 && g_ready && !mis_2 && !excp_2;
 
       #1;
       if (ready_2 !== g_ready) begin
-        $fatal(1, "[rand cyc=%0d] ready exp=%b got=%b", cyc, g_ready, ready_2);
+        $fatal(1, "[rand cyc=%0d] ready exp=%b got=%b (cntI=%0d cntF=%0d)",
+               cyc, g_ready, ready_2, g_cnt_I, g_cnt_F);
       end
       checks++;
 
-      idxI = 0;
-      idxF = 0;
-      aI_all = '0;
-      aF_all = '0;
+      aI_cnt = 0;
+      aF_cnt = 0;
       for (int k = 0; k < W_DEF; k++) begin
-        aI[k] = '0;
-        aF[k] = '0;
-        if (req_alloc_2[k] == PREG_TYPE_INT) begin
-          if (g_ready) begin
-            if (resp_valid_2[k] !== 1'b1 || resp_alloc_2[k].idx !== preg_idx_t'(candI[idxI])) begin
-              $fatal(1, "[rand cyc=%0d] lane%0d INT exp idx=%0d got v=%b idx=%0d",
-                     cyc, k, candI[idxI], resp_valid_2[k], resp_alloc_2[k].idx);
-            end
-            if (g_do_alloc) aI[k] = bit_of(candI[idxI]);
-          end else if (resp_valid_2[k] !== 1'b0) begin
-            $fatal(1, "[rand cyc=%0d] lane%0d expected resp_valid=0 when !ready", cyc, k);
+        if (g_ready && req_alloc_2[k] == PREG_TYPE_INT) begin
+          preg_idx_t exp_p;
+          exp_p = g_fifo_I[(int'(g_head_I) + aI_cnt) % TB_NUM_PREG];
+          if (resp_valid_2[k] !== 1'b1 || resp_alloc_2[k].typ !== PREG_TYPE_INT ||
+              resp_alloc_2[k].idx !== exp_p) begin
+            $fatal(1, "[rand cyc=%0d] lane%0d INT exp=%0d got v=%b typ=%0d idx=%0d",
+                   cyc, k, exp_p, resp_valid_2[k], resp_alloc_2[k].typ, resp_alloc_2[k].idx);
           end
-          idxI++;
-        end else if (req_alloc_2[k] == PREG_TYPE_FLOAT) begin
-          if (g_ready) begin
-            if (resp_valid_2[k] !== 1'b1 || resp_alloc_2[k].idx !== preg_idx_t'(candF[idxF])) begin
-              $fatal(1, "[rand cyc=%0d] lane%0d FLOAT exp idx=%0d got v=%b idx=%0d",
-                     cyc, k, candF[idxF], resp_valid_2[k], resp_alloc_2[k].idx);
-            end
-            if (g_do_alloc) aF[k] = bit_of(candF[idxF]);
-          end else if (resp_valid_2[k] !== 1'b0) begin
-            $fatal(1, "[rand cyc=%0d] lane%0d expected resp_valid=0 when !ready", cyc, k);
+          aI_cnt++;
+        end else if (g_ready && req_alloc_2[k] == PREG_TYPE_FLOAT) begin
+          preg_idx_t exp_p;
+          exp_p = g_fifo_F[(int'(g_head_F) + aF_cnt) % TB_NUM_PREG];
+          if (resp_valid_2[k] !== 1'b1 || resp_alloc_2[k].typ !== PREG_TYPE_FLOAT ||
+              resp_alloc_2[k].idx !== exp_p) begin
+            $fatal(1, "[rand cyc=%0d] lane%0d FLOAT exp=%0d got v=%b typ=%0d idx=%0d",
+                   cyc, k, exp_p, resp_valid_2[k], resp_alloc_2[k].typ, resp_alloc_2[k].idx);
           end
-          idxF++;
+          aF_cnt++;
         end else if (resp_valid_2[k] !== 1'b0) begin
-          $fatal(1, "[rand cyc=%0d] lane%0d NONE expected resp_valid=0", cyc, k);
+          $fatal(1, "[rand cyc=%0d] lane%0d expected resp_valid=0, got 1", cyc, k);
         end
-        aI_all |= aI[k];
-        aF_all |= aF[k];
+        aI_after[k] = aI_cnt;
+        aF_after[k] = aF_cnt;
       end
 
-      // Golden next-state update
-      retI = '0;
-      retF = '0;
-      payI = '0;
-      payF = '0;
-      for (int k = 0; k < W_DEF; k++) begin
-        if (req_return_2[k].typ == PREG_TYPE_INT)   retI |= bit_of(int'(req_return_2[k].idx));
-        if (req_return_2[k].typ == PREG_TYPE_FLOAT) retF |= bit_of(int'(req_return_2[k].idx));
-        if (com_payout_2[k].typ == PREG_TYPE_INT)   payI |= bit_of(int'(com_payout_2[k].idx));
-        if (com_payout_2[k].typ == PREG_TYPE_FLOAT) payF |= bit_of(int'(com_payout_2[k].idx));
-      end
-
+      // Update golden state
       if (excp_2) begin
-        g_free_I = g_comm_free_I;
-        g_free_F = g_comm_free_F;
+        g_head_I = g_com_I;
+        g_head_F = g_com_F;
         for (int t = 0; t < MAX_BR; t++) begin
-          g_alloc_I[t] = '0;
-          g_alloc_F[t] = '0;
+          g_ss_I[t]     = g_com_I;
+          g_ss_F[t]     = g_com_F;
+          tag_active[t] = 1'b0;
         end
+        inflight_I.delete();
+        inflight_F.delete();
       end else begin
-        if (mis_2) begin
-          g_free_I = g_free_I | g_alloc_I[brtag_2] | retI;
-          g_free_F = g_free_F | g_alloc_F[brtag_2] | retF;
-        end else begin
-          g_free_I = (g_free_I & ~aI_all) | retI;
-          g_free_F = (g_free_F & ~aF_all) | retF;
-        end
-        g_comm_free_I = (g_comm_free_I & ~payI) | retI;
-        g_comm_free_F = (g_comm_free_F & ~payF) | retF;
-
-        clr = '0;
         for (int k = 0; k < W_DEF; k++) begin
-          if (g_do_alloc && snap_2[k]) clr[ss_tag_2[k]] = 1'b1;
+          if (req_return_2[k].typ == PREG_TYPE_INT) begin
+            g_fifo_I[int'(g_tail_I) % TB_NUM_PREG] = req_return_2[k].idx;
+            g_tail_I = g_tail_I + TB_EXTIDX_W'(1);
+          end else if (req_return_2[k].typ == PREG_TYPE_FLOAT) begin
+            g_fifo_F[int'(g_tail_F) % TB_NUM_PREG] = req_return_2[k].idx;
+            g_tail_F = g_tail_F + TB_EXTIDX_W'(1);
+          end
+          if (com_payout_2[k].typ == PREG_TYPE_INT)   g_com_I = g_com_I + TB_EXTIDX_W'(1);
+          if (com_payout_2[k].typ == PREG_TYPE_FLOAT) g_com_F = g_com_F + TB_EXTIDX_W'(1);
         end
-        for (int t = 0; t < MAX_BR; t++) begin
-          logic [TB_NUM_PREG-1:1] addI, addF;
-          addI = '0;
-          addF = '0;
-          for (int k = 0; k < W_DEF; k++) begin
-            if (br_alive_2[k][t]) begin
-              addI |= aI[k];
-              addF |= aF[k];
+
+        if (mis_2) begin
+          int keep_I, keep_F;
+          keep_I = tag_inflight_I[chosen_tag];
+          keep_F = tag_inflight_F[chosen_tag];
+          g_head_I = g_ss_I[chosen_tag];
+          g_head_F = g_ss_F[chosen_tag];
+          while (inflight_I.size() > keep_I) void'(inflight_I.pop_back());
+          while (inflight_F.size() > keep_F) void'(inflight_F.pop_back());
+          // Squash chosen_tag and any younger tags
+          for (int t = 0; t < MAX_BR; t++) begin
+            if (tag_active[t] &&
+                (tag_inflight_I[t] >= keep_I && tag_inflight_F[t] >= keep_F)) begin
+              tag_active[t] = 1'b0;
             end
           end
-          g_alloc_I[t] = clr[t] ? addI : (g_alloc_I[t] | addI);
-          g_alloc_F[t] = clr[t] ? addF : (g_alloc_F[t] | addF);
+        end else if (g_do_alloc) begin
+          int curI, curF;
+          curI = 0;
+          curF = 0;
+          for (int k = 0; k < W_DEF; k++) begin
+            if (req_alloc_2[k] == PREG_TYPE_INT) begin
+              inflight_I.push_back(g_fifo_I[(int'(g_head_I) + curI) % TB_NUM_PREG]);
+              curI++;
+            end else if (req_alloc_2[k] == PREG_TYPE_FLOAT) begin
+              inflight_F.push_back(g_fifo_F[(int'(g_head_F) + curF) % TB_NUM_PREG]);
+              curF++;
+            end
+            if (snap_2[k]) begin
+              int t;
+              t = int'(ss_tag_2[k]);
+              g_ss_I[t]         = g_head_I + TB_EXTIDX_W'(aI_after[k]);
+              g_ss_F[t]         = g_head_F + TB_EXTIDX_W'(aF_after[k]);
+              tag_active[t]     = 1'b1;
+              tag_inflight_I[t] = inflight_I.size();
+              tag_inflight_F[t] = inflight_F.size();
+            end
+          end
+          g_head_I = g_head_I + TB_EXTIDX_W'(aI_cnt);
+          g_head_F = g_head_F + TB_EXTIDX_W'(aF_cnt);
         end
       end
 
       tick();
 
-      if (dut_2.free_list_I !== g_free_I || dut_2.free_list_F !== g_free_F ||
-          dut_2.comm_free_list_I !== g_comm_free_I || dut_2.comm_free_list_F !== g_comm_free_F) begin
-        $fatal(1, "[rand cyc=%0d] free mismatch exp I=%h F=%h cI=%h cF=%h, got I=%h F=%h cI=%h cF=%h",
-               cyc, g_free_I, g_free_F, g_comm_free_I, g_comm_free_F,
-               dut_2.free_list_I, dut_2.free_list_F, dut_2.comm_free_list_I, dut_2.comm_free_list_F);
+      // Check pointer equality & full partition invariant (no leak, no duplicate!)
+      if (dut_2.head_ptr_I !== g_head_I || dut_2.tail_ptr_I !== g_tail_I ||
+          dut_2.head_ptr_F !== g_head_F || dut_2.tail_ptr_F !== g_tail_F) begin
+        $fatal(1, "[rand cyc=%0d] ptr mismatch exp hI=%0d tI=%0d hF=%0d tF=%0d got %0d %0d %0d %0d",
+               cyc, g_head_I, g_tail_I, g_head_F, g_tail_F,
+               dut_2.head_ptr_I, dut_2.tail_ptr_I, dut_2.head_ptr_F, dut_2.tail_ptr_F);
+      end
+
+      seen_I = '0;
+      seen_F = '0;
+      g_cnt_I = g_tail_I - g_head_I;
+      g_cnt_F = g_tail_F - g_head_F;
+      for (int idx = 0; idx < int'(g_cnt_I); idx++)
+        seen_I[g_fifo_I[(int'(g_head_I) + idx) % TB_NUM_PREG][TB_IDX_W-1:0]] = 1'b1;
+      foreach (inflight_I[m])  seen_I[inflight_I[m][TB_IDX_W-1:0]]  = 1'b1;
+      foreach (committed_I[m]) seen_I[committed_I[m][TB_IDX_W-1:0]] = 1'b1;
+
+      for (int idx = 0; idx < int'(g_cnt_F); idx++)
+        seen_F[g_fifo_F[(int'(g_head_F) + idx) % TB_NUM_PREG][TB_IDX_W-1:0]] = 1'b1;
+      foreach (inflight_F[m])  seen_F[inflight_F[m][TB_IDX_W-1:0]]  = 1'b1;
+      foreach (committed_F[m]) seen_F[committed_F[m][TB_IDX_W-1:0]] = 1'b1;
+
+      if (seen_I !== '1 || seen_F !== '1 ||
+          (int'(g_cnt_I) + inflight_I.size() + committed_I.size()) != TB_NUM_PREG ||
+          (int'(g_cnt_F) + inflight_F.size() + committed_F.size()) != TB_NUM_PREG) begin
+        $fatal(1, "[rand cyc=%0d] partition invariant broken! seenI=%h seenF=%h",
+               cyc, seen_I, seen_F);
       end
       checks++;
     end

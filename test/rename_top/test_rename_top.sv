@@ -212,7 +212,7 @@ module test_rename_top;
 
   initial begin
     preg_t p_x3_a, p_x3_b, p_f3, p_x4, p_f4, p_jalr, p_spec;
-    logic [TB_NUM_PREG-1:1] snap_free_I, snap_free_F;
+    logic [$clog2(TB_NUM_PREG):0] snap_head_I, snap_head_F;
 
     rst = 1'b1;
     clear_ctrl();
@@ -242,8 +242,8 @@ module test_rename_top;
     end
     p_x3_a = disp_uop_i[0].rd;
     p_x3_b = disp_uop_i[1].rd;
-    if (p_x3_a.typ !== PREG_TYPE_INT || p_x3_a.idx == '0 ||
-        p_x3_b.typ !== PREG_TYPE_INT || p_x3_b.idx == '0 || p_x3_a == p_x3_b ||
+    if (p_x3_a.typ !== PREG_TYPE_INT ||
+        p_x3_b.typ !== PREG_TYPE_INT || p_x3_a == p_x3_b ||
         disp_uop_i[0].rs1 !== PREG_NONE || disp_uop_i[0].rs2 !== PREG_NONE ||
         disp_stale[0] !== PREG_NONE || disp_ldst[0] !== 6'd3 ||
         disp_uop_i[1].rs1 !== p_x3_a || disp_uop_i[1].rs2 !== PREG_NONE ||
@@ -257,8 +257,8 @@ module test_rename_top;
     // 3. Mixed INT/FLOAT (flw + fsw) + LSU disp_ld / disp_st / ldq_idx / stq_idx
     clear_ctrl();
     rob_tail        = 5'd5;
-    disp_ldq_idx[0] = 3'd2; disp_stq_idx[0] = 3'd6;
-    disp_ldq_idx[1] = 3'd3; disp_stq_idx[1] = 3'd6;
+    disp_ldq_idx[0] = ldq_idx_t'(2); disp_stq_idx[0] = stq_idx_t'(6);
+    disp_ldq_idx[1] = ldq_idx_t'(3); disp_stq_idx[1] = stq_idx_t'(6);
     fetchq_valid    = 2'b11;
     // lane0: flw f3, 4(x3)  -> rd=f3(F), rs1=x3(I)=p_x3_b, rs2=NONE
     fetchq_out[0]   = mk_entry(mk_instr(7'b0_10_10_00, 5'd3, 5'd3, 5'd9, 10'd4), 16'h0012);
@@ -268,17 +268,17 @@ module test_rename_top;
 
     p_f3 = disp_uop_mem[0].rd;
     if (!disp_valid_mem[0] || !disp_valid_mem[1] ||
-        p_f3.typ !== PREG_TYPE_FLOAT || p_f3.idx == '0 ||
+        p_f3.typ !== PREG_TYPE_FLOAT ||
         disp_uop_mem[0].rs1 !== p_x3_b || disp_uop_mem[0].rs2 !== PREG_NONE ||
         disp_ldst[0] !== 6'd35 ||
         !disp_ld[0].valid || disp_st[0].valid ||
         disp_ld[0].rd !== p_f3 || disp_ld[0].rob_idx !== '{row: 5'd5, bank: 1'b0} ||
-        disp_uop_mem[0].ldq_idx !== 3'd2 || disp_uop_mem[0].stq_idx !== 3'd6 ||
+        disp_uop_mem[0].ldq_idx !== ldq_idx_t'(2) || disp_uop_mem[0].stq_idx !== stq_idx_t'(6) ||
         disp_uop_mem[1].rd !== PREG_NONE || disp_stale[1] !== PREG_NONE ||
         disp_uop_mem[1].rs1 !== p_x3_b || disp_uop_mem[1].rs2 !== p_f3 ||
         disp_ld[1].valid || !disp_st[1].valid ||
         disp_st[1].rob_idx !== '{row: 5'd5, bank: 1'b1} ||
-        disp_uop_mem[1].ldq_idx !== 3'd3 || disp_uop_mem[1].stq_idx !== 3'd6) begin
+        disp_uop_mem[1].ldq_idx !== ldq_idx_t'(3) || disp_uop_mem[1].stq_idx !== stq_idx_t'(6)) begin
       $fatal(1, "[flw_fsw] mixed INT/FLOAT or LSU dispatch mismatch");
     end
     checks++;
@@ -319,8 +319,8 @@ module test_rename_top;
     tick();
     rst = 1'b0;
 
-    snap_free_I = dut.u_freelist.free_list_I;
-    snap_free_F = dut.u_freelist.free_list_F;
+    snap_head_I = dut.u_freelist.head_ptr_I;
+    snap_head_F = dut.u_freelist.head_ptr_F;
     clear_ctrl();
     fetchq_valid  = 2'b11;
     fetchq_out[0] = mk_entry(mk_instr(7'b0_00_00_00, 5'd1, 5'd2, 5'd3, 10'd0), 16'h0020); // nop
@@ -339,8 +339,8 @@ module test_rename_top;
         disp_uops[0].dest_eu !== EU_NONE || disp_uops[0].dest_fu !== FU_NOP ||
         disp_uops[1].dest_eu !== EU_NONE || disp_uops[1].dest_fu !== FU_HALT ||
         disp_uops[0].rd !== PREG_NONE || disp_stale[0] !== PREG_NONE ||
-        dut.u_freelist.free_list_I !== snap_free_I ||
-        dut.u_freelist.free_list_F !== snap_free_F) begin
+        dut.u_freelist.head_ptr_I !== snap_head_I ||
+        dut.u_freelist.head_ptr_F !== snap_head_F) begin
       $fatal(1, "[nop_halt] unexpected routing/stall/alloc");
     end
     // With rob_ready=0, nop/halt MUST stall!
@@ -403,13 +403,13 @@ module test_rename_top;
     checks++;
 
     // 7. Stage 1 / Stage 2 stall separation (freelist_stall=1 while dispatch_stall=0):
-    //    TB_NUM_PREG = 8 -> 7 free INT pregs (1..7). Allocate 6 (3 cycles x 2) -> 1 left (<2 -> !ready).
+    //    TB_NUM_PREG = 8 -> 8 free INT pregs (0..7). Allocate 8 (4 cycles x 2) -> 0 left (<2 -> !ready).
     rst = 1'b1;
     clear_ctrl();
     tick();
     rst = 1'b0;
 
-    for (int c = 0; c < 3; c++) begin
+    for (int c = 0; c < 4; c++) begin
       clear_ctrl();
       fetchq_valid  = 2'b11;
       fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'(1 + c * 2), 5'd0, 5'd0, 10'd1), 16'h0100 + pc_t'(c * 2));
@@ -417,14 +417,14 @@ module test_rename_top;
       tick();
     end
 
-    // Now Stage 2 holds pc 0x0104/0x0105, and freelist has only 1 INT preg left -> freelist_stall=1!
+    // Now Stage 2 holds pc 0x0106/0x0107, and freelist has 0 INT pregs left -> freelist_stall=1!
     // Provide new Stage 1 instructions (must be blocked) and verify Stage 2 STILL dispatches!
     fetchq_valid  = 2'b11;
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd10, 5'd0, 5'd0, 10'd1), 16'h0106);
-    fetchq_out[1] = mk_entry(mk_instr(7'b0_01_10_01, 5'd11, 5'd0, 5'd0, 10'd1), 16'h0107);
+    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd10, 5'd0, 5'd0, 10'd1), 16'h0108);
+    fetchq_out[1] = mk_entry(mk_instr(7'b0_01_10_01, 5'd11, 5'd0, 5'd0, 10'd1), 16'h0109);
     #1;
     if (dispatch_stall !== 1'b0 || freelist_stall !== 1'b1 || rename_stall !== 1'b1 ||
-        disp_valid !== 2'b11 || disp_uop_i[0].pc !== 16'h0104 || disp_uop_i[1].pc !== 16'h0105) begin
+        disp_valid !== 2'b11 || disp_uop_i[0].pc !== 16'h0106 || disp_uop_i[1].pc !== 16'h0107) begin
       $fatal(1, "[s1_s2_sep] expected Stage 2 to drain during freelist_stall! dstall=%b fstall=%b rstall=%b valid=%b",
              dispatch_stall, freelist_stall, rename_stall, disp_valid);
     end
@@ -467,13 +467,14 @@ module test_rename_top;
     tick();
 
     if (dut.u_rmt.rmt_entry[2] !== p_jalr || dut.u_rmt.rmt_entry[5] !== PREG_NONE ||
-        dut.u_freelist.free_list_I[p_jalr.idx] !== 1'b0 ||
-        dut.u_freelist.free_list_I[p_spec.idx] !== 1'b1) begin
-      $fatal(1, "[mis_recov] jalr/spec recovery mismatch");
+        dut.u_freelist.head_ptr_I !== 4'd1 ||
+        dut.u_freelist.count_I !== 4'd7) begin
+      $fatal(1, "[mis_recov] jalr/spec recovery mismatch (head_I=%0d count_I=%0d)",
+             dut.u_freelist.head_ptr_I, dut.u_freelist.count_I);
     end
     checks++;
 
-    // 9. excp recovery: commit x2=p_jalr, allocate speculative x6, then excp -> only p_jalr remains
+    // 9. excp recovery: commit x2=p_jalr, allocate speculative x6 (reuses p_spec), then excp -> only p_jalr remains
     clear_ctrl();
     rmt_comm_valid_reqw    = 2'b01;
     rmt_comm_key_reqw[0]   = 6'd2;
@@ -481,16 +482,20 @@ module test_rename_top;
     fetchq_valid           = 2'b01;
     fetchq_out[0]          = mk_entry(mk_instr(7'b0_01_10_01, 5'd6, 5'd0, 5'd0, 10'd1), 16'h0202);
     tick();
-    p_spec = disp_uop_i[0].rd;
+    if (disp_uop_i[0].rd !== p_spec) begin
+      $fatal(1, "[mis_reuse] expected p_spec (%0d) to be re-allocated after mispredict, got %0d",
+             p_spec.idx, disp_uop_i[0].rd.idx);
+    end
 
     clear_ctrl();
     excp = 1'b1;
     tick();
     if (dec_valid !== 2'b00 || disp_valid !== 2'b00 ||
         dut.u_rmt.rmt_entry[2] !== p_jalr || dut.u_rmt.rmt_entry[6] !== PREG_NONE ||
-        dut.u_freelist.free_list_I[p_jalr.idx] !== 1'b0 ||
-        dut.u_freelist.free_list_I[p_spec.idx] !== 1'b1) begin
-      $fatal(1, "[excp_recov] excp recovery mismatch");
+        dut.u_freelist.head_ptr_I !== 4'd1 ||
+        dut.u_freelist.count_I !== 4'd7) begin
+      $fatal(1, "[excp_recov] excp recovery mismatch (head_I=%0d count_I=%0d)",
+             dut.u_freelist.head_ptr_I, dut.u_freelist.count_I);
     end
     checks++;
 

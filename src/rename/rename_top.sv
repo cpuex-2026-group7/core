@@ -22,7 +22,6 @@ module rename_top #(
     input wire types::rf_idx_t rd_reqr[DISPATCH_W],
     input wire types::rf_idx_t rs1_reqr[DISPATCH_W],
     input wire types::rf_idx_t rs2_reqr[DISPATCH_W],
-    input wire ooo_types::brmask_t br_alive[DISPATCH_W],
     input wire logic snapshot[DISPATCH_W],
     input wire ooo_types::br_tag_t ss_brtag[DISPATCH_W],
     input wire ooo_types::preg_type_t req_alloc[DISPATCH_W],
@@ -104,7 +103,7 @@ module rename_top #(
         if (dec_uop_after_FF[i].dest_eu == uop_types::EU_MEM) begin
           need_mem = 1'b1;
           if (dec_uop_after_FF[i].is_store) need_st = 1'b1;
-          else                              need_ld = 1'b1;
+          else need_ld = 1'b1;
         end
         if (dec_uop_after_FF[i].dest_eu == uop_types::EU_F_1 ||
             dec_uop_after_FF[i].dest_eu == uop_types::EU_F_2) begin
@@ -124,7 +123,7 @@ module rename_top #(
 
   // Stage 1 (Decode / Rename -> Stage 1-2 FF)
   assign freelist_stall = !freelist_ready;
-  assign rename_stall   = dispatch_stall || freelist_stall;
+  assign rename_stall = dispatch_stall || freelist_stall;
 
   ooo_types::preg_t rmt_rd_respr[DISPATCH_W];
   ooo_types::preg_t rmt_rs1_respr[DISPATCH_W];
@@ -161,9 +160,9 @@ module rename_top #(
         end
       end else begin
         for (int i = 0; i < DISPATCH_W; i++) begin
-          rename_pipeline_reg[i].rd    <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : PREG_NONE;
-          rename_pipeline_reg[i].rs1   <= (rs1_reqr[i][4:0] != 5'd0) ? rmt_rs1_respr[i] : PREG_NONE;
-          rename_pipeline_reg[i].rs2   <= (rs2_reqr[i][4:0] != 5'd0) ? rmt_rs2_respr[i] : PREG_NONE;
+          rename_pipeline_reg[i].rd <= freelist_resp_valid[i] ? freelist_resp_alloc[i] : PREG_NONE;
+          rename_pipeline_reg[i].rs1 <= (rs1_reqr[i][4:0] != 5'd0) ? rmt_rs1_respr[i] : PREG_NONE;
+          rename_pipeline_reg[i].rs2 <= (rs2_reqr[i][4:0] != 5'd0) ? rmt_rs2_respr[i] : PREG_NONE;
           rename_pipeline_reg[i].stale <= freelist_resp_valid[i] ? rmt_rd_respr[i] : PREG_NONE;
           for (int j = 0; j < i; j++) begin
             if (freelist_resp_valid[j]) begin
@@ -221,7 +220,7 @@ module rename_top #(
   end
 
   freelist #(
-      .NUM_PREG(NUM_PHYS_REGS),
+      .NUM_PREG  (NUM_PHYS_REGS),
       .DISPATCH_W(DISPATCH_W)
   ) u_freelist (
       .rst(rst),
@@ -231,7 +230,6 @@ module rename_top #(
       .brtag(mis_brtag),
       .excp(excp),
 
-      .br_alive(br_alive),
       .snapshot(snapshot),
       .ss_brtag(ss_brtag),
 
@@ -286,12 +284,12 @@ module rename_top #(
       ooo_types::rob_idx_t lane_rob_idx;
       lane_rob_idx = '{row: rob_tail, bank: ROB_BANK_W'(i)};
 
-      disp_ld[i].valid   = disp_valid_mem[i] && !dec_uop_after_FF[i].is_store;
-      disp_ld[i].rd      = rename_pipeline_reg[i].rd;
+      disp_ld[i].valid = disp_valid_mem[i] && !dec_uop_after_FF[i].is_store;
+      disp_ld[i].rd = rename_pipeline_reg[i].rd;
       disp_ld[i].rob_idx = lane_rob_idx;
-      disp_ld[i].brmask  = dec_uop_after_FF[i].brmask;
+      disp_ld[i].brmask = dec_uop_after_FF[i].brmask;
 
-      disp_st[i].valid   = disp_valid_mem[i] && dec_uop_after_FF[i].is_store;
+      disp_st[i].valid = disp_valid_mem[i] && dec_uop_after_FF[i].is_store;
       disp_st[i].rob_idx = lane_rob_idx;
 
       // brtag を持つ分岐 (beq..bge, jalr, fbeq..fbge) を LSU へ通知して tail snapshot を取る
@@ -301,7 +299,7 @@ module rename_top #(
               ((dec_uop_after_FF[i].dest_eu == uop_types::EU_F_1) &&
                (dec_uop_after_FF[i].dest_fu == uop_types::FU_FBR));
       disp_br_valid[i] = disp_valid[i] && is_br;
-      disp_br_tag[i]   = dec_uop_after_FF[i].br_tag;
+      disp_br_tag[i] = dec_uop_after_FF[i].br_tag;
     end
   end
 

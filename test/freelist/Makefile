@@ -6,9 +6,7 @@ BUILD_DIR ?= $(TEST_DIR)/obj_dir
 
 RTL := $(ROOT_DIR)/src/defs/types.sv \
        $(ROOT_DIR)/src/defs/ooo_types.sv \
-       $(ROOT_DIR)/src/common/find_empty_slot.sv \
-       $(ROOT_DIR)/src/common/one_hot_dec.sv \
-       $(ROOT_DIR)/src/rename/alloclist.sv \
+       $(ROOT_DIR)/src/common/multi_port_ram.sv \
        $(ROOT_DIR)/src/rename/freelist.sv
 SOURCES := $(RTL) $(TEST_DIR)/test_freelist.sv
 EXE := $(BUILD_DIR)/Vtest_freelist
