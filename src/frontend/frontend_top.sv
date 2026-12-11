@@ -200,7 +200,9 @@ module frontend_top #(
       .resp(bpd_resp),
       .upd_req_idx(ftq_head_dout.bp_data.gshare_idx),
       .upd_req_taken(gshare_upd_taken),
-      .upd_req_valid(gshare_upd_valid)
+      .upd_req_valid(gshare_upd_valid),
+      .upd_req_old_p(ftq_head_dout.bp_data.p),
+      .upd_req_old_h(ftq_head_dout.bp_data.h)
   );
 
   frontend_pkg::brdec_resp_t brdec_resp;
@@ -290,6 +292,8 @@ module frontend_top #(
   always_comb begin : calc_ftq_din
     ftq_din.pc = pcs_F1[0];
     ftq_din.bp_data.gshare_idx = bpd_resp.gshare_idx;
+    ftq_din.bp_data.p = bpd_resp.taken;
+    ftq_din.bp_data.h = bpd_resp.h;
     ftq_din.last_br_lane = '0;
     for (int i = 0; i < FETCH_W; i++) begin
       if (alive_branch_mask[i]) begin
@@ -313,7 +317,6 @@ module frontend_top #(
       .pop(ftq_pop),
       .full(ftq_full),
       .restore_en(!excp && ber),
-      .restore_idx(br_update.ftq_idx),
       .restore_pc_lsb(br_update.pc[frontend_pkg::FETCH_LANE_W-1:0])
   );
 

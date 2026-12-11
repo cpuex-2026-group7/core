@@ -7,7 +7,7 @@ module decoder #(
     input wire logic clk,
     input wire logic rst,
     input wire logic flush,
-    input wire logic stall,   // Stage 2 stall: FF保持 (resolve_maskのみ適用)
+    input wire logic stall,  // Stage 2 stall: FF保持 (resolve_maskのみ適用)
     input wire logic bubble,  // Stage 1のみstall時: FFにバブル挿入
     input wire ooo_types::brmask_t resolve_mask,
 
@@ -23,7 +23,6 @@ module decoder #(
     output types::rf_idx_t rd_reqr[DISPATCH_W],
     output types::rf_idx_t rs1_reqr[DISPATCH_W],
     output types::rf_idx_t rs2_reqr[DISPATCH_W],
-    output ooo_types::brmask_t br_alive[DISPATCH_W],
     output logic snapshot[DISPATCH_W],
     output ooo_types::br_tag_t ss_brtag[DISPATCH_W],
     output ooo_types::preg_type_t req_alloc[DISPATCH_W]
@@ -279,12 +278,6 @@ module decoder #(
                    : {(rs1_type == ooo_types::PREG_TYPE_FLOAT), instr.rs1};
       rs2_reqr[i]  = (rs2_type == ooo_types::PREG_TYPE_NONE) ? '0
                    : {(rs2_type == ooo_types::PREG_TYPE_FLOAT), instr.rs2};
-    end
-  end
-
-  always_comb begin : assign_br_alive
-    for (int i = 0; i < DISPATCH_W; i++) begin
-      br_alive[i] = fetchq_valid[i] ? dec_uop_comb[i].brmask : '0;
     end
   end
 

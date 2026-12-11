@@ -29,6 +29,8 @@ package frontend_pkg;
 
   typedef struct packed {
     gshare_idx_t gshare_idx;
+    logic [FETCH_W-1:0] p;
+    logic [FETCH_W-1:0] h;
   } ftq_bp_data_t;
 
   typedef struct packed {
@@ -36,6 +38,11 @@ package frontend_pkg;
     fetch_lane_t  last_br_lane;
     ftq_bp_data_t bp_data;
   } ftq_data_t;
+
+  typedef struct packed {
+    types::pc_t pc;
+    ftq_bp_data_t bp_data;
+  } ftq_data_imm_t;
 
   typedef isa::instr_t [FETCH_W-1:0] instr_array_t;
   typedef ooo_types::brmask_t [FETCH_W-1:0] brmask_array_t;
@@ -64,7 +71,6 @@ package frontend_pkg;
 
   typedef struct packed {
     btb_tag_t tag;
-    logic valid;
     types::pc_t target;
   } btb_entry_t;
 
@@ -81,6 +87,7 @@ package frontend_pkg;
 
   typedef struct packed {
     logic [FETCH_W-1:0] taken;
+    logic [FETCH_W-1:0] h;
     gshare_idx_t gshare_idx;
   } bpd_resp_t;
 

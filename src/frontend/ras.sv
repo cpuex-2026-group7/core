@@ -31,12 +31,13 @@ module ras #(
   localparam ras_idx_t LAST_IDX = ras_idx_t'(RAS_SIZE - 1);
 
   typedef struct packed {
-    ras_idx_t head;
-    types::pc_t [RAS_SIZE-1:0] entry;
-  } ras_state_t;
+    ras_idx_t   head;
+    types::pc_t tos;
+  } ras_snap_t;
 
-  ras_state_t state;
-  ras_state_t snap[MAX_BR];
+  ras_idx_t                  head;
+  types::pc_t [RAS_SIZE-1:0] entry;
+  ras_snap_t                 snap[MAX_BR];
 
   function automatic ras_idx_t inc_idx(input ras_idx_t idx);
     return (idx == LAST_IDX) ? '0 : (idx + ras_idx_t'(1));
@@ -46,53 +47,59 @@ module ras #(
     return (idx == '0) ? LAST_IDX : (idx - ras_idx_t'(1));
   endfunction
 
-  assign ras_target = state.entry[state.head];
+  assign ras_target = entry[head];
 
-  ras_state_t state_after_lane[FETCH_W];
-  ras_state_t state_next;
+  ras_idx_t                  head_next;
+  types::pc_t [RAS_SIZE-1:0] entry_next;
+  ras_snap_t                 snap_after_lane[FETCH_W];
+
   always_comb begin : calc_next_state
-    ras_state_t cur;
-    cur = state;
+    ras_idx_t                  cur_head;
+    types::pc_t [RAS_SIZE-1:0] cur_entry;
+    cur_head  = head;
+    cur_entry = entry;
     for (int i = 0; i < FETCH_W; i++) begin
       unique case ({ras_push[i], ras_pop[i]})
         2'b10: begin
-          cur.head = inc_idx(cur.head);
-          cur.entry[cur.head] = ras_push_pc[i];
+          cur_head            = inc_idx(cur_head);
+          cur_entry[cur_head] = ras_push_pc[i];
         end
         2'b01: begin
-          cur.head = dec_idx(cur.head);
+          cur_head = dec_idx(cur_head);
         end
         2'b11: begin
-          cur.entry[cur.head] = ras_push_pc[i];
+          cur_entry[cur_head] = ras_push_pc[i];
         end
         default: ;
       endcase
-      state_after_lane[i] = cur;
+      snap_after_lane[i] = '{head: cur_head, tos: cur_entry[cur_head]};
     end
-    state_next = cur;
+    head_next  = cur_head;
+    entry_next = cur_entry;
   end
 
   always_ff @(posedge clk) begin : update_ras
     if (rst || comm_recov) begin
-      state.entry <= '0;
-      state.head  <= LAST_IDX;
+      entry <= '0;
+      head  <= LAST_IDX;
     end else if (snap_recov) begin
-      state <= snap[snap_recov_tag];
+      head                       <= snap[snap_recov_tag].head;
+      entry[snap[snap_recov_tag].head] <= snap[snap_recov_tag].tos;
     end else begin
-      state <= state_next;
+      head  <= head_next;
+      entry <= entry_next;
     end
   end
 
   always_ff @(posedge clk) begin : update_snap
     if (rst || comm_recov) begin
       for (int i = 0; i < MAX_BR; i++) begin
-        snap[i].entry <= '0;
-        snap[i].head  <= LAST_IDX;
+        snap[i] <= '{head: LAST_IDX, tos: '0};
       end
     end else if (!snap_recov) begin
       for (int i = 0; i < FETCH_W; i++) begin
         if (snap_push[i]) begin
-          snap[snap_push_tag[i]] <= state_after_lane[i];
+          snap[snap_push_tag[i]] <= snap_after_lane[i];
         end
       end
     end

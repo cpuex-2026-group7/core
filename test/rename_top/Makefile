@@ -13,11 +13,9 @@ RTL := $(ROOT_DIR)/src/defs/types.sv \
        $(ROOT_DIR)/src/backend/defs/ex_types.sv \
        $(ROOT_DIR)/src/backend/defs/rob_types.sv \
        $(ROOT_DIR)/src/backend/defs/lsu_types.sv \
-       $(ROOT_DIR)/src/common/find_empty_slot.sv \
-       $(ROOT_DIR)/src/common/one_hot_dec.sv \
+       $(ROOT_DIR)/src/common/multi_port_ram.sv \
        $(ROOT_DIR)/src/decoder/decoder.sv \
        $(ROOT_DIR)/src/rename/rmt.sv \
-       $(ROOT_DIR)/src/rename/alloclist.sv \
        $(ROOT_DIR)/src/rename/freelist.sv \
        $(ROOT_DIR)/src/rename/rename_top.sv
 SOURCES := $(RTL) $(TEST_DIR)/test_rename_top.sv

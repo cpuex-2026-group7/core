@@ -204,6 +204,17 @@ module test_frontend;
     end
   end
 
+  // BRAM 化された GShare PHT は rst でクリアされないため、テストシナリオ間で初期状態 (01) へ戻す
+  generate
+    for (genvar k = 0; k < FETCH_W; k++) begin : gen_reset_pht
+      always @(posedge rst) begin
+        for (int j = 0; j < frontend_pkg::GSHARE_ENTRY_SIZE; j++) begin
+          dut.u_gshare.gen_pht[k].pht[j] = 2'b01;
+        end
+      end
+    end
+  endgenerate
+
   task automatic tick;
     @(posedge clk);
     #1;
@@ -461,7 +472,7 @@ module test_frontend;
     check_instr("btb_beq", 0, 16'd0);
     // Mispredict BEQ -> redirect to PC 10 (ret); BTB[0] MUST stay invalid
     pulse_ber(popped_instrs[0].brtag, popped_instrs[0].ftq_idx, 1'b1, 16'd10);
-    if (dut.u_btb.btb_entry[0].valid)
+    if (dut.u_btb.btb_entry_valid[0])
       $fatal(1, "BEQ mispredict polluted BTB[0]");
 
     base = popped_instrs.size();
@@ -469,7 +480,7 @@ module test_frontend;
     check_instr("btb_ret", base, 16'd10);
     // Mispredict ret -> redirect to PC 30 (non-ret JALR); BTB[10] MUST stay invalid
     pulse_ber(popped_instrs[base].brtag, popped_instrs[base].ftq_idx, 1'b1, 16'd30);
-    if (dut.u_btb.btb_entry[10].valid)
+    if (dut.u_btb.btb_entry_valid[10])
       $fatal(1, "RET mispredict polluted BTB[10]");
 
     base = popped_instrs.size();
@@ -482,7 +493,7 @@ module test_frontend;
     f_jalr = popped_instrs[base].ftq_idx;
     // Mispredict non-ret JALR -> redirect to PC 80; BTB[30] MUST be trained to 80!
     pulse_ber(t_jalr, f_jalr, 1'b1, 16'd80);
-    if (!dut.u_btb.btb_entry[30].valid || dut.u_btb.btb_entry[30].target !== 16'd80)
+    if (!dut.u_btb.btb_entry_valid[30] || dut.u_btb.btb_entry[30].target !== 16'd80)
       $fatal(1, "Non-ret JALR did not train BTB[30] -> 80");
 
     // Re-enter PC 30 via excp and verify warm BTB prediction jumps to 80
@@ -656,10 +667,10 @@ module test_frontend;
     br_update = '0;
     if (fetchq_valid !== '0 || dut.u_brtag_mng.brtag_freelist !== 8'hff ||
         dut.u_ftq.ptr_head !== 5'd0 || dut.u_ftq.ptr_tail !== 5'd0 ||
-        dut.ghr !== 16'h0001 || dut.u_btb.btb_entry[0].valid)
+        dut.ghr !== 16'h0001 || dut.u_btb.btb_entry_valid[0])
       $fatal(1, "excp > ber flush/restore failed: fq=%b fl=%b ftq=%0d/%0d ghr=%h btb=%b",
              fetchq_valid, dut.u_brtag_mng.brtag_freelist,
-             dut.u_ftq.ptr_head, dut.u_ftq.ptr_tail, dut.ghr, dut.u_btb.btb_entry[0].valid);
+             dut.u_ftq.ptr_head, dut.u_ftq.ptr_tail, dut.ghr, dut.u_btb.btb_entry_valid[0]);
     repeat (7) tick();
     check_instr("excp_wins_0", base, 16'd200);
     check_instr("excp_wins_1", base + 1, 16'd201);
