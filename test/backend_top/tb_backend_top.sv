@@ -35,10 +35,11 @@
 //     （コアは TX の store を、前の store が全部 ack されてから出す。でないと前の store の nack で出し直されて 2 回出る）
 //
 // D$ のモデル（test/lsu_top と同じ）
-//   - 要求をでたらめなサイクルに accept し、返事は accept のちょうど次のサイクルに必ず出す（memory の今の実装）。ack か nack
-//   - accept したサイクルに kill される load にも次のサイクルに返事を出す（コアはそれを WB にも ld_nack にも出さない）。
-//     返事のサイクルに kill された load の返事は WB に出ることがある
-//   - store は ack のときに書く。同じアドレスの store は accept した順に書く。TX の store も nack する
+//   - 要求をでたらめなサイクルに accept する。そのサイクルに kill される load は accept しない（memory の今の実装）
+//   - 返事はランダムテストでは accept の 1 サイクル以上後（たまに数十サイクル後）、定型テストと掃き出しでは次のサイクル。
+//     1 サイクルに 1 つで、順番は accept 順でなくてよい。ただし同じアドレスで store が絡むものは accept 順。ack か nack
+//   - accept した後に kill された load の返事は出さない。kill のサイクルに出す返事だけは残り、WB に出ることがある
+//   - store は ack のときに書く。load は返事のときの値を読む。TX の store も nack する
 //
 // LSU が WB に出す load は、kill のサイクル（br_update_ff / flush）に D$ の返事が来るとそのまま WB に出る。
 // EU の WB と違うが、ここではそのサイクルに消えた load のものだけ許して数える。
@@ -544,17 +545,14 @@ module tb_backend_top
   addr_t   p_addr[$];
   int      p_idx[$];
   int      p_cyc[$];
+  int      p_rdy[$];  // このサイクルから返事を出せる
   word_t   p_data[$];
   brmask_t p_brmask[$];
 
   // D$ の振る舞い
-  int acc_rate, resp_rate, nack_rate, commit_rate;
+  int acc_rate, resp_rate, nack_rate, miss_rate, commit_rate;
   logic  c_acc;
   int    c_resp_j;
-  logic  c_resp_dead;
-  // accept と同時に kill された load（次のサイクルに返事を出す）
-  logic  dead_v;
-  int    dead_idx;
   logic  c_resp_ack;
   word_t c_resp_rdata;
 
@@ -627,7 +625,7 @@ module tb_backend_top
   int n_tx;
   int n_tx_out;
   int n_wb_killed;    // 消えたサイクルに WB に出た load
-  int n_dc_ld, n_dc_st, n_dc_drop, n_dc_kill, n_ld_nack, n_st_nack, n_st_hold;
+  int n_dc_ld, n_dc_st, n_dc_drop, n_dc_kill, n_ld_nack, n_st_nack, n_st_hold, n_dc_late;
   int n_ld_fwd_like;  // D$ の返事と別のサイクルに WB に出た load（forward）
 
   task automatic fail(string msg);
@@ -1564,30 +1562,33 @@ module tb_backend_top
     logic blocked;
     int j;
     dc_cand.delete();
+    // このサイクルに kill / flush される load は accept しない。flush はこのタスクの前に書いたばかりなので
+    // DUT の dc_kill_all_ff ではなく flush を見る
     c_acc = dc_req_valid_ff && int'(rnd(100)) < acc_rate;
+    if (c_acc && !dc_req_we_ff && ((dc_req_brmask_ff & dc_br_kill_mask_ff) != '0 || flush)) begin
+      c_acc = 1'b0;
+      n_dc_drop++;
+    end
     c_resp_j = -1;
-    c_resp_dead = 1'b0;
     c_resp_ack = rnd(2) == 1;
     c_resp_rdata = $urandom();
     tg = lsu_tag_t'($urandom());
-    if (dead_v) begin
-      // accept と同時に kill された load の返事
-      tg = '0;
-      tg.ldq_idx = ldq_idx_t'(dead_idx);
-      c_resp_dead = 1'b1;
-    end else begin
-      for (j = 0; j < p_cyc.size(); j++) if (p_cyc[j] == cyc - 1) dc_cand.push_back(j);
+    if (int'(rnd(100)) < resp_rate) begin
+      for (j = 0; j < p_cyc.size(); j++) begin
+        if (p_rdy[j] > cyc) continue;
+        // 同じアドレスで store が絡むものは accept 順
+        blocked = 1'b0;
+        for (int k = 0; k < j; k++) if (p_addr[k] == p_addr[j] && (p_we[k] || p_we[j])) blocked = 1'b1;
+        if (blocked) n_st_hold++;
+        else dc_cand.push_back(j);
+      end
       if (dc_cand.size() > 0) begin
         j = dc_cand[rnd(dc_cand.size())];
         c_resp_j = j;
         tg = '0;
+        if (p_cyc[j] < cyc - 2) n_dc_late++;
         if (p_we[j]) begin
-          // 同じアドレスの store は accept 順に書く
-          blocked = 1'b0;
-          for (int k = 0; k < j; k++) if (p_we[k] && p_addr[k] == p_addr[j]) blocked = 1'b1;
-          // 返事は必ず次のサイクルに出すので、前の store が残っていたら nack にする
-          c_resp_ack = !blocked && int'(rnd(100)) >= nack_rate;
-          if (blocked) n_st_hold++;
+          c_resp_ack = int'(rnd(100)) >= nack_rate;
           tg.is_store = 1'b1;
           tg.stq_idx = stq_idx_t'(p_idx[j]);
         end else begin
@@ -1598,7 +1599,7 @@ module tb_backend_top
       end
     end
     dc_req_accepted = c_acc;
-    dc_resp_valid_ff = c_resp_j >= 0 || c_resp_dead;
+    dc_resp_valid_ff = c_resp_j >= 0;
     dc_resp_ack_ff = c_resp_ack;
     dc_resp_rdata_ff = c_resp_rdata;
     dc_resp_tag_ff = tg;
@@ -1610,9 +1611,17 @@ module tb_backend_top
     p_addr.delete(j);
     p_idx.delete(j);
     p_cyc.delete(j);
+    p_rdy.delete(j);
     p_data.delete(j);
     p_brmask.delete(j);
   endtask
+
+  // accept から返事までのサイクル数
+  function automatic int dc_lat();
+    if (mode != M_RANDOM) return 1;
+    if (int'(rnd(100)) < miss_rate) return 3 + int'(rnd(40));
+    return 1 + int'(rnd(2));
+  endfunction
 
   task automatic dc_push(logic we, logic tx, addr_t a, int idx, word_t d, brmask_t m);
     p_we.push_back(we);
@@ -1620,39 +1629,31 @@ module tb_backend_top
     p_addr.push_back(a);
     p_idx.push_back(idx);
     p_cyc.push_back(cyc);
+    p_rdy.push_back(cyc + dc_lat());
     p_data.push_back(d);
     p_brmask.push_back(m);
   endtask
 
   task automatic dc_post();
     lsu_tag_t tg;
-    logic dkill;
     int idx, id, j;
     // accept
-    dead_v = 1'b0;
     tg = lsu_tag_t'(dc_req_tag_ff);
     if (dc_req_valid_ff && c_acc) begin
       if (!dc_req_we_ff) begin
         idx = int'(tg.ldq_idx);
         id = ldq_owner[idx];
-        dkill = (dc_req_brmask_ff & dc_br_kill_mask_ff) != '0 || dc_kill_all_ff;
         if (tg.is_store) fail("load の要求なのに tag.is_store = 1");
-        if (dkill) begin
-          n_dc_drop++;
-          dead_v = 1'b1;
-          dead_idx = idx;
-        end else begin
-          if (id < 0 || !tbl.exists(id)) fail($sformatf("生きていない load の要求を D$ が accept した（LDQ %0d）", idx));
-          else begin
-            if (tbl[id].done) fail($sformatf("WB 済みの load の要求が D$ に出た: %s", ins_str(tbl[id])));
-          end
-          if (dc_req_addr_ff == MMIO_TX_ADDR) fail($sformatf("TX のアドレスの load が D$ に出た（LDQ %0d）", idx));
-          for (j = 0; j < p_idx.size(); j++)
-            if (!p_we[j] && p_idx[j] == idx) fail($sformatf("返事がまだの load をもう一度 D$ に出した（LDQ %0d）", idx));
-          dc_push(1'b0, 1'b0, dc_req_addr_ff, idx, '0, dc_req_brmask_ff & ~dc_br_resolve_mask_ff);
-          n_dc_ld++;
-          if (tr()) $display("  [%0d] D$ accept load LDQ %0d addr %h（rob の持ち主 %0d）", cyc, idx, dc_req_addr_ff, id);
+        if (id < 0 || !tbl.exists(id)) fail($sformatf("生きていない load の要求を D$ が accept した（LDQ %0d）", idx));
+        else begin
+          if (tbl[id].done) fail($sformatf("WB 済みの load の要求が D$ に出た: %s", ins_str(tbl[id])));
         end
+        if (dc_req_addr_ff == MMIO_TX_ADDR) fail($sformatf("TX のアドレスの load が D$ に出た（LDQ %0d）", idx));
+        for (j = 0; j < p_idx.size(); j++)
+          if (!p_we[j] && p_idx[j] == idx) fail($sformatf("返事がまだの load をもう一度 D$ に出した（LDQ %0d）", idx));
+        dc_push(1'b0, 1'b0, dc_req_addr_ff, idx, '0, dc_req_brmask_ff & ~dc_br_resolve_mask_ff);
+        n_dc_ld++;
+        if (tr()) $display("  [%0d] D$ accept load LDQ %0d addr %h（rob の持ち主 %0d）", cyc, idx, dc_req_addr_ff, id);
       end else begin
         idx = int'(tg.stq_idx);
         if (!tg.is_store) fail("store の要求なのに tag.is_store = 0");
@@ -1922,10 +1923,9 @@ module tb_backend_top
     acc_rate = 100;
     resp_rate = 100;
     nack_rate = 0;
+    miss_rate = 0;
     commit_rate = 100;
     c_resp_j = -1;
-    c_resp_dead = 1'b0;
-    dead_v = 1'b0;
     for (int t = 0; t < 2; t++) begin
       for (int i = 0; i < NPREG; i++) begin
         pst[t][i] = P_FREE;
@@ -1976,6 +1976,7 @@ module tb_backend_top
     n_ld_nack = 0;
     n_st_nack = 0;
     n_st_hold = 0;
+    n_dc_late = 0;
     n_ld_fwd_like = 0;
 
     // rst は最初の 3 サイクル
@@ -1998,6 +1999,7 @@ module tb_backend_top
         acc_rate = rnd(3) == 0 ? 25 : 85;
         resp_rate = rnd(3) == 0 ? 25 : 85;
         nack_rate = rnd(3) == 0 ? 30 : 5;
+        miss_rate = rnd(3) == 0 ? 30 : 3;
         commit_rate = rnd(3) == 0 ? 40 : 100;
       end
       tick();
@@ -2027,8 +2029,9 @@ module tb_backend_top
     $display("  commit %0d、順序違反の flush %0d、値が違ったが commit せずに消えた命令 %0d、TX の store %0d（UART に出た %0d）",
              n_commit, n_viol_flush, n_bad_killed, n_tx, n_tx_out);
     $display("  load の WB のうち forward %0d、消えたサイクルに WB に出た load %0d", n_ld_fwd_like, n_wb_killed);
-    $display("  D$：load の accept %0d（accept と同時に kill %0d、後から kill %0d、nack %0d）、store の accept %0d（nack %0d、同じアドレス待ち %0d）",
-             n_dc_ld, n_dc_drop, n_dc_kill, n_ld_nack, n_dc_st, n_st_nack, n_st_hold);
+    $display("  D$：load の accept %0d（kill されるので accept しなかった %0d、後から kill %0d、nack %0d）、store の accept %0d（nack %0d）",
+             n_dc_ld, n_dc_drop, n_dc_kill, n_ld_nack, n_dc_st, n_st_nack);
+    $display("  D$：返事が 3 サイクル以上後 %0d、同じアドレスの前の要求を待った %0d", n_dc_late, n_st_hold);
     if (errors == 0) $display("PASS");
     else $display("FAIL: %0d 個", errors);
     $finish;

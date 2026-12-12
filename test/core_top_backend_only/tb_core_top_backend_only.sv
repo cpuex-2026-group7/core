@@ -18,7 +18,8 @@
 //    - テストベンチは rename / dispatch / ROB の代わりをし、値は commit の時点で確かめる（test/backend_top と同じ）
 //    - load の期待値は「commit 順に書いたメモリ」に生きている古い store を重ねたもの。メモリの初期値は boot 直後の DRAM
 //    - D$ が accept した store は commit したものと一致すること、load の返事は accept した順に書いたメモリの値であること、
-//      返事の tag が要求の tag と同じであることを毎サイクル見る
+//      返事が accept の順に来て tag が要求の tag と同じであること、kill される load を accept しないこと、
+//      accept した後に kill された load の返事が（kill のサイクルより後に）来ないことを毎サイクル見る
 //    - TX の store は accept の順番と中身が commit 順と一致し、UART から下位 1 バイトが出ること（memory の send_loader の
 //      BYTES_PER_WORD = 1。2026-11-29 の memory 2490da4 で 4 から変わった）
 //    - 最後に STQ が空になってから、D$（valid なライン）と DRAM の中身を「commit 順に書いたメモリ」と比べる
@@ -572,7 +573,7 @@ module tb_core_top_backend_only
   int n_tx;
   int n_tx_out;
   int n_wb_killed;    // 消えたサイクルに WB に出た load
-  int n_dc_ld, n_dc_st, n_dc_drop, n_dc_miss, n_dc_far;
+  int n_dc_ld, n_dc_st, n_dc_drop, n_dc_miss, n_dc_far, n_dc_kill, n_dc_late, n_dc_lat_max;
   int n_ld_fwd_like;  // D$ の返事と別のサイクルに WB に出た load（forward）
 
   task automatic fail(string msg);
@@ -1474,60 +1475,83 @@ module tb_core_top_backend_only
 
   // ---------------- D$ の監視 ----------------
 
-  // memory は accept を組合せで、返事を次のサイクルに FF から出す（resp_valid = ack = 前のサイクルの accept）。
-  // このサイクル（次の posedge）に D$ が受け取る要求を見て、メモリのモデルと比べる。返事は次のサイクルに照合する
-  logic pend_valid = 1'b0;
-  logic pend_load;
-  logic pend_cmp;
-  logic [DC_TAG_W-1:0] pend_tag;
-  word_t pend_rdata;
-  addr_t pend_addr;
+  // memory は accept を組合せで出し、返事は accept の順に FF から出す（hit は 2 サイクル後、miss は DRAM を待ってから、
+  // TX は次のサイクル）。kill される load は accept せず、accept した後に kill された load は返事を出さない。
+  // ただし kill のサイクルに FF から出てくる返事（前のサイクルに s2 にいた load）は出る。
+  // accept した要求を順に並べておき、返事はその先頭と tag・値を比べる
+  logic                o_load[$];
+  logic                o_cmp[$];
+  logic [DC_TAG_W-1:0] o_tag[$];
+  word_t               o_rdata[$];
+  addr_t               o_addr[$];
+  brmask_t             o_brmask[$];
+  int                  o_cyc[$];
+
+  task automatic o_del(int j);
+    o_load.delete(j);
+    o_cmp.delete(j);
+    o_tag.delete(j);
+    o_rdata.delete(j);
+    o_addr.delete(j);
+    o_brmask.delete(j);
+    o_cyc.delete(j);
+  endtask
 
   task automatic dc_monitor();
     lsu_tag_t tg;
-    logic acc, dkill;
+    logic acc, dkill, cmp;
     int idx, id;
-    if (dut.dc_resp_valid_ff !== pend_valid)
-      fail($sformatf("D$ の返事 valid=%b、前のサイクルの accept=%b と違う", dut.dc_resp_valid_ff, pend_valid));
-    if (pend_valid) begin
-      if (dut.dc_resp_ack_ff !== 1'b1) fail("D$ が nack した");
-      if (dut.dc_resp_tag_ff !== pend_tag)
-        fail($sformatf("D$ の返事の tag %h、要求の tag %h", dut.dc_resp_tag_ff, pend_tag));
-      if (pend_load && pend_cmp && dut.dc_resp_rdata_ff !== pend_rdata)
-        fail($sformatf("D$ の load addr=%h の返事 %h、accept までに accept した store から %h", pend_addr,
-                       dut.dc_resp_rdata_ff, pend_rdata));
-      if (tr() && pend_load) $display("  [%0d] D$ の返事 addr %h → %h", cyc, pend_addr, dut.dc_resp_rdata_ff);
+    // 返事
+    if (dut.dc_resp_valid_ff) begin
+      if (o_tag.size() == 0) fail($sformatf("返事を待っている要求が無いのに D$ の返事（tag %h）が来た", dut.dc_resp_tag_ff));
+      else begin
+        if (dut.dc_resp_ack_ff !== 1'b1) fail("D$ が nack した");
+        if (dut.dc_resp_tag_ff !== o_tag[0])
+          fail($sformatf("D$ の返事の tag %h、一番古い要求（cycle %0d に accept）の tag %h", dut.dc_resp_tag_ff, o_cyc[0],
+                         o_tag[0]));
+        else if (o_load[0] && o_cmp[0] && dut.dc_resp_rdata_ff !== o_rdata[0])
+          fail($sformatf("D$ の load addr=%h の返事 %h、accept までに accept した store から %h", o_addr[0],
+                         dut.dc_resp_rdata_ff, o_rdata[0]));
+        if (tr() && o_load[0]) $display("  [%0d] D$ の返事 addr %h → %h", cyc, o_addr[0], dut.dc_resp_rdata_ff);
+        if (cyc - o_cyc[0] > 2) n_dc_late++;
+        if (cyc - o_cyc[0] > n_dc_lat_max) n_dc_lat_max = cyc - o_cyc[0];
+        o_del(0);
+      end
     end
+    // accept
     tg = lsu_tag_t'(dut.dc_req_tag_ff);
     acc = dut.dc_req_valid_ff && dut.dc_req_accepted;
     if (dut.dc_req_accepted && !dut.dc_req_valid_ff) fail("要求が無いのに D$ が accept した");
-    pend_valid = acc;
-    pend_load = !dut.dc_req_we_ff;
-    pend_tag = dut.dc_req_tag_ff;
-    pend_addr = dut.dc_req_addr_ff;
+    dkill = !dut.dc_req_we_ff && ((dut.dc_req_brmask_ff & dut.dc_br_kill_mask_ff) != '0 || dut.dc_kill_all_ff);
+    if (dut.dc_req_valid_ff && dkill) begin
+      if (acc) fail($sformatf("このサイクルに kill される load（LDQ %0d）を D$ が accept した", tg.ldq_idx));
+      else n_dc_drop++;
+    end
     // 順序違反の load の値をアドレスの元にした load は、flush されるまでにでたらめなアドレス（TX や 1024 以上）を出しうる。
     // その返事は比べず、その load が commit したら NG にする
-    pend_cmp = dut.dc_req_addr_ff < addr_t'(MEM_WORDS);
-    pend_rdata = pend_cmp ? dc_get(dut.dc_req_addr_ff) : '0;
+    cmp = dut.dc_req_addr_ff < addr_t'(MEM_WORDS);
     if (acc) begin
+      o_load.push_back(!dut.dc_req_we_ff);
+      o_cmp.push_back(cmp);
+      o_tag.push_back(dut.dc_req_tag_ff);
+      o_rdata.push_back(cmp ? dc_get(dut.dc_req_addr_ff) : '0);
+      o_addr.push_back(dut.dc_req_addr_ff);
+      o_brmask.push_back(dut.dc_req_we_ff ? '0 : dut.dc_req_brmask_ff & ~dut.dc_br_resolve_mask_ff);
+      o_cyc.push_back(cyc);
       if (!dut.dc_req_we_ff) begin
         idx = int'(tg.ldq_idx);
         id = ldq_owner[idx];
-        dkill = (dut.dc_req_brmask_ff & dut.dc_br_kill_mask_ff) != '0 || dut.dc_kill_all_ff;
         if (tg.is_store) fail("load の要求なのに tag.is_store = 1");
-        if (!pend_cmp) n_dc_far++;
-        if (dkill) n_dc_drop++;
+        if (!cmp) n_dc_far++;
+        if (id < 0 || !tbl.exists(id)) fail($sformatf("生きていない load の要求を D$ が accept した（LDQ %0d）", idx));
         else begin
-          if (id < 0 || !tbl.exists(id)) fail($sformatf("生きていない load の要求を D$ が accept した（LDQ %0d）", idx));
-          else begin
-            if (tbl[id].done)
-              fail($sformatf("WB 済みの load の要求が D$ に出た: %s", ins_str(tbl[id])));
-            if (dut.dc_req_addr_ff >= addr_t'(MEM_WORDS))
-              note_bad(id, $sformatf("範囲外のアドレス %h の load が D$ に出た: %s", dut.dc_req_addr_ff, ins_str(tbl[id])));
-          end
+          if (tbl[id].done)
+            fail($sformatf("WB 済みの load の要求が D$ に出た: %s", ins_str(tbl[id])));
+          if (dut.dc_req_addr_ff >= addr_t'(MEM_WORDS))
+            note_bad(id, $sformatf("範囲外のアドレス %h の load が D$ に出た: %s", dut.dc_req_addr_ff, ins_str(tbl[id])));
         end
         n_dc_ld++;
-        if (tr()) $display("  [%0d] D$ load LDQ %0d addr %h（kill %b）", cyc, idx, dut.dc_req_addr_ff, dkill);
+        if (tr()) $display("  [%0d] D$ load LDQ %0d addr %h", cyc, idx, dut.dc_req_addr_ff);
       end else begin
         idx = int'(tg.stq_idx);
         if (!tg.is_store) fail("store の要求なのに tag.is_store = 0");
@@ -1551,6 +1575,16 @@ module tb_core_top_backend_only
         end
         n_dc_st++;
         if (tr()) $display("  [%0d] D$ store STQ %0d addr %h data %h", cyc, idx, dut.dc_req_addr_ff, dut.dc_req_wdata_ff);
+      end
+    end
+    // このサイクルに kill された load は返事が来ない
+    for (int j = o_tag.size() - 1; j >= 0; j--) begin
+      if (!o_load[j]) continue;
+      if ((o_brmask[j] & dut.dc_br_kill_mask_ff) != '0 || dut.dc_kill_all_ff) begin
+        o_del(j);
+        n_dc_kill++;
+      end else begin
+        o_brmask[j] = o_brmask[j] & ~dut.dc_br_resolve_mask_ff;
       end
     end
     // ミスで DRAM から読んだ回数
@@ -1860,7 +1894,9 @@ module tb_core_top_backend_only
 
     // IMEM：0 番地からプログラムが入っている
     for (int i = 0; i < N_PROG; i++) begin
-      got = dut.u_mem_top.imem_inst.ram[i];
+      // IMEM は偶数・奇数の番地で 2 つのバンクに分かれている（FETCH_W = 2）
+      if (i % 2 == 0) got = dut.u_mem_top.imem_inst.gen_interleaved.gen_bank[0].ram[i/2];
+      else got = dut.u_mem_top.imem_inst.gen_interleaved.gen_bank[1].ram[i/2];
       if (got !== prog[i]) fail($sformatf("IMEM[%0d] 期待 %h 実際 %h", i, prog[i], got));
     end
 
@@ -2011,6 +2047,9 @@ module tb_core_top_backend_only
     n_dc_drop = 0;
     n_dc_miss = 0;
     n_dc_far = 0;
+    n_dc_kill = 0;
+    n_dc_late = 0;
+    n_dc_lat_max = 0;
     n_ld_fwd_like = 0;
 
     $display("boot");
@@ -2054,8 +2093,11 @@ module tb_core_top_backend_only
     $display("  commit %0d、順序違反の flush %0d、値が違ったが commit せずに消えた命令 %0d、TX の store %0d（D$ が accept %0d、UART に出たバイト %0d）",
              n_commit, n_viol_flush, n_bad_killed, n_tx, n_tx_out, rx_bytes.size() - 2);
     $display("  load の WB のうち forward %0d、消えたサイクルに WB に出た load %0d", n_ld_fwd_like, n_wb_killed);
-    $display("  D$：load の accept %0d（accept と同時に kill %0d、範囲外 %0d）、store の accept %0d、DRAM からの読み出し %0d", n_dc_ld, n_dc_drop, n_dc_far,
-             n_dc_st, n_dc_miss);
+    $display("  D$：load の accept %0d（kill されるので accept しなかった %0d、後から kill %0d、範囲外 %0d）", n_dc_ld,
+             n_dc_drop, n_dc_kill, n_dc_far);
+    $display("  D$：store の accept %0d、DRAM からの読み出し %0d", n_dc_st, n_dc_miss);
+    $display("  D$：返事が 3 サイクル以上後 %0d、最長 %0d サイクル、最後に返事を待っていた要求 %0d", n_dc_late, n_dc_lat_max,
+             o_tag.size());
     if (errors == 0) $display("PASS");
     else $display("FAIL: %0d 個", errors);
     $finish;
