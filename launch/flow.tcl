@@ -420,7 +420,7 @@ proc find_sv_files {dir} {
     return $files
 }
 
-# プロジェクトに入れる .sv：src/ の下（src/ip と *_repository の下は除く）と、FPU リポジトリの src/、memory リポジトリの rtl/ の下
+# プロジェクトに入れる .sv：src/ の下（src/ip と *_repository の下は除く）と、FPU リポジトリの src/、memory リポジトリの src/ の下
 proc project_sv_files {} {
     set src [file normalize [file join $::root_dir src]]
     set want {}
@@ -439,7 +439,7 @@ proc project_sv_files {} {
     } else {
         puts "WARNING: $fpu not found"
     }
-    set mem [file join $src memory memory_repository rtl]
+    set mem [file join $src memory memory_repository src]
     if {[file isdirectory $mem]} {
         foreach f [find_sv_files $mem] { lappend want [file normalize $f] }
     } else {
@@ -591,12 +591,12 @@ proc sync_ips {} {
     }
 }
 
-# memory リポジトリの constrs/ddr2_pins.xdc を src/constraints/ に写し、src/constraints/*.xdc をプロジェクトに揃える。
+# memory リポジトリの constr/ddr2_pins.xdc を src/constraints/ に写し、src/constraints/*.xdc をプロジェクトに揃える。
 # 中身が同じなら写さない（日付が変わると毎回合成からやり直しになる）
 proc sync_constraints {} {
     section "Sync constraints"
     set dst [file join $::root_dir src constraints]
-    set mem [file join $::root_dir src memory memory_repository constrs]
+    set mem [file join $::root_dir src memory memory_repository constr]
     if {![file isdirectory $mem]} { puts "WARNING: $mem not found" }
     # ボードのピンは Nexys-A7-100T-Master.xdc に書くので、memory からは DDR2 のピンだけ持ってくる
     foreach f [glob -nocomplain -directory $mem ddr2_pins.xdc] {

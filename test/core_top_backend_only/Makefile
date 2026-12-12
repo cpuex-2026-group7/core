@@ -7,7 +7,7 @@
 #   make lint                     テストベンチと RTL を Verilator の -Wall で lint だけする
 #   make clean                    ビルド結果を消す
 #
-# RTL はこの Makefile の 2 つ上（リポジトリ直下）の src/ から読む。memory は src/memory/memory_repository/rtl/（MEM_DIR で変えられる）。
+# RTL はこの Makefile の 2 つ上（リポジトリ直下）の src/ から読む。memory は src/memory/memory_repository/src/（MEM_DIR で変えられる）。
 # FPU 担当の演算器は test/eu_2_top/models/、test/eu_3_top/models/ の代わりを、
 # Vivado の IP（clk_wiz_core / fifo_generator_0・1 / mig_7series_0）は models/ip_stubs.sv の代わりを使う。
 # backend_top は src/ のものをモジュール名だけ backend_top_real に変えて obj_dir/ に書き出し、
@@ -39,7 +39,7 @@ endif
 endif
 endif
 
-MEM_DIR  ?= $(MEM_REPO)/rtl
+MEM_DIR  ?= $(MEM_REPO)/src
 MEM_DIR  := $(abspath $(MEM_DIR))
 ifeq ($(wildcard $(RTL_DIR)/defs/types.sv),)
   $(error $(RTL_DIR)/defs/types.sv が無い。test/core_top_backend_only/ はリポジトリ直下の test/ の中に置くこと)
