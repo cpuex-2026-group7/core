@@ -521,7 +521,9 @@ module core_top #(
       .CORE_CLK_HZ(CLK_HZ),
       .DC_TAG_W(DC_TAG_W),
       .MAX_BR(MAX_BR),
-      .SIM_MODE(SIM_MODE)
+      .SIM_MODE(SIM_MODE),
+      .FETCH_W(FETCH_W),
+      .INST_ADDR_W($bits(types::pc_t))
   ) u_mem_top (
       .ddr2_addr(ddr2_addr),
       .ddr2_ba(ddr2_ba),
