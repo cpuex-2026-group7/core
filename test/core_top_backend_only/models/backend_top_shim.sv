@@ -28,15 +28,15 @@ module backend_top
 
   input wire logic disp_valid_i[DISPATCH_W_I],
   input wire disp_uop_t disp_uop_i[DISPATCH_W_I],
-  output logic disp_full_i,
+  output logic disp_full_i_ff,
 
   input wire logic disp_valid_mem[DISPATCH_W_MEM],
   input wire disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
-  output logic disp_full_mem,
+  output logic disp_full_mem_ff,
 
   input wire logic disp_valid_f[DISPATCH_W_F],
   input wire disp_uop_t disp_uop_f[DISPATCH_W_F],
-  output logic disp_full_f,
+  output logic disp_full_f_ff,
 
   input wire disp_ldq_t disp_ld[LSU_DISP_W],
   output ldq_idx_t disp_ldq_idx[LSU_DISP_W],
@@ -77,9 +77,9 @@ module backend_top
   output logic dc_kill_all_ff
 );
   // core_top の rename / ROB / frontend へは止めておく値を返す
-  assign disp_full_i = 1'b1;
-  assign disp_full_mem = 1'b1;
-  assign disp_full_f = 1'b1;
+  assign disp_full_i_ff = 1'b1;
+  assign disp_full_mem_ff = 1'b1;
+  assign disp_full_f_ff = 1'b1;
   assign disp_ld_full_all = 1'b1;
   assign disp_st_full_all = 1'b1;
   assign br_update_ff = '0;
@@ -108,13 +108,13 @@ module backend_top
     .flush(tb_core_top_backend_only.flush),
     .disp_valid_i(tb_core_top_backend_only.disp_valid_int),
     .disp_uop_i(tb_core_top_backend_only.disp_uop_int),
-    .disp_full_i(tb_core_top_backend_only.disp_full_int),
+    .disp_full_i_ff(tb_core_top_backend_only.disp_full_int),
     .disp_valid_mem(tb_core_top_backend_only.disp_valid_mem),
     .disp_uop_mem(tb_core_top_backend_only.disp_uop_mem),
-    .disp_full_mem(tb_core_top_backend_only.disp_full_mem),
+    .disp_full_mem_ff(tb_core_top_backend_only.disp_full_mem),
     .disp_valid_f(tb_core_top_backend_only.disp_valid_fpu),
     .disp_uop_f(tb_core_top_backend_only.disp_uop_fpu),
-    .disp_full_f(tb_core_top_backend_only.disp_full_fpu),
+    .disp_full_f_ff(tb_core_top_backend_only.disp_full_fpu),
     .disp_ld(tb_core_top_backend_only.disp_ld),
     .disp_ldq_idx(tb_core_top_backend_only.disp_ldq_idx),
     .disp_ld_full(tb_core_top_backend_only.disp_ld_full),

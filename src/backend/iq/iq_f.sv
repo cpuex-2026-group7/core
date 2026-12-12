@@ -22,7 +22,7 @@ module iq_f
   input wire disp_uop_t disp_uop[DISP_W],
   input wire logic disp_rs1_ready[DISP_W],
   input wire logic disp_rs2_ready[DISP_W],
-  output logic disp_full,
+  output logic disp_full_ff,
 
   // wakeup bus
   input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
@@ -127,7 +127,7 @@ module iq_f
     .disp_entry(disp_entry),
     .disp_payload(disp_payload),
     .to_issue_part('{default: 2'b11}),
-    .disp_full(disp_full),
+    .disp_full_ff(disp_full_ff),
     .coming_wakeup_int(coming_wakeup_int),
     .coming_wakeup_float(coming_wakeup_float),
     .sending_wakeup(delayed_wakeup),

@@ -11,7 +11,7 @@
 #   make clean                  ビルド結果と波形を消す
 #
 # RTL は 2 つ上（リポジトリ直下）の src/ から読む。
-# memory は src/memory/memory_repository/rtl/、FPU は src/fpu/fpu_repository/src/。
+# memory は src/memory/memory_repository/src/、FPU は src/fpu/fpu_repository/src/。
 # Vivado IP（clk_wiz_core / fifo_generator_0・1 / mig_7series_0）は models/ip_stubs.sv を使用。
 
 CASE       ?= all
@@ -25,7 +25,7 @@ CXXOPT     ?= -Os
 
 TEST_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 RTL_DIR  := $(abspath $(TEST_DIR)/../../src)
-MEM_DIR  ?= $(RTL_DIR)/memory/memory_repository/rtl
+MEM_DIR  ?= $(RTL_DIR)/memory/memory_repository/src
 FPU_DIR  ?= $(RTL_DIR)/fpu/fpu_repository/src
 
 ifeq ($(wildcard $(RTL_DIR)/defs/types.sv),)
