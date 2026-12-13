@@ -912,9 +912,22 @@ proc check_strategy {run name} {
     return $name
 }
 
-# 全体のビルドの設定ファイル。書けるのは CLOCK_HZ と core_top のパラメータのうち下のもの
+# 全体のビルドの設定ファイル。書けるのは CLOCK_HZ と core_top のパラメータのうち下のもの、
+# それと ooo_types の大きさ（CFG_<名前> の define で渡す）
 set ::core_params_file [file join $root_dir launch core_top_params.txt]
 set ::core_param_names {RAS_SIZE GHR_ENTRY FETCHQ_IDX_WIDTH IQ_SIZE_I IQ_SIZE_MEM IQ_SIZE_F}
+# 名前 -> {最小値 2のべき乗か}
+# LDQ / STQ は dispatch が 1 サイクルに 2 つ入れるので 2 以上。ROB はポインタを bit 幅で回し、
+# freelist は物理レジスタの数が 2 のべき乗で INT と FLOAT が同じ前提（論理レジスタが 32 本あるので 64 以上）
+set ::core_define_rules {
+    PREG_NUM      {64 1}
+    ROB_SIZE      {2 1}
+    MAX_BR        {1 0}
+    LDQ_SIZE      {2 0}
+    STQ_SIZE      {2 0}
+    FTQ_IDX_WIDTH {1 0}
+}
+set ::core_define_names [dict keys $::core_define_rules]
 
 # 設定ファイルを読んで 名前 -> 値 の dict を返す。ファイルが無ければ空
 proc read_core_params {} {
@@ -937,8 +950,12 @@ proc read_core_params {} {
             if {![string is integer -strict $v] || $v <= 0} { die "$f:$n: CLOCK_HZ must be a positive integer: $v" }
         } elseif {$k in $::core_param_names} {
             if {![string is integer -strict $v]} { die "$f:$n: $k must be an integer: $v" }
+        } elseif {$k in $::core_define_names} {
+            lassign [dict get $::core_define_rules $k] lo pow2
+            if {![string is integer -strict $v] || $v < $lo} { die "$f:$n: $k must be an integer >= $lo: $v" }
+            if {$pow2 && ($v & ($v - 1)) != 0} { die "$f:$n: $k must be a power of 2: $v" }
         } else {
-            die "$f:$n: unknown name $k (choose from: CLOCK_HZ [join $::core_param_names {, }])"
+            die "$f:$n: unknown name $k (choose from: CLOCK_HZ [join [concat $::core_param_names $::core_define_names] {, }])"
         }
         if {[dict exists $params $k]} { die "$f:$n: $k is written twice" }
         dict set params $k $v
@@ -958,6 +975,15 @@ proc apply_core_params {} {
     puts "core_top generic: [join $want { }]"
     if {[lsort [get_property generic $fs]] ne [lsort $want]} {
         set_property generic $want $fs
+        catch {reset_run [get_runs synth_1]}
+    }
+    set defs {}
+    foreach k $::core_define_names {
+        if {[dict exists $::core_params $k]} { lappend defs "CFG_$k=[dict get $::core_params $k]" }
+    }
+    puts "verilog define: [join $defs { }]"
+    if {[lsort [get_property verilog_define $fs]] ne [lsort $defs]} {
+        set_property verilog_define $defs $fs
         catch {reset_run [get_runs synth_1]}
     }
 }

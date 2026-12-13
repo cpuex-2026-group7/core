@@ -6,15 +6,40 @@ package ooo_types;
   import types::*;
 
   localparam int LREG_NUM = 1 << $bits(rf_idx_t);
+`ifdef CFG_PREG_NUM
+  localparam int PREG_NUM_INT = `CFG_PREG_NUM;
+  localparam int PREG_NUM_FLOAT = `CFG_PREG_NUM;
+`else
   localparam int PREG_NUM_INT = 64;
   localparam int PREG_NUM_FLOAT = 64;
+`endif
   localparam int PREG_W = $clog2((PREG_NUM_INT > PREG_NUM_FLOAT) ? PREG_NUM_INT : PREG_NUM_FLOAT);
+`ifdef CFG_ROB_SIZE
+  localparam int ROB_SIZE = `CFG_ROB_SIZE;
+`else
   localparam int ROB_SIZE = 32;
+`endif
+`ifdef CFG_MAX_BR
+  localparam int MAX_BR = `CFG_MAX_BR;
+`else
   localparam int MAX_BR = 8;
+`endif
   localparam int BR_TAG_W = (MAX_BR > 1) ? $clog2(MAX_BR) : 1;
+`ifdef CFG_LDQ_SIZE
+  localparam int LDQ_SIZE = `CFG_LDQ_SIZE;
+`else
   localparam int LDQ_SIZE = 16;
-  localparam int STQ_SIZE = 8;
+`endif
+`ifdef CFG_STQ_SIZE
+  localparam int STQ_SIZE = `CFG_STQ_SIZE;
+`else
+  localparam int STQ_SIZE = 12;
+`endif
+`ifdef CFG_FTQ_IDX_WIDTH
+  localparam int FTQ_IDX_WIDTH = `CFG_FTQ_IDX_WIDTH;
+`else
   localparam int FTQ_IDX_WIDTH = 5;
+`endif
   localparam int DISPATCH_W = 2;
 
   typedef enum logic [1:0] {
@@ -65,11 +90,11 @@ package ooo_types;
     logic     mispredict;
     ftq_idx_t ftq_idx;
     // これ以降は復帰用の情報
-    br_tag_t                tag;
-    logic                   taken;
-    pc_t                    pc;
-    pc_t                    target;
-    rob_idx_t               rob_idx;
+    br_tag_t  tag;
+    logic     taken;
+    pc_t      pc;
+    pc_t      target;
+    rob_idx_t rob_idx;
   } br_update_t;
 endpackage
 

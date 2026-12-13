@@ -26,8 +26,7 @@
 //     （同じサイクルに searcher の stale_mask が当たった load も WB に出す。それは LDQ が violated にする）
 //   - ld_nack は load の返事が nack か stale のとき。store の返事はそのまま st_ack / st_nack
 //   - D$ の load の返事は ld_requested なエントリにだけ来る
-//   - D$ の返事は accept のちょうど次のサイクル（memory の今の実装）。accept と同じサイクルに kill / flush された load は、
-//     次のサイクルにその返事が来て、controller はそれを WB にも ld_nack にも出さない
+//   - D$ はそのサイクルに kill / flush される load を accept しない（memory の今の実装）。返事が来たら controller はそのまま扱う
 
 module tb_lsu_controller
   import types::*;
@@ -114,8 +113,6 @@ module tb_lsu_controller
   word_t    m_wdata;
   lsu_tag_t m_tag;
   brmask_t  m_brmask;
-  bit       m_resp_killed;  // 前のサイクルに accept と同時に kill された load がある
-  lsu_tag_t m_killed_tag;
 
   // ---------------- 入力の出し方 ----------------
 
@@ -140,7 +137,7 @@ module tb_lsu_controller
 
   int n_ld_req, n_st_req, n_hold, n_kill_req, n_flush_req, n_accept;
   int n_wb_resp, n_wb_fwd, n_fwd_lost_resp, n_resp_stale, n_nack, n_both, n_skip_wait;
-  int n_resp_killed;
+  int n_acc_refused;
   int n_fwd_killed;
   int n_turn_store;
 
@@ -235,22 +232,17 @@ module tb_lsu_controller
         l[ri].stale = rnd(4) == 0;
       end
     end
-    // accept と同時に kill された load の返事がこのサイクルに来る
-    if (m_resp_killed) begin
-      rsp.valid = 1'b1;
-      rsp.tag = m_killed_tag;
-      ri = int'(rsp.tag.ldq_idx);
-      l[ri].valid = 1'b1;
-      l[ri].addr_valid = 1'b1;
-      l[ri].ld_requested = 1'b1;
-      l[ri].gone_to_wb = 1'b0;
-    end
     // LDQ の fwd_ready（kill と flush は含まない）
     for (int i = 0; i < LN; i++) begin
       l[i].fwd_ready = l[i].valid && l[i].addr_valid && !l[i].ld_requested && !l[i].gone_to_wb && l[i].fwd_hit
           && f[l[i].fwd_stq_idx].data_valid;
     end
+    // このサイクルに kill / flush される load は accept しない
     acc = m_valid && rnd(100) < accept_rate;
+    if (acc && !m_we && ((m_brmask & u.kill_mask) != '0 || do_flush)) begin
+      acc = 1'b0;
+      n_acc_refused++;
+    end
 
     t_flush = do_flush;
     t_br_update_ff = u;
@@ -288,9 +280,8 @@ module tb_lsu_controller
     exp_st_ack = rsp.valid && rsp.tag.is_store && rsp.ack;
     exp_st_nack = rsp.valid && rsp.tag.is_store && !rsp.ack;
     ri = int'(rsp.tag.ldq_idx);
-    resp_ok = rsp.valid && !rsp.tag.is_store && rsp.ack && !l[ri].stale && !m_resp_killed;
-    exp_ld_nack = rsp.valid && !rsp.tag.is_store && !resp_ok && !m_resp_killed;
-    if (m_resp_killed) n_resp_killed++;
+    resp_ok = rsp.valid && !rsp.tag.is_store && rsp.ack && !l[ri].stale;
+    exp_ld_nack = rsp.valid && !rsp.tag.is_store && !resp_ok;
     if (st_ack.valid != exp_st_ack) err($sformatf("st_ack.valid = %0b、期待値 %0b", st_ack.valid, exp_st_ack));
     else if (exp_st_ack && st_ack.stq_idx != rsp.tag.stq_idx)
       err($sformatf("st_ack.stq_idx = %0d、期待値 %0d", st_ack.stq_idx, rsp.tag.stq_idx));
@@ -431,8 +422,6 @@ module tb_lsu_controller
       err($sformatf("ld_gone_to_wb.valid = %0b、期待値 %0b", ld_gone_to_wb.valid, exp_wb));
 
     // ---- モデルを進める ----
-    m_resp_killed = acc && !m_we && ((m_brmask & u.kill_mask) != '0 || do_flush);
-    m_killed_tag = m_tag;
     m_valid = n_valid;
     m_we = n_we;
     m_addr = n_addr;
@@ -465,8 +454,6 @@ module tb_lsu_controller
     m_wdata = '0;
     m_tag = '0;
     m_brmask = '0;
-    m_resp_killed = 1'b0;
-    m_killed_tag = '0;
     repeat (3) @(negedge clk);
     rst = 1'b0;
     // 入力を写す always より後に次の入力を決める
@@ -485,7 +472,7 @@ module tb_lsu_controller
              n_wb_resp, n_wb_fwd, n_both, n_fwd_killed);
     $display("forward を見送った：返事と重なった %0d。ld_nack %0d（ack だが stale %0d）", n_fwd_lost_resp, n_nack,
              n_resp_stale);
-    $display("accept と同時に kill された load の返事を捨てた %0d", n_resp_killed);
+    $display("kill / flush される load なので accept しなかった %0d", n_acc_refused);
     if (errors == 0) $display("PASS");
     else $display("FAIL（%0d 件）", errors);
     $finish;

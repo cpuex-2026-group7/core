@@ -4,6 +4,7 @@
 #   make CYCLES=200000 SEED=7     ランダムテストのサイクル数と乱数の種
 #   make TRACE=3000               3000 サイクル目まで load / store の動きを表示する
 #   make PULL=0                   memory リポジトリを pull せずに回す
+#   make CORE_TOP=<path>          core_top を src/ のものでなく指定した .sv にする（相対パスはこのディレクトリから）
 #   make lint                     テストベンチと RTL を Verilator の -Wall で lint だけする
 #   make clean                    ビルド結果を消す
 #
@@ -56,7 +57,7 @@ PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) 
         $(MEM_DIR)/memory/dram/master_fifo_slave.sv
 MODS := core_top async_to_sync seven_seg one_hot_dec one_hot_enc \
         frontend_top br_checker br_decoder brtag_mng btb fetchq ftq ghr gshare ras \
-        decoder rename_top alloclist freelist rmt rob \
+        decoder rename_top freelist rmt rob \
         find_empty_slot multi_port_ram age_matrix selector iq_core iq_i iq_mem iq_f iq_top \
         rf_top \
         ex_top \
@@ -69,7 +70,15 @@ MEM_MODS := mem_top recv_loader send_loader imem router d_cache dram_buf dram_co
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' --exclude-dir=memory_repository $(RTL_DIR) /dev/null)
 # memory リポジトリの archive/ と test/ には同じ名前の古いモジュールがあるので見ない
 find_mem_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' --exclude-dir=archive --exclude-dir=test $(MEM_DIR) /dev/null)
-RTL := $(foreach m,$(MODS),$(call find_mod,$(m))) $(foreach m,$(MEM_MODS),$(call find_mem_mod,$(m)))
+CORE_TOP ?=
+ifneq ($(CORE_TOP),)
+  ifeq ($(wildcard $(CORE_TOP)),)
+    $(error CORE_TOP=$(CORE_TOP) が無い)
+  endif
+endif
+RTL := $(if $(CORE_TOP),$(abspath $(CORE_TOP))) \
+       $(foreach m,$(if $(CORE_TOP),$(filter-out core_top,$(MODS)),$(MODS)),$(call find_mod,$(m))) \
+       $(foreach m,$(MEM_MODS),$(call find_mem_mod,$(m)))
 ifneq ($(words $(RTL)),$(words $(MODS) $(MEM_MODS)))
   $(error $(RTL_DIR) か $(MEM_DIR) 以下で $(MODS) $(MEM_MODS) のどれかが見つからないか、2 つ以上ある)
 endif
