@@ -17,6 +17,7 @@ module lsu_searcher
 
   // STQから
   input wire stq_searcher_t stq[STQ_SIZE],
+  input wire stq_mask_t stq_release_mask,
 
   // AGUから
   input wire ex_lsu_t ex_lsu
@@ -91,6 +92,7 @@ module lsu_searcher
         nload_fwd_src.hit = 1'b1;
         nload_fwd_src.stq_idx |= stq_idx_t'(i);
         nload_fwd_src.data_valid |= stq[i].data_valid;
+        nload_fwd_src.released |= stq_release_mask[i];
       end
     end
   end
