@@ -926,8 +926,13 @@ set ::core_define_rules {
     LDQ_SIZE      {2 0}
     STQ_SIZE      {2 0}
     FTQ_IDX_WIDTH {1 0}
+    GSHARE_ENTRY_SIZE {2 1}
+    BTB_ENTRY_SIZE {2 1}
+    BTB_TAG_WIDTH {1 0}
 }
 set ::core_define_names [dict keys $::core_define_rules]
+# pc_t の幅。BTB の idx と tag は pc から切り出すので、合わせてこれを超えられない
+set ::pc_width 16
 
 # 設定ファイルを読んで 名前 -> 値 の dict を返す。ファイルが無ければ空
 proc read_core_params {} {
@@ -959,6 +964,17 @@ proc read_core_params {} {
         }
         if {[dict exists $params $k]} { die "$f:$n: $k is written twice" }
         dict set params $k $v
+    }
+    # BTB_ENTRY_SIZE の既定は frontend_defs.sv の 128
+    if {[dict exists $params BTB_TAG_WIDTH]} {
+        set entry 128
+        if {[dict exists $params BTB_ENTRY_SIZE]} { set entry [dict get $params BTB_ENTRY_SIZE] }
+        set idx_w [expr {int(round(log($entry) / log(2)))}]
+        if {[dict get $params BTB_TAG_WIDTH] + $idx_w > $::pc_width} {
+            die "$f: BTB_TAG_WIDTH + log2(BTB_ENTRY_SIZE) must be <= $::pc_width"
+        }
+    } elseif {[dict exists $params BTB_ENTRY_SIZE] && [dict get $params BTB_ENTRY_SIZE] >= (1 << $::pc_width)} {
+        die "$f: BTB_ENTRY_SIZE must be < [expr {1 << $::pc_width}]"
     }
     return $params
 }

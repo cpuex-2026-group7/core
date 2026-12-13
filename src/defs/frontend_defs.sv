@@ -5,9 +5,21 @@ package frontend_pkg;
 
   localparam int FETCH_W = 2;
   localparam int FETCH_LANE_W = (FETCH_W > 1) ? $clog2(FETCH_W) : 1;
+`ifdef CFG_BTB_ENTRY_SIZE
+  localparam int BTB_ENTRY_SIZE = `CFG_BTB_ENTRY_SIZE;
+`else
   localparam int BTB_ENTRY_SIZE = 128;
-  localparam int BTB_TAG_WIDTH = 9;
+`endif
+`ifdef CFG_BTB_TAG_WIDTH
+  localparam int BTB_TAG_WIDTH = `CFG_BTB_TAG_WIDTH;
+`else
+  localparam int BTB_TAG_WIDTH = $bits(types::pc_t) - $clog2(BTB_ENTRY_SIZE);
+`endif
+`ifdef CFG_GSHARE_ENTRY_SIZE
+  localparam int GSHARE_ENTRY_SIZE = `CFG_GSHARE_ENTRY_SIZE;
+`else
   localparam int GSHARE_ENTRY_SIZE = 128;
+`endif
 
   // 変更可能なモジュールパラメータの既定値 (SSOT)
   localparam int DEFAULT_RAS_SIZE = 8;
@@ -40,7 +52,7 @@ package frontend_pkg;
   } ftq_data_t;
 
   typedef struct packed {
-    types::pc_t pc;
+    types::pc_t   pc;
     ftq_bp_data_t bp_data;
   } ftq_data_imm_t;
 
@@ -70,7 +82,7 @@ package frontend_pkg;
   } fetchq_entry_t;
 
   typedef struct packed {
-    btb_tag_t tag;
+    btb_tag_t   tag;
     types::pc_t target;
   } btb_entry_t;
 
