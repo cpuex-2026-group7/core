@@ -19,15 +19,13 @@ module btb
   localparam int BTB_ENTRY_SIZE = frontend_pkg::BTB_ENTRY_SIZE;
   localparam int BTB_TAG_WIDTH  = frontend_pkg::BTB_TAG_WIDTH;
 
-  (* ram_style = "block" *)
+  (* ram_style = "distributed" *)
   frontend_pkg::btb_entry_t btb_entry[BTB_ENTRY_SIZE];
 
   logic [BTB_ENTRY_SIZE-1:0] btb_entry_valid;
-  logic btb_entry_valid_F1;
 
   frontend_pkg::btb_idx_t pc_idx, btb_upd_idx;
   frontend_pkg::btb_tag_t pc_tag, btb_upd_tag;
-  frontend_pkg::btb_tag_t pc_tag_F1;
 
   function automatic frontend_pkg::btb_idx_t get_idx(input types::pc_t in_pc);
     return in_pc[$clog2(BTB_ENTRY_SIZE)-1:0];
@@ -42,31 +40,19 @@ module btb
   assign btb_upd_idx = get_idx(btb_update.pc);
   assign btb_upd_tag = get_tag(btb_update.pc);
 
-  frontend_pkg::btb_entry_t btb_entry_o;
+  frontend_pkg::btb_entry_t btb_entry_r;
+  logic btb_hit_F0;
 
-  always_ff @(posedge clk) begin : get_entry
-    if (en) btb_entry_o <= btb_entry[pc_idx];
-  end
+  assign btb_entry_r = btb_entry[pc_idx];
+  assign btb_hit_F0  = btb_entry_valid[pc_idx] && (btb_entry_r.tag == pc_tag);
 
-  always_ff @(posedge clk) begin : propagate_tag
-    if (en) begin
-      pc_tag_F1 <= pc_tag;
+  always_ff @(posedge clk) begin : make_resp
+    if (rst) begin
+      resp <= '0;
+    end else if (en) begin
+      resp.hit     <= btb_hit_F0;
+      resp.content <= btb_hit_F0 ? btb_entry_r : '0;
     end
-  end
-
-  always_comb begin : make_resp
-    resp = '0;
-    if (btb_entry_valid_F1 && btb_entry_o.tag == pc_tag_F1) begin
-      resp.hit = 1'b1;
-      resp.content = btb_entry_o;
-    end
-  end
-
-  always_ff @(posedge clk) begin : propagate_valid
-    if (rst)
-      btb_entry_valid_F1 <= '0;
-    else if (en)
-      btb_entry_valid_F1 <= btb_entry_valid[pc_idx];
   end
 
   always_ff @(posedge clk) begin : update_valid
