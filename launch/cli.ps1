@@ -42,7 +42,7 @@ function Show-Help {
     Write-Host '  make' -ForegroundColor Yellow -NoNewline
     Write-Host ' - Vivado のビルド（中身は launch\）'
     Write-Host ''
-    Write-Host '  make <コマンド> [対象] [CLOCK=100] [N=20] [SYNTH=1] [CLEAN=1] [STRATEGY=..] [SYNTH_STRATEGY=..]' -ForegroundColor White
+    Write-Host '  make <コマンド> [対象] [CLOCK=100] [N=20] [SYNTH=1] [CLEAN=1] [STRATEGY=..] [SYNTH_STRATEGY=..] [JOBS=4]' -ForegroundColor White
     Write-Host '  .\build.bat <コマンド> [対象] [CLOCK=100] ...（make と同じ書き方）' -ForegroundColor White
     Write-Host ''
     Write-Host '  コマンド' -ForegroundColor Yellow
@@ -70,6 +70,7 @@ function Show-Help {
     Write-Row 'CLEAN=1'   '全体の合成と配置配線をやり直す' 'Magenta'
     Write-Row 'STRATEGY=Performance_Explore' '配置配線の strategy（Vivado の名前）。付けなければ既定' 'Magenta'
     Write-Row 'SYNTH_STRATEGY=Flow_PerfOptimized_high' '合成の strategy。間違った名前なら選べる名前を表示' 'Magenta'
+    Write-Row 'JOBS=4'    'Vivado が使うコア数（スレッド数 / 並列 run 数。CORES=4 でも可）。付けなければ既定' 'Magenta'
     Write-Row 'ALL=1 STRICT=1 V=1' 'lint で note も表示 / style も失敗にする / 生の出力も表示' 'Magenta'
     Write-Host ''
     Write-Host '  例' -ForegroundColor Yellow
@@ -78,6 +79,7 @@ function Show-Help {
     Write-Row 'make view iq_top'             'iq_top を配置配線して GUI で開く' 'White'
     Write-Row 'make timing backend N=20'     '前回の backend のワースト 20 本' 'White'
     Write-Row 'make build backend STRATEGY=Performance_Explore' 'strategy を変えて配置配線' 'White'
+    Write-Row 'make build backend JOBS=4'      '4 コアで配置配線（CORES=4 でも可）' 'White'
     Write-Row 'make list'                    'これまでの結果を並べて比べる' 'White'
     Write-Row 'make program'                 '全体をビルドしてボードに書き込む' 'White'
     Write-Row 'make lint iq_top'             'iq_top から下だけを lint' 'White'
@@ -183,6 +185,7 @@ $Strict = $false
 $VerboseLint = $false
 $Strategy = ''
 $SynthStrategy = ''
+$Jobs = 0
 foreach ($w in $words) {
     if ($w -match '^(\w+)=(.*)$') {
         $key = $Matches[1].ToUpper()
@@ -204,7 +207,17 @@ foreach ($w in $words) {
                 if ($val -notmatch '^\w+$') { Stop-Usage "SYNTH_STRATEGY= は Vivado の strategy の名前（$w）" }
                 $SynthStrategy = $val
             }
-            default  { Stop-Usage "知らないオプション: $w（CLOCK= N= SYNTH=1 CLEAN=1 STRATEGY= SYNTH_STRATEGY= ALL=1 STRICT=1 V=1）" }
+            'JOBS' {
+                if ($val -notmatch '^[1-9]\d*$') { Stop-Usage "JOBS= は 1 以上の整数で書く（$w）" }
+                if ($Jobs -gt 0 -and $Jobs -ne [int]$val) { Stop-Usage "JOBS= と CORES= に別の値が指定されている（$w）" }
+                $Jobs = [int]$val
+            }
+            'CORES' {
+                if ($val -notmatch '^[1-9]\d*$') { Stop-Usage "CORES= は 1 以上の整数で書く（$w）" }
+                if ($Jobs -gt 0 -and $Jobs -ne [int]$val) { Stop-Usage "JOBS= と CORES= に別の値が指定されている（$w）" }
+                $Jobs = [int]$val
+            }
+            default  { Stop-Usage "知らないオプション: $w（CLOCK= N= SYNTH=1 CLEAN=1 STRATEGY= SYNTH_STRATEGY= JOBS= CORES= ALL=1 STRICT=1 V=1）" }
         }
     } elseif ($w -match '^\d+$') {
         $Paths = [int]$w
@@ -238,6 +251,7 @@ $whole = -not $Target -or $Target -eq 'top'
 
 # lint は WSL の Verilator で launch/lint.py を動かす（対象が無ければ全部）
 if ($Command -eq 'lint') {
+    if ($Jobs -gt 0) { Write-Host '  JOBS= / CORES= は Vivado 用（lint では無視）' -ForegroundColor DarkGray }
     $la = @('python3', 'launch/lint.py')
     if (-not $whole) { $la += $Target }
     if ($All) { $la += '-a' }
@@ -267,6 +281,7 @@ if ($Synth) { $a += 'synth' }
 if ($Paths -gt 0) { $a += "$Paths" }
 if ($Clock) { $a += (Convert-Clock $Clock) }
 if ($Clean) { $a += 'clean' }
+if ($Jobs -gt 0) { $a += "jobs:$Jobs" }
 # strategy はビルドするときだけ渡す（status などで渡すと全体の run の設定を書き換えてしまう）
 if ($mode -in 'build', 'view', 'all') {
     if ($Strategy) { $a += "strategy:$Strategy" }

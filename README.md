@@ -110,6 +110,7 @@ make <コマンド> [対象] [オプション]
 | `N=20` | クリティカルパスを何本表示するか（既定 10 本） |
 | `SYNTH=1` | view を合成までにする。全体の open は合成の結果を開く |
 | `CLEAN=1` | 全体の合成と配置配線を強制的にやり直す |
+| `JOBS=4` | Vivado が使うコア数（スレッド数 `general.maxThreads` と並列 run 数 `launch_runs -jobs` を両方設定。`CORES=4` でも可）。付けなければ既定（Windows 版 Vivado 2020.2 のスレッド数既定は 2） |
 | `ALL=1` / `STRICT=1` / `V=1` | lint で note も表示 / style も失敗にする / ツールの生の出力も表示 |
 
 ```powershell

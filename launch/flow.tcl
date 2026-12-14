@@ -35,6 +35,7 @@
 #   synth_strategy:<名前>  合成の strategy（例 Flow_PerfOptimized_high）。無ければ既定
 #            全体は synth_1 / impl_1 に設定し、変わったらやり直す（次に付けずにビルドすると既定に戻る）
 #            モジュールは仮のプロジェクトで中身を読み出し、同じオプションで合成・配置配線する
+#   jobs:<N> Vivado が使うコア数（general.maxThreads と launch_runs -jobs。cores:<N> でも可）。無ければ既定
 #   違反パスを「始点の FF の束 -> 終点の束」でまとめた表を groups.rpt に出す
 #
 # 終了コード: 0 = 成功、1 = 失敗（シェルスクリプトから判定に使える）
@@ -64,6 +65,27 @@ proc cpu_count {} {
         return $n
     }
     return 4
+}
+
+proc effective_jobs {} {
+    if {$::jobs_opt > 0} { return $::jobs_opt }
+    return [cpu_count]
+}
+
+proc apply_threads {n} {
+    if {$n <= 0} { return }
+    set target $n
+    if {[catch {set_param general.maxThreads $target} err]} {
+        if {[regexp {<=\s*(\d+)} $err -> hi] && $target > $hi} {
+            puts "WARNING: general.maxThreads max is $hi (requested $target), clamping to $hi"
+            set target $hi
+            set_param general.maxThreads $target
+        } else {
+            puts "WARNING: could not set general.maxThreads to $target: $err"
+            return
+        }
+    }
+    puts "Vivado threads (general.maxThreads): [get_param general.maxThreads]"
 }
 
 # ---------------------------------------------------------------
@@ -713,7 +735,7 @@ proc build_bitstream {force} {
         }
     }
 
-    set jobs [cpu_count]
+    set jobs [effective_jobs]
     puts "Launching synth/impl/write_bitstream (jobs = $jobs) ..."
     launch_runs $impl -to_step write_bitstream -jobs $jobs
 
@@ -1438,7 +1460,9 @@ proc build_synth {force} {
         return
     }
     catch {reset_run $synth}
-    launch_runs $synth -jobs [cpu_count]
+    set jobs [effective_jobs]
+    puts "Launching synth_1 (jobs = $jobs) ..."
+    launch_runs $synth -jobs $jobs
     catch {wait_on_run $synth}
     if {[run_failed $synth]} {
         show_run_messages
@@ -1505,8 +1529,9 @@ set synth_only 0
 set gui 0
 set impl_strategy ""
 set synth_strategy ""
+set jobs_opt 0
 set names {}
-set usage "(\[all|build|program|errors|status|timing|ip|view\] \[top|backend|<module>\] \[synth\] \[N\] \[100mhz|10ns\] \[clean\] \[strategy:<name>\] \[synth_strategy:<name>\])"
+set usage "(\[all|build|program|errors|status|timing|ip|view\] \[top|backend|<module>\] \[synth\] \[N\] \[100mhz|10ns\] \[clean\] \[strategy:<name>\] \[synth_strategy:<name>\] \[jobs:<N>\])"
 foreach a $argv {
     switch -- $a {
         all - build - program - errors - status - timing - ip - view - open {
@@ -1522,6 +1547,9 @@ foreach a $argv {
                 set impl_strategy $s
             } elseif {[regexp {^synth_strategy:(\w+)$} $a -> s]} {
                 set synth_strategy $s
+            } elseif {[regexp {^(?:jobs|cores):([0-9]+)$} $a -> j]} {
+                if {$j <= 0} { die "jobs/cores must be >= 1: $a" }
+                set jobs_opt $j
             } elseif {[string is integer -strict $a] && $a > 0} {
                 set npaths $a
             } elseif {[regexp -nocase {^([0-9]+\.?[0-9]*)(mhz|ns)$} $a -> v unit] && $v > 0} {
@@ -1538,6 +1566,8 @@ foreach a $argv {
 if {[llength $names] > 1} {
     die "two targets: $names  $usage"
 }
+
+if {$jobs_opt > 0} { apply_threads $jobs_opt }
 
 # 対象：名前が無いか top なら全体（.xpr のプロジェクト）、backend なら backend_top、
 # それ以外はそのモジュールだけを out-of-context で（.xpr は使わない。結果は build_report/<名前>/）
