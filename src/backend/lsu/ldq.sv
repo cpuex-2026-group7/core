@@ -196,28 +196,28 @@ module ldq
       end
     end
 
+    // stq_releaseによるforward元の解放
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      if (stq_release_mask[ldq_ff[i].fwd_stq_idx]) begin
+        n_ldq_ff[i].fwd_hit = 1'b0;
+      end
+    end
+
     // AGUから
     if (!ex_lsu.is_store && ex_lsu.addr_valid) begin
       // loadのアドレスが来た場合
       n_ldq_ff[ex_lsu.ldq_idx].addr_valid = 1'b1;
       n_ldq_ff[ex_lsu.ldq_idx].addr = ex_lsu.addr;
-      n_ldq_ff[ex_lsu.ldq_idx].fwd_hit = nload_fwd_src.hit;
+      n_ldq_ff[ex_lsu.ldq_idx].fwd_hit = nload_fwd_src.hit && !nload_fwd_src.released;
       n_ldq_ff[ex_lsu.ldq_idx].fwd_stq_idx = nload_fwd_src.stq_idx;
     end
     if (ex_lsu.is_store && ex_lsu.addr_valid) begin
       // storeのアドレスが来た場合
       for (int i = 0; i < LDQ_SIZE; i++) begin
         if (stale_mask[i]) begin
-          n_ldq_ff[i].fwd_hit = 1'b1;
+          n_ldq_ff[i].fwd_hit = !stq_release_mask[ex_lsu.stq_idx];
           n_ldq_ff[i].fwd_stq_idx = ex_lsu.stq_idx;
         end
-      end
-    end
-
-    // stq_releaseによるforward元の解放
-    for (int i = 0; i < LDQ_SIZE; i++) begin
-      if (stq_release_mask[n_ldq_ff[i].fwd_stq_idx]) begin
-        n_ldq_ff[i].fwd_hit = 1'b0;
       end
     end
 

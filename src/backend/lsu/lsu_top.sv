@@ -206,7 +206,8 @@ module lsu_top
     .ex_lsu(ex_lsu[0]),
     .violation_mask(violation_mask),
     .stale_mask(stale_mask),
-    .nload_fwd_src(nload_fwd_src)
+    .nload_fwd_src(nload_fwd_src),
+    .stq_release_mask(stq_release_mask)
   );
 
 endmodule

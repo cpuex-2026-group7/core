@@ -223,6 +223,7 @@ package lsu_types;
     logic     hit;
     stq_idx_t stq_idx;
     logic     data_valid;  // forward元のデータが来てるか？
+    logic     released;    // forward元がこのサイクルに解放される
   } nload_fwd_src_t;
 
   // forwardするloadの候補
