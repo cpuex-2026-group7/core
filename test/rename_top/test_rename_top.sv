@@ -152,14 +152,61 @@ module test_rename_top;
 
   int checks = 0;
 
-  function automatic instr_t mk_instr(
-      input logic [6:0] op,
-      input logic [4:0] rd,
-      input logic [4:0] rs1,
-      input logic [4:0] rs2,
-      input logic [9:0] rest
-  );
-    return instr_t'({op, rd, rs1, rs2, rest});
+  // ISA v3.0 instruction encoders
+  function automatic instr_t enc_addi(input logic [4:0] rd, input logic [4:0] rs1, input logic signed [15:0] imm);
+    return instr_t'({3'b1_00, 3'b010, imm, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_add(input logic [4:0] rd, input logic [4:0] rs1, input logic [4:0] rs2);
+    return instr_t'({3'b1_00, 3'b000, 10'd0, rs2, 1'b0, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_lw1(input logic [4:0] rd, input logic [4:0] rs1, input logic [4:0] rs2);
+    return instr_t'({3'b1_00, 3'b110, 10'd0, rs2, 1'b0, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_lw2(input logic [4:0] rd, input logic [4:0] rs1, input logic signed [15:0] ofs);
+    return instr_t'({3'b1_00, 3'b111, ofs, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_flw2(input logic [4:0] rd, input logic [4:0] rs1, input logic signed [16:0] ofs);
+    return instr_t'({3'b1_10, 2'b11, ofs, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_fsw(input logic [4:0] rs1, input logic [4:0] rs2, input logic signed [17:0] ofs);
+    return instr_t'({3'b0_10, 1'b0, ofs[17:6], rs2, ofs[5], rs1, ofs[4:0]});
+  endfunction
+
+  function automatic instr_t enc_ftoi(input logic [4:0] rd, input logic [4:0] rs1);
+    return instr_t'({3'b1_01, 1'b0, 18'd0, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_itof(input logic [4:0] rd, input logic [4:0] rs1);
+    return instr_t'({3'b1_10, 2'b00, 17'd0, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_jal(input logic [4:0] rd, input logic signed [15:0] ofs);
+    return instr_t'({3'b1_00, 3'b101, ofs, 5'd0, rd});
+  endfunction
+
+  function automatic instr_t enc_jalr(input logic [4:0] rd, input logic [4:0] rs1, input logic signed [15:0] ofs);
+    return instr_t'({3'b1_00, 3'b100, ofs, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_fbeq1(input logic [4:0] rs1, input logic [4:0] rs2, input logic signed [13:0] ofs, input fpu_flag_t f1 = FLAG_POS);
+    return instr_t'({3'b0_11, 2'b00, 1'b0, ofs[13:7], f1, ofs[6], rs2, ofs[5], rs1, ofs[4:0]});
+  endfunction
+
+  function automatic instr_t enc_fadd2(input logic [4:0] rd, input logic [4:0] rs1, input hc_idx_t hc, input fpu_flag_t f1 = FLAG_POS);
+    return instr_t'({3'b1_11, 3'b000, 1'b1, 6'd0, f1, hc, 1'b0, rs1, rd});
+  endfunction
+
+  function automatic instr_t enc_nop();
+    return instr_t'(32'h2000_0000);
+  endfunction
+
+  function automatic instr_t enc_halt();
+    return instr_t'(32'h0000_0000);
   endfunction
 
   function automatic fetchq_entry_t mk_entry(
@@ -224,13 +271,13 @@ module test_rename_top;
     checks++;
 
     // 2. Intra-packet RAW & WAW bypass on x3:
-    //    lane0: addi x3, x0, 10 (rs2 bits = 5'd7 as imm -> must be PREG_NONE!)
+    //    lane0: addi x3, x0, 14 (imm bits overlap rs2 -> must be PREG_NONE!)
     //    lane1: add  x3, x3, x0 (rs1=x3 -> bypassed p_x3_a, stale=x3 -> bypassed p_x3_a)
     clear_ctrl();
     rob_tail      = 5'd4;
     fetchq_valid  = 2'b11;
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd3, 5'd0, 5'd7, 10'd10), 16'h0010);
-    fetchq_out[1] = mk_entry(mk_instr(7'b0_01_11_00, 5'd3, 5'd3, 5'd0, 10'd0),  16'h0011);
+    fetchq_out[0] = mk_entry(enc_addi(5'd3, 5'd0, 16'h00fe), 16'h0010);
+    fetchq_out[1] = mk_entry(enc_add(5'd3, 5'd3, 5'd0),      16'h0011);
     tick();
 
     if (disp_valid !== 2'b11 || !disp_valid_i[0] || !disp_valid_i[1] ||
@@ -251,16 +298,16 @@ module test_rename_top;
     end
     checks++;
 
-    // 3. Mixed INT/FLOAT (flw + fsw) + LSU disp_ld / disp_st / ldq_idx / stq_idx
+    // 3. Mixed INT/FLOAT (flw2 + fsw) + LSU disp_ld / disp_st / ldq_idx / stq_idx
     clear_ctrl();
     rob_tail        = 5'd5;
     disp_ldq_idx[0] = ldq_idx_t'(2); disp_stq_idx[0] = stq_idx_t'(6);
     disp_ldq_idx[1] = ldq_idx_t'(3); disp_stq_idx[1] = stq_idx_t'(6);
     fetchq_valid    = 2'b11;
-    // lane0: flw f3, 4(x3)  -> rd=f3(F), rs1=x3(I)=p_x3_b, rs2=NONE
-    fetchq_out[0]   = mk_entry(mk_instr(7'b0_10_10_00, 5'd3, 5'd3, 5'd9, 10'd4), 16'h0012);
-    // lane1: fsw f3, 8(x3)  -> rd=NONE(ofs=5'd3!), rs1=x3(I)=p_x3_b, rs2=f3(F) bypassed!
-    fetchq_out[1]   = mk_entry(mk_instr(7'b0_11_11_01, 5'd3, 5'd3, 5'd3, 10'd8), 16'h0013);
+    // lane0: flw2 f3, 4(x3) -> rd=f3(F), rs1=x3(I)=p_x3_b, rs2=NONE
+    fetchq_out[0]   = mk_entry(enc_flw2(5'd3, 5'd3, 17'sd4), 16'h0012);
+    // lane1: fsw f3, 8(x3)  -> rd=NONE(ofs[4:0]=8!), rs1=x3(I)=p_x3_b, rs2=f3(F) bypassed!
+    fetchq_out[1]   = mk_entry(enc_fsw(5'd3, 5'd3, 18'sd8),  16'h0013);
     tick();
 
     p_f3 = disp_uop_mem[0].rd;
@@ -280,13 +327,13 @@ module test_rename_top;
     end
     checks++;
 
-    // 4. ftoi + itof cross-bank bypass, plus INT/FLOAT bank isolation (no false bypass)
+    // 4. ftoi + itof cross-bank bypass, bank isolation, and hc / lw1 v3.0 operand propagation
     clear_ctrl();
     fetchq_valid  = 2'b11;
     // lane0: ftoi x4, f3 -> rd=x4(I), rs1=f3(F)=p_f3
-    fetchq_out[0] = mk_entry(mk_instr(7'b1_01_10_00, 5'd4, 5'd3, 5'd0, 10'd0), 16'h0014);
+    fetchq_out[0] = mk_entry(enc_ftoi(5'd4, 5'd3), 16'h0014);
     // lane1: itof f4, x4 -> rd=f4(F), rs1=x4(I) bypassed!
-    fetchq_out[1] = mk_entry(mk_instr(7'b1_10_10_00, 5'd4, 5'd4, 5'd0, 10'd0), 16'h0015);
+    fetchq_out[1] = mk_entry(enc_itof(5'd4, 5'd4), 16'h0015);
     tick();
 
     p_x4 = disp_uop_f[0].rd;
@@ -298,15 +345,30 @@ module test_rename_top;
     end
     checks++;
 
-    // Same 5-bit reg num (5) in FLOAT vs INT: flw f5, 0(x0) + add x6, x5, x0 -> NO false bypass!
+    // Same 5-bit reg num (5) in FLOAT vs INT: flw2 f5, 0(x0) + add x6, x5, x0 -> NO false bypass!
     clear_ctrl();
     fetchq_valid  = 2'b11;
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_10_10_00, 5'd5, 5'd0, 5'd0, 10'd0), 16'h0016);
-    fetchq_out[1] = mk_entry(mk_instr(7'b0_01_11_00, 5'd6, 5'd5, 5'd0, 10'd0), 16'h0017);
+    fetchq_out[0] = mk_entry(enc_flw2(5'd5, 5'd0, 17'sd0), 16'h0016);
+    fetchq_out[1] = mk_entry(enc_add(5'd6, 5'd5, 5'd0),    16'h0017);
     tick();
     if (disp_uop_i[1].rs1 !== PREG_NONE) begin
       $fatal(1, "[bank_iso] false bypass from f5 to x5! got=(%0d,%0d)",
              disp_uop_i[1].rs1.typ, disp_uop_i[1].rs1.idx);
+    end
+    checks++;
+
+    // v3.0 specific: fadd2 (hc_idx=35 -> lower 5 bits = 3 = f3, must NOT read f3!) + lw1 (rs1=x3, rs2=x4)
+    clear_ctrl();
+    fetchq_valid  = 2'b11;
+    fetchq_out[0] = mk_entry(enc_fadd2(5'd6, 5'd4, 6'd35, FLAG_NEG), 16'h0018);
+    fetchq_out[1] = mk_entry(enc_lw1(5'd7, 5'd3, 5'd4),              16'h0019);
+    tick();
+    if (!disp_valid_f[0] || disp_uop_f[0].rs1 !== p_f4 || disp_uop_f[0].rs2 !== PREG_NONE ||
+        disp_uop_f[0].hc_sel !== HC_RS2 || disp_uop_f[0].hc_idx !== 6'd35 ||
+        disp_uop_f[0].flag1 !== FLAG_NEG || disp_uop_f[0].flag2 !== FLAG_POS ||
+        !disp_valid_mem[1] || disp_uop_mem[1].rs1 !== p_x3_b || disp_uop_mem[1].rs2 !== p_x4 ||
+        disp_uop_mem[1].fu_op !== FU_OP_LOAD_REG || !disp_ld[1].valid || disp_st[1].valid) begin
+      $fatal(1, "[v3_hc_lw1] fadd2/lw1 dispatch field mismatch");
     end
     checks++;
 
@@ -320,8 +382,8 @@ module test_rename_top;
     snap_head_F = dut.u_freelist.head_ptr_F;
     clear_ctrl();
     fetchq_valid  = 2'b11;
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_00_00_00, 5'd1, 5'd2, 5'd3, 10'd0), 16'h0020); // nop
-    fetchq_out[1] = mk_entry(mk_instr(7'b1_11_11_11, 5'd1, 5'd2, 5'd3, 10'd0), 16'h0021); // halt
+    fetchq_out[0] = mk_entry(enc_nop(),  16'h0020);
+    fetchq_out[1] = mk_entry(enc_halt(), 16'h0021);
     tick();
 
     // Even if all IQs and LSU are full, nop/halt only need rob_ready!
@@ -348,22 +410,24 @@ module test_rename_top;
     end
     checks++;
 
-    // 6. Per-resource dispatch_stall relaxation & disp_br_valid (JAL vs BEQ/FBEQ/JALR)
+    // 6. Per-resource dispatch_stall relaxation & disp_br_valid (JAL vs FBEQ1/JALR)
     clear_ctrl();
     fetchq_valid  = 2'b11;
     // lane0: jal x0, +8 (NO brtag -> disp_br_valid=0, rd=x0 -> no alloc)
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_01_00, 5'd0, 5'd0, 5'd0, 10'd8), 16'h0030, 8'h00, 3'd0);
-    // lane1: fbeq f1, f2, +16 (has brtag 4 -> disp_br_valid=1, tag=4, no alloc)
-    fetchq_out[1] = mk_entry(mk_instr(7'b1_00_11_00, 5'd0, 5'd1, 5'd2, 10'd16), 16'h0031, 8'h00, 3'd4);
+    fetchq_out[0] = mk_entry(enc_jal(5'd0, 16'sd8), 16'h0030, 8'h00, 3'd0);
+    // lane1: fbeq1 f1, f2, +16 (has brtag 4 -> disp_br_valid=1, tag=4, no alloc)
+    fetchq_out[1] = mk_entry(enc_fbeq1(5'd1, 5'd2, 14'sd16, FLAG_ABS), 16'h0031, 8'h00, 3'd4);
     tick();
 
-    // LDQ/STQ/IQ_MEM full must NOT stall [JAL(I), FBEQ(F)]!
+    // LDQ/STQ/IQ_MEM full must NOT stall [JAL(I), FBEQ1(F)]!
     disp_ld_full  = 1'b1;
     disp_st_full  = 1'b1;
     disp_full_mem = 1'b1;
     #1;
     if (dispatch_stall !== 1'b0 || disp_valid !== 2'b11 ||
         disp_br_valid[0] !== 1'b0 || disp_br_valid[1] !== 1'b1 || disp_br_tag[1] !== 3'd4 ||
+        disp_uops[0].is_branch !== 1'b0 || disp_uops[1].is_branch !== 1'b1 ||
+        disp_uops[1].is_cond_branch !== 1'b1 || disp_uops[1].flag1 !== FLAG_ABS ||
         disp_uops[0].rd !== PREG_NONE || disp_uops[1].rd !== PREG_NONE) begin
       $fatal(1, "[relax_and_br] got stall=%b br=%b%b tag1=%0d",
              dispatch_stall, disp_br_valid[1], disp_br_valid[0], disp_br_tag[1]);
@@ -373,7 +437,7 @@ module test_rename_top;
     // Load-only packet: STQ full must NOT stall, LDQ full MUST stall & resolve_mask applies while held
     clear_ctrl();
     fetchq_valid  = 2'b01;
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_10, 5'd1, 5'd0, 5'd0, 10'd0), 16'h0040, 8'h03, 3'd0);
+    fetchq_out[0] = mk_entry(enc_lw2(5'd1, 5'd0, 16'sd0), 16'h0040, 8'h03, 3'd0);
     tick();
 
     disp_st_full = 1'b1;
@@ -400,7 +464,6 @@ module test_rename_top;
     checks++;
 
     // 7. Stage 1 / Stage 2 stall separation (freelist_stall=1 while dispatch_stall=0):
-    //    TB_NUM_PREG = 8 -> 8 free INT pregs (0..7). Allocate 8 (4 cycles x 2) -> 0 left (<2 -> !ready).
     rst = 1'b1;
     clear_ctrl();
     tick();
@@ -409,16 +472,14 @@ module test_rename_top;
     for (int c = 0; c < 4; c++) begin
       clear_ctrl();
       fetchq_valid  = 2'b11;
-      fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'(1 + c * 2), 5'd0, 5'd0, 10'd1), 16'h0100 + pc_t'(c * 2));
-      fetchq_out[1] = mk_entry(mk_instr(7'b0_01_10_01, 5'(2 + c * 2), 5'd0, 5'd0, 10'd1), 16'h0101 + pc_t'(c * 2));
+      fetchq_out[0] = mk_entry(enc_addi(5'(1 + c * 2), 5'd0, 16'sd1), 16'h0100 + pc_t'(c * 2));
+      fetchq_out[1] = mk_entry(enc_addi(5'(2 + c * 2), 5'd0, 16'sd1), 16'h0101 + pc_t'(c * 2));
       tick();
     end
 
-    // Now Stage 2 holds pc 0x0106/0x0107, and freelist has 0 INT pregs left -> freelist_stall=1!
-    // Provide new Stage 1 instructions (must be blocked) and verify Stage 2 STILL dispatches!
     fetchq_valid  = 2'b11;
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_01, 5'd10, 5'd0, 5'd0, 10'd1), 16'h0108);
-    fetchq_out[1] = mk_entry(mk_instr(7'b0_01_10_01, 5'd11, 5'd0, 5'd0, 10'd1), 16'h0109);
+    fetchq_out[0] = mk_entry(enc_addi(5'd10, 5'd0, 16'sd1), 16'h0108);
+    fetchq_out[1] = mk_entry(enc_addi(5'd11, 5'd0, 16'sd1), 16'h0109);
     #1;
     if (dispatch_stall !== 1'b0 || freelist_stall !== 1'b1 || rename_stall !== 1'b1 ||
         disp_valid !== 2'b11 || disp_uop_i[0].pc !== 16'h0106 || disp_uop_i[1].pc !== 16'h0107) begin
@@ -427,7 +488,6 @@ module test_rename_top;
     end
     checks++;
 
-    // Advance 1 cycle: Stage 2 drained, bubble MUST be inserted, and RMT x10 MUST remain PREG_NONE!
     tick();
     if (dec_valid !== 2'b00 || disp_valid !== 2'b00 || dut.u_rmt.rmt_entry[10] !== PREG_NONE) begin
       $fatal(1, "[s1_bubble] expected bubble in Stage 2 and frozen RMT, got dec_valid=%b", dec_valid);
@@ -442,18 +502,16 @@ module test_rename_top;
 
     clear_ctrl();
     fetchq_valid  = 2'b11;
-    // lane0: jalr x2, x0, 0 (tag 1, brmask=0) -> allocates p_jalr, snapshot tag 1 includes x2=p_jalr
-    fetchq_out[0] = mk_entry(mk_instr(7'b0_01_10_00, 5'd2, 5'd0, 5'd0, 10'd0), 16'h0200, 8'h00, 3'd1);
-    // lane1: addi x5, x0, 9 (brmask=bit 1) -> allocates p_spec under tag 1
-    fetchq_out[1] = mk_entry(mk_instr(7'b0_01_10_01, 5'd5, 5'd0, 5'd0, 10'd9), 16'h0201, 8'h02, 3'd0);
+    fetchq_out[0] = mk_entry(enc_jalr(5'd2, 5'd0, 16'sd0), 16'h0200, 8'h00, 3'd1);
+    fetchq_out[1] = mk_entry(enc_addi(5'd5, 5'd0, 16'sd9), 16'h0201, 8'h02, 3'd0);
     tick();
     p_jalr = disp_uop_i[0].rd;
     p_spec = disp_uop_i[1].rd;
-    if (!disp_br_valid[0] || disp_br_tag[0] !== 3'd1 || disp_br_valid[1]) begin
+    if (!disp_br_valid[0] || disp_br_tag[0] !== 3'd1 || disp_br_valid[1] ||
+        disp_uop_i[0].is_branch !== 1'b1 || disp_uop_i[0].is_cond_branch !== 1'b0) begin
       $fatal(1, "[jalr_br] expected disp_br_valid[0]=1 tag=1");
     end
 
-    // On mispredict cycle itself, disp_valid MUST be suppressed!
     clear_ctrl();
     mispredict = 1'b1;
     mis_brtag  = 3'd1;
@@ -477,7 +535,7 @@ module test_rename_top;
     rmt_comm_key_reqw[0]   = 6'd2;
     rmt_comm_value_reqw[0] = p_jalr;
     fetchq_valid           = 2'b01;
-    fetchq_out[0]          = mk_entry(mk_instr(7'b0_01_10_01, 5'd6, 5'd0, 5'd0, 10'd1), 16'h0202);
+    fetchq_out[0]          = mk_entry(enc_addi(5'd6, 5'd0, 16'sd1), 16'h0202);
     tick();
     if (disp_uop_i[0].rd !== p_spec) begin
       $fatal(1, "[mis_reuse] expected p_spec (%0d) to be re-allocated after mispredict, got %0d",

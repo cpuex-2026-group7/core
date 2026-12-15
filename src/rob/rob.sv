@@ -137,16 +137,8 @@ module rob #(
     for (int i = 0; i < DISPATCH_W; i++) begin
       logic is_br;
       logic is_cond_br;
-      is_br = ((dis_uops[i].dest_eu == uop_types::EU_I) &&
-               (dis_uops[i].dest_fu == uop_types::FU_IBR) &&
-               dis_uops[i].fu_op[3]) ||
-              ((dis_uops[i].dest_eu == uop_types::EU_F_1) &&
-               (dis_uops[i].dest_fu == uop_types::FU_FBR));
-      is_cond_br = ((dis_uops[i].dest_eu == uop_types::EU_I) &&
-                    (dis_uops[i].dest_fu == uop_types::FU_IBR) &&
-                    (dis_uops[i].fu_op[3:2] == 2'b11)) ||
-                   ((dis_uops[i].dest_eu == uop_types::EU_F_1) &&
-                    (dis_uops[i].dest_fu == uop_types::FU_FBR));
+      is_br      = dis_uops[i].is_branch;
+      is_cond_br = dis_uops[i].is_cond_branch;
 
       dis_entries[i].valid = dis_mask[i];
       dis_entries[i].busy = (dis_uops[i].dest_eu != uop_types::EU_NONE);

@@ -1,6 +1,25 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
+module tb_i_mem #(
+    parameter int FETCH_W = frontend_pkg::FETCH_W
+) (
+    input wire logic clk,
+    input wire logic en,
+    input wire types::pc_t addr[FETCH_W],
+    output isa::instr_t instr[FETCH_W]
+);
+  types::word_t mem[1024];
+
+  always_ff @(posedge clk) begin
+    if (en) begin
+      for (int i = 0; i < FETCH_W; i++) begin
+        instr[i] <= isa::instr_t'(mem[addr[i][9:0]]);
+      end
+    end
+  end
+endmodule
+
 module test_frontend;
   import types::*;
   import isa::*;
@@ -36,7 +55,7 @@ module test_frontend;
   logic [FETCH_W-1:0] gshare_upd_taken = '0;
   logic [FETCH_W-1:0] gshare_upd_valid = '0;
 
-  i_mem #(
+  tb_i_mem #(
       .FETCH_W(FETCH_W)
   ) u_i_mem (
       .clk(clk),
@@ -79,7 +98,7 @@ module test_frontend;
   fetch_lane_t reset_ftq_head_pc_lsb;
   fetch_lane_t reset_ftq_head_last_br_lane;
 
-  i_mem #(
+  tb_i_mem #(
       .FETCH_W(FETCH_W)
   ) u_reset_i_mem (
       .clk(clk),
@@ -121,25 +140,28 @@ module test_frontend;
   int checks = 0;
   bit reset_pc_checked = 0;
 
-  // Instruction constructors (matching src/defs/isa.sv)
+  // Instruction constructors (matching ISA v3.0 src/defs/isa.sv)
   function automatic word_t marker(input int pc);
-    // Non-branch ALU instruction (ADD-like, distinct per PC)
+    // Non-branch instruction (GRP_NONE_NN = 3'b0_01, distinct per PC)
     return 32'h2000_0000 | 32'(pc);
   endfunction
 
-  function automatic word_t enc_branch(input int offset, input logic [1:0] id = 2'b00);
+  function automatic word_t enc_branch(input int offset, input logic [1:0] cond = 2'b00);
     logic [14:0] imm15;
     imm15 = 15'(offset);
-    return {isa::BRANCH_OP5, id, imm15[14:10], 5'd2, 5'd3, imm15[9:0]};
+    return {isa::IBR_OP4, cond, 1'b0, imm15[14:6], 5'd3, imm15[5], 5'd2, imm15[4:0]};
   endfunction
 
   function automatic word_t enc_jal(input int offset, input logic [4:0] rd = 5'd0);
-    return {isa::JAL_OP5, 2'b00, rd, 20'(offset)};
+    return {isa::JAL_OP6, 16'(offset), 5'd0, rd};
   endfunction
 
-  function automatic word_t enc_jalr(input logic [4:0] rd, input logic [4:0] rs1,
-                                     input logic [1:0] id = 2'b00);
-    return {isa::JALR_OP5, id, rd, rs1, 15'd0};
+  function automatic word_t enc_jalr(input logic [4:0] rd, input logic [4:0] rs1);
+    return {isa::JALR_OP6, 16'd0, rs1, rd};
+  endfunction
+
+  function automatic word_t enc_i_nonbr(input logic [2:0] id3, input logic [4:0] rd, input logic [4:0] rs1);
+    return {isa::GRP_I_II, id3, 16'd0, rs1, rd};
   endfunction
 
   // Capture popped instructions (downstream contract: ignore fetchq_valid on ber/excp)
@@ -182,9 +204,9 @@ module test_frontend;
           if (fetchq_valid[i]) begin
             pc_t lane_pc;
             lane_pc = fetchq_dout[i].pc;
-            if (fetchq_dout[i].instr !== instr_t'(u_i_mem.u_ram.g_single.mem[lane_pc[9:0]])) begin
+            if (fetchq_dout[i].instr !== instr_t'(u_i_mem.mem[lane_pc[9:0]])) begin
               $fatal(1, "PC/instr mismatch at pc=%0d lane=%0d: got=%h exp=%h",
-                     lane_pc, i, fetchq_dout[i].instr, u_i_mem.u_ram.g_single.mem[lane_pc[9:0]]);
+                     lane_pc, i, fetchq_dout[i].instr, u_i_mem.mem[lane_pc[9:0]]);
             end
             popped_instrs.push_back(fetchq_dout[i]);
             popped_instr_cycles.push_back(cycle);
@@ -233,8 +255,8 @@ module test_frontend;
     gshare_upd_taken = '0;
     gshare_upd_valid = '0;
     for (int i = 0; i < 1024; i++) begin
-      u_i_mem.u_ram.g_single.mem[i] = marker(i);
-      u_reset_i_mem.u_ram.g_single.mem[i] = marker(i);
+      u_i_mem.mem[i] = marker(i);
+      u_reset_i_mem.mem[i] = marker(i);
     end
     repeat (2) tick();
     for (int i = 0; i < FETCH_W; i++) begin
@@ -315,11 +337,11 @@ module test_frontend;
     // 2. Lane 0 & Lane 1 JAL, F0 squash (no wrong-path), cross-packet packing, and no brtag leak
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]   = enc_jal(100);  // PC 0 -> 100
-    u_i_mem.u_ram.g_single.mem[101] = enc_jal(50);   // PC 101 -> 151
+    u_i_mem.mem[0]   = enc_jal(100);  // PC 0 -> 100
+    u_i_mem.mem[101] = enc_jal(50);   // PC 101 -> 151
     // Chain 10 JALs from 151 -> 161 -> ... -> 251 (more than MAX_BR=8!)
     for (int k = 0; k < 10; k++) begin
-      u_i_mem.u_ram.g_single.mem[151 + k * 10] = enc_jal(10);
+      u_i_mem.mem[151 + k * 10] = enc_jal(10);
     end
     repeat (45) tick();
     check_instr("jal0", 0, 16'd0);
@@ -337,7 +359,7 @@ module test_frontend;
 
     // Cross-packet packing verification: stall pop while JAL (PC 0) + (PC 100, 101) enqueue
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_jal(100);
+    u_i_mem.mem[0] = enc_jal(100);
     @(negedge clk);
     fetchq_pop = 0;
     repeat (8) tick();  // PC 0 + PC 100,101 buffered -> >=3 entries in fetchq
@@ -356,13 +378,13 @@ module test_frontend;
     $display("PASS: 2. lane0/lane1 JAL, F0 squash, cross-packet packing, and zero brtag leak");
 
     // ------------------------------------------------------------------
-    // 3. RAS call/ret (push PC+1), ADDI/LW non-trigger, and RAS rollback on ber
+    // 3. RAS call/ret (push PC+1), ADDI/LW2 non-trigger, and RAS rollback on ber
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]  = enc_jalr(5'd2, 5'd2, 2'b01);  // ADDI-like (id=01, rd=ra, rs1=ra) -> NOT call/ret
-    u_i_mem.u_ram.g_single.mem[1]  = enc_jal(19, 5'd2);            // JAL ra, +19 -> target 20, push return PC=2
-    u_i_mem.u_ram.g_single.mem[20] = enc_jalr(5'd0, 5'd2, 2'b10);  // LW-like (id=10, rs1=ra) -> NOT ret
-    u_i_mem.u_ram.g_single.mem[21] = enc_jalr(5'd0, 5'd2, 2'b00);  // RET -> pops 2
+    u_i_mem.mem[0]  = enc_i_nonbr(3'b010, 5'd2, 5'd2);  // ADDI (rd=ra, rs1=ra) -> NOT call/ret
+    u_i_mem.mem[1]  = enc_jal(19, 5'd2);                // JAL ra, +19 -> target 20, push return PC=2
+    u_i_mem.mem[20] = enc_i_nonbr(3'b111, 5'd0, 5'd2);  // LW2 (rs1=ra) -> NOT ret
+    u_i_mem.mem[21] = enc_jalr(5'd0, 5'd2);             // RET -> pops 2
     repeat (16) tick();
     check_instr("ras_call_0", 0, 16'd0);
     check_instr("ras_call_1", 1, 16'd1);
@@ -375,10 +397,10 @@ module test_frontend;
 
     // RAS rollback test: call pushes 1, then BEQ(NT) + JAL call(+39) pushes 22; ber on BEQ restores RAS top=1
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]   = enc_jal(20, 5'd2);            // call -> 20, push 1
-    u_i_mem.u_ram.g_single.mem[20]  = enc_branch(80);               // BEQ (predicted NT)
-    u_i_mem.u_ram.g_single.mem[21]  = enc_jal(39, 5'd2);            // speculative call -> 60, push 22
-    u_i_mem.u_ram.g_single.mem[100] = enc_jalr(5'd0, 5'd2, 2'b00);  // RET -> must predict 1 after rollback!
+    u_i_mem.mem[0]   = enc_jal(20, 5'd2);            // call -> 20, push 1
+    u_i_mem.mem[20]  = enc_branch(80);               // BEQ (predicted NT)
+    u_i_mem.mem[21]  = enc_jal(39, 5'd2);            // speculative call -> 60, push 22
+    u_i_mem.mem[100] = enc_jalr(5'd0, 5'd2);         // RET -> must predict 1 after rollback!
     repeat (10) tick();
     check_instr("ras_rb_call",   0, 16'd0);
     check_instr("ras_rb_spec_0", 1, 16'd20);
@@ -403,7 +425,7 @@ module test_frontend;
     // 4. Conditional branch (trailing NT, 2-branch recovery), GHR recovery, GShare hysteresis via FTQ head
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[1] = enc_branch(40);  // BEQ at PC 1 (initial GShare 01 -> NT)
+    u_i_mem.mem[1] = enc_branch(40);  // BEQ at PC 1 (initial GShare 01 -> NT)
     repeat (8) tick();
     check_instr("trail_nt_0", 0, 16'd0);
     check_instr("trail_nt_1", 1, 16'd1);
@@ -445,9 +467,9 @@ module test_frontend;
 
     // Two conditional branches (same packet when FETCH_W>=2, consecutive packets when FETCH_W==1)
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_branch(30);  // BEQ 0 (NT)
-    u_i_mem.u_ram.g_single.mem[1] = enc_branch(50);  // BEQ 1 (NT)
-    u_i_mem.u_ram.g_single.mem[2] = enc_branch(70);  // BEQ 2 (NT)
+    u_i_mem.mem[0] = enc_branch(30);  // BEQ 0 (NT)
+    u_i_mem.mem[1] = enc_branch(50);  // BEQ 1 (NT)
+    u_i_mem.mem[2] = enc_branch(70);  // BEQ 2 (NT)
     repeat (8) tick();
     check_instr("two_br_0", 0, 16'd0);
     check_instr("two_br_1", 1, 16'd1);
@@ -465,9 +487,9 @@ module test_frontend;
     // 5. BTB trains ONLY on non-ret JALR (NOT on BEQ or ret)
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0]  = enc_branch(10);               // BEQ at PC 0
-    u_i_mem.u_ram.g_single.mem[10] = enc_jalr(5'd0, 5'd2, 2'b00);  // ret at PC 10 (rs1=x2=ra)
-    u_i_mem.u_ram.g_single.mem[30] = enc_jalr(5'd0, 5'd3, 2'b00);  // non-ret JALR at PC 30
+    u_i_mem.mem[0]  = enc_branch(10);               // BEQ at PC 0
+    u_i_mem.mem[10] = enc_jalr(5'd0, 5'd2);         // ret at PC 10 (rs1=x2=ra)
+    u_i_mem.mem[30] = enc_jalr(5'd0, 5'd3);         // non-ret JALR at PC 30
     repeat (7) tick();
     check_instr("btb_beq", 0, 16'd0);
     // Mispredict BEQ -> redirect to PC 10 (ret); BTB[0] MUST stay invalid
@@ -516,8 +538,8 @@ module test_frontend;
     // 6. Stalls: req_stall and brtag exhaustion stall
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[2] = enc_branch(20);
-    u_i_mem.u_ram.g_single.mem[3] = enc_jal(40, 5'd2);  // call at PC 3 (rd=x2=ra)
+    u_i_mem.mem[2] = enc_branch(20);
+    u_i_mem.mem[3] = enc_jal(40, 5'd2);  // call at PC 3 (rd=x2=ra)
     repeat ((FETCH_W == 1) ? 3 : 2) tick();  // PC 2 now at pcs_F1[0]
     @(negedge clk);
     req_stall = 1'b1;
@@ -543,9 +565,9 @@ module test_frontend;
     if (FETCH_W >= 2) begin
       // brtag 1-free with 2-branch packet: fill 7 tags (PC 0..6), then PC 8,9 = [BEQ, BEQ]
       reset_all();
-      for (int i = 0; i < 7; i++) u_i_mem.u_ram.g_single.mem[i] = enc_branch(100);
-      u_i_mem.u_ram.g_single.mem[8] = enc_branch(100);
-      u_i_mem.u_ram.g_single.mem[9] = enc_branch(100);
+      for (int i = 0; i < 7; i++) u_i_mem.mem[i] = enc_branch(100);
+      u_i_mem.mem[8] = enc_branch(100);
+      u_i_mem.mem[9] = enc_branch(100);
       repeat (10) tick();
       // 7 tags allocated (7 branches in PC 0..6, PC 7 is non-branch) -> 1 tag left; {8,9} must stall!
       if (!dut.frontend_stall || dut.pcs_F1[0] !== 16'd8 || $countones(dut.u_brtag_mng.brtag_freelist) !== 1)
@@ -567,7 +589,7 @@ module test_frontend;
     end else begin
       // brtag 0-free with 1-way fetch: fill all 8 tags (PC 0..7), then PC 8 = BEQ must stall!
       reset_all();
-      for (int i = 0; i < 9; i++) u_i_mem.u_ram.g_single.mem[i] = enc_branch(100);
+      for (int i = 0; i < 9; i++) u_i_mem.mem[i] = enc_branch(100);
       repeat (14) tick();
       if (!dut.frontend_stall || dut.pcs_F1[0] !== 16'd8 || dut.u_brtag_mng.brtag_freelist !== 8'h00)
         $fatal(1, "Expected branch at PC 8 to stall with 0 free brtag (stall=%b pc=%0d free=%b)",
@@ -588,8 +610,8 @@ module test_frontend;
     // 7. resolve_mask updates fetchq buffered entries + same-cycle pop + kill_mask younger tag reclaim
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_branch(50);  // tag 0
-    u_i_mem.u_ram.g_single.mem[2] = enc_branch(60);  // tag 1 (depends on tag 0)
+    u_i_mem.mem[0] = enc_branch(50);  // tag 0
+    u_i_mem.mem[2] = enc_branch(60);  // tag 1 (depends on tag 0)
     @(negedge clk);
     fetchq_pop = 0;  // hold instructions inside fetchq (4 entries: PC 0,1,2,3)
     repeat (8) tick();
@@ -611,9 +633,9 @@ module test_frontend;
 
     // kill_mask younger tag reclaim: tag 0 (older) killed -> younger tag 1,2 must also be reclaimed!
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_branch(50);  // tag 0
-    u_i_mem.u_ram.g_single.mem[2] = enc_branch(60);  // tag 1 (brmask has bit 0)
-    u_i_mem.u_ram.g_single.mem[4] = enc_branch(70);  // tag 2 (brmask has bits 0,1)
+    u_i_mem.mem[0] = enc_branch(50);  // tag 0
+    u_i_mem.mem[2] = enc_branch(60);  // tag 1 (brmask has bit 0)
+    u_i_mem.mem[4] = enc_branch(70);  // tag 2 (brmask has bits 0,1)
     repeat (8) tick();
     if ($countones(dut.u_brtag_mng.brtag_freelist) !== 5)
       $fatal(1, "Expected 3 allocated tags (5 free), got %b", dut.u_brtag_mng.brtag_freelist);
@@ -626,7 +648,7 @@ module test_frontend;
     // 8. ber overrides full-fetchq stall & excp > ber priority + full flush
     // ------------------------------------------------------------------
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_branch(50);
+    u_i_mem.mem[0] = enc_branch(50);
     @(negedge clk);
     fetchq_pop = 0;  // fill fetchq completely (4 instruction entries)
     repeat (10) tick();
@@ -643,7 +665,7 @@ module test_frontend;
 
     // Simultaneous excp + ber: excp must win (redirect to excp_pc=200, NOT ber=999, flush all, restore comm GHR)
     reset_all();
-    u_i_mem.u_ram.g_single.mem[0] = enc_jalr(5'd0, 5'd3, 2'b00);  // non-ret JALR -> tag 0
+    u_i_mem.mem[0] = enc_jalr(5'd0, 5'd3);         // non-ret JALR -> tag 0
     // Set committed GHR = 16'h0001
     @(negedge clk);
     ghr_push_comm = '{size: GHR_SIZE_W'(1), taken: FETCH_W'(1)};

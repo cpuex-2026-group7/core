@@ -10,7 +10,6 @@ RTL := $(ROOT_DIR)/src/defs/types.sv \
        $(ROOT_DIR)/src/defs/frontend_defs.sv \
        $(ROOT_DIR)/src/common/one_hot_enc.sv \
        $(ROOT_DIR)/src/common/multi_port_ram.sv \
-       $(ROOT_DIR)/src/memory/i_mem.sv \
        $(ROOT_DIR)/src/frontend/btb.sv \
        $(ROOT_DIR)/src/frontend/ras.sv \
        $(ROOT_DIR)/src/frontend/ghr.sv \
