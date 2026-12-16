@@ -87,19 +87,20 @@ module backend_top
   iq_rr_t rr_mem_ff[1];
   mem_payload_t rr_payload_mem_ff[1];
   logic [1:0] rr_issue_part_mem_ff[1];
-  iq_rr_t rr_f_ff[2];
-  f_payload_t rr_payload_f_ff[2];
+  iq_rr_t rr_f_ff[1];
+  f_payload_t rr_payload_f_ff[1];
 
   // RR -> EX
   rr_ex_i_t rr_ex_i[1];
   rr_ex_mem_t rr_ex_mem[1];
-  rr_ex_f_t rr_ex_f[2];
+  rr_ex_f_t rr_ex_f[1];
 
   // EX, LSU -> WB
   ex_wb_t wb_i_int[1];
   ex_wb_t wb_mem[1];
-  ex_wb_t wb_f_float[2];
+  ex_wb_t wb_f_float;
   ex_wb_t wb_f_int;
+  ex_wb_t bypass_f_float;
 
   // EX -> LSU
   ex_lsu_t ex_lsu[1];
@@ -140,7 +141,6 @@ module backend_top
 
   rf_top u_rf_top (
     .clk(clk),
-    .rst(rst),
     .flush(flush),
     .rr_i_ff(rr_i_ff),
     .rr_payload_i_ff(rr_payload_i_ff),
@@ -156,6 +156,7 @@ module backend_top
     .wb_mem(wb_mem),
     .wb_f_float(wb_f_float),
     .wb_f_int(wb_f_int),
+    .bypass_f_float(bypass_f_float),
     .complete_idx(complete_idx),
     .br_update_ff(br_update_ff)
   );
@@ -170,6 +171,7 @@ module backend_top
     .wb_i_int(wb_i_int),
     .wb_f_float(wb_f_float),
     .wb_f_int(wb_f_int),
+    .bypass_f_float(bypass_f_float),
     .ex_lsu(ex_lsu),
     .br_update_ff(br_update_ff)
   );

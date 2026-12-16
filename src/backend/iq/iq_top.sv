@@ -46,17 +46,17 @@ module iq_top
   output mem_payload_t rr_payload_mem_ff[1],
   output logic [1:0] rr_issue_part_mem_ff[1],
 
-  output iq_rr_t rr_f_ff[2],
-  output f_payload_t rr_payload_f_ff[2]
+  output iq_rr_t rr_f_ff[1],
+  output f_payload_t rr_payload_f_ff[1]
 );
 
   // MEMはissue時にwakeupを出さない(slow_wakeupで来る)
   wakeup_t iq_i_wakeup[1];
-  wakeup_t iq_f_wakeup[2];  // {F1, F2}
+  wakeup_t iq_f_wakeup[1];
 
   // Iはintにしかならないのでそのまま入れる。F1はintかfloatかなし、F2はfloatかなし
   localparam int WAKEUP_W_INT   = 3;
-  localparam int WAKEUP_W_FLOAT = 3;
+  localparam int WAKEUP_W_FLOAT = 2;
   wakeup_t wakeup_int[WAKEUP_W_INT];
   wakeup_t wakeup_float[WAKEUP_W_FLOAT];
 
@@ -172,11 +172,10 @@ module iq_top
   always_comb begin
     wakeup_int[0]   = iq_i_wakeup[0];
     wakeup_int[1]   = type_check(slow_wakeup_mem, PREG_TYPE_INT);
-    wakeup_int[2]   = type_check(iq_f_wakeup[0], PREG_TYPE_INT);
+    wakeup_int[2]   = type_check(iq_f_wakeup[0], PREG_TYPE_INT);  // ftoi
 
     wakeup_float[0] = type_check(slow_wakeup_mem, PREG_TYPE_FLOAT);
     wakeup_float[1] = type_check(iq_f_wakeup[0], PREG_TYPE_FLOAT);
-    wakeup_float[2] = iq_f_wakeup[1];
   end
 
   function automatic logic get_preg_ready(input preg_t preg, input logic ready_int[PREG_NUM_INT],

@@ -17,12 +17,13 @@ module ex_top
   // RRから
   input wire rr_ex_i_t   rr_ex_i  [1],
   input wire rr_ex_mem_t rr_ex_mem[1],
-  input wire rr_ex_f_t   rr_ex_f  [2],
+  input wire rr_ex_f_t   rr_ex_f  [1],
 
   // RFへ
   output ex_wb_t wb_i_int  [1],
-  output ex_wb_t wb_f_float[2],
+  output ex_wb_t wb_f_float,
   output ex_wb_t wb_f_int,
+  output ex_wb_t bypass_f_float,
 
   // LSUへ
   output ex_lsu_t ex_lsu[1],
@@ -31,7 +32,7 @@ module ex_top
   output br_update_t br_update_ff
 );
 
-  localparam int BR_EU_NUM = 2;  // I, F1から
+  localparam int BR_EU_NUM = 2;  // I, Fから
 
   br_result_t br_result[BR_EU_NUM];
 
@@ -68,18 +69,10 @@ module ex_top
     .rr_ex(rr_ex_f[0]),
     .imm(extend_imm(rr_ex_f[0].payload.imm)),
     .br_update_ff(br_update_ff),
-    .to_wb_float(wb_f_float[0]),
+    .to_wb_float(wb_f_float),
     .to_wb_int(wb_f_int),
+    .bypass_float(bypass_f_float),
     .br_result(br_result[1])
-  );
-
-  eu_3_top u_eu_3_top (
-    .clk(clk),
-    .rst(rst),
-    .flush(flush),
-    .rr_ex(rr_ex_f[1]),
-    .br_update_ff(br_update_ff),
-    .to_wb_float(wb_f_float[1])
   );
 
   // 分岐をまとめる

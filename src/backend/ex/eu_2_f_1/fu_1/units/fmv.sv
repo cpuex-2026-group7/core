@@ -1,22 +1,22 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-module fli
+module fmv
   import types::*;
 (
   input wire logic  clk,
-  input wire word_t imm,
+  input wire word_t rs1_val,
 
   output word_t result
 );
 
-  word_t imm_ff;
+  word_t rs1_ff;
 
   always_ff @(posedge clk) begin
-    imm_ff <= imm;
+    rs1_ff <= rs1_val;
   end
 
-  assign result = imm_ff;
+  assign result = rs1_ff;
 
 endmodule
 
