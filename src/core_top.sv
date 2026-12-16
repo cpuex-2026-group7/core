@@ -349,11 +349,11 @@ module core_top #(
 
   backend_top #(
     .SIZE_I(IQ_SIZE_I),
-    .SIZE_MEM(IQ_SIZE_MEM),
     .SIZE_F(IQ_SIZE_F),
+    .SIZE_MEM(IQ_SIZE_MEM),
     .DISPATCH_W_I(DISPATCH_W),
-    .DISPATCH_W_MEM(DISPATCH_W),
     .DISPATCH_W_F(DISPATCH_W),
+    .DISPATCH_W_MEM(DISPATCH_W),
     .LSU_DISP_W(DISPATCH_W),
     .COMMIT_W(DISPATCH_W)
   ) u_backend_top (
@@ -363,12 +363,12 @@ module core_top #(
     .disp_valid_i(disp_valid_i),
     .disp_uop_i(disp_uop_i),
     .disp_full_i_ff(disp_full_i_ff),
-    .disp_valid_mem(disp_valid_mem),
-    .disp_uop_mem(disp_uop_mem),
-    .disp_full_mem_ff(disp_full_mem_ff),
     .disp_valid_f(disp_valid_f),
     .disp_uop_f(disp_uop_f),
     .disp_full_f_ff(disp_full_f_ff),
+    .disp_valid_mem(disp_valid_mem),
+    .disp_uop_mem(disp_uop_mem),
+    .disp_full_mem_ff(disp_full_mem_ff),
     .disp_ld(disp_ld),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_ld_full(disp_ld_full),
@@ -399,7 +399,10 @@ module core_top #(
     .dc_resp_tag_ff(dc_resp_tag_ff),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
-    .dc_kill_all_ff(dc_kill_all_ff)
+    .dc_kill_all_ff(dc_kill_all_ff),
+    .boot_imem_we(boot_imem_we),
+    .boot_imem_addr(boot_imem_addr),
+    .boot_imem_wdata(boot_imem_wdata)
   );
 
   mem_top #(

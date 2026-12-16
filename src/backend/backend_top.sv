@@ -13,11 +13,11 @@ module backend_top
   import lsu_types::*;
 #(
   parameter int SIZE_I = DEFAULT_IQ_SIZE_I,
-  parameter int SIZE_MEM = DEFAULT_IQ_SIZE_MEM,
   parameter int SIZE_F = DEFAULT_IQ_SIZE_F,
+  parameter int SIZE_MEM = DEFAULT_IQ_SIZE_MEM,
   parameter int DISPATCH_W_I = DISPATCH_W,
-  parameter int DISPATCH_W_MEM = DISPATCH_W,
   parameter int DISPATCH_W_F = DISPATCH_W,
+  parameter int DISPATCH_W_MEM = DISPATCH_W,
   parameter int LSU_DISP_W = DISPATCH_W,
   parameter int COMMIT_W = DISPATCH_W
 ) (
@@ -30,13 +30,13 @@ module backend_top
   input wire disp_uop_t disp_uop_i[DISPATCH_W_I],
   output logic disp_full_i_ff,
 
-  input wire logic disp_valid_mem[DISPATCH_W_MEM],
-  input wire disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
-  output logic disp_full_mem_ff,
-
   input wire logic disp_valid_f[DISPATCH_W_F],
   input wire disp_uop_t disp_uop_f[DISPATCH_W_F],
   output logic disp_full_f_ff,
+
+  input wire logic disp_valid_mem[DISPATCH_W_MEM],
+  input wire disp_uop_t disp_uop_mem[DISPATCH_W_MEM],
+  output logic disp_full_mem_ff,
 
   // dispatchからLSUへ(スロットが小さい方が古い)
   input wire disp_ldq_t disp_ld[LSU_DISP_W],
@@ -78,28 +78,33 @@ module backend_top
 
   output logic [MAX_BR-1:0] dc_br_kill_mask_ff,
   output logic [MAX_BR-1:0] dc_br_resolve_mask_ff,
-  output logic dc_kill_all_ff
+  output logic dc_kill_all_ff,
+
+  input wire logic  boot_imem_we,
+  input wire addr_t boot_imem_addr,
+  input wire word_t boot_imem_wdata
 );
 
   // IQ -> RR
-  iq_rr_t rr_i_ff[1];
-  i_payload_t rr_payload_i_ff[1];
+  iq_rr_t rr_i_ff[2];
+  i_payload_t rr_payload_i_ff[2];
+  iq_rr_t rr_f_ff[1];
+  f_payload_t rr_payload_f_ff[1];
   iq_rr_t rr_mem_ff[1];
   mem_payload_t rr_payload_mem_ff[1];
   logic [1:0] rr_issue_part_mem_ff[1];
-  iq_rr_t rr_f_ff[2];
-  f_payload_t rr_payload_f_ff[2];
 
   // RR -> EX
-  rr_ex_i_t rr_ex_i[1];
+  rr_ex_i_t rr_ex_i[2];
+  rr_ex_f_t rr_ex_f[1];
   rr_ex_mem_t rr_ex_mem[1];
-  rr_ex_f_t rr_ex_f[2];
 
   // EX, LSU -> WB
-  ex_wb_t wb_i_int[1];
-  ex_wb_t wb_mem[1];
-  ex_wb_t wb_f_float[2];
+  ex_wb_t wb_i_int[2];
+  ex_wb_t wb_f_float;
   ex_wb_t wb_f_int;
+  ex_wb_t bypass_f_float;
+  ex_wb_t wb_mem[1];
 
   // EX -> LSU
   ex_lsu_t ex_lsu[1];
@@ -109,11 +114,11 @@ module backend_top
 
   iq_top #(
     .SIZE_I(SIZE_I),
-    .SIZE_MEM(SIZE_MEM),
     .SIZE_F(SIZE_F),
+    .SIZE_MEM(SIZE_MEM),
     .DISPATCH_W_I(DISPATCH_W_I),
-    .DISPATCH_W_MEM(DISPATCH_W_MEM),
-    .DISPATCH_W_F(DISPATCH_W_F)
+    .DISPATCH_W_F(DISPATCH_W_F),
+    .DISPATCH_W_MEM(DISPATCH_W_MEM)
   ) u_iq_top (
     .clk(clk),
     .rst(rst),
@@ -121,43 +126,46 @@ module backend_top
     .disp_valid_i(disp_valid_i),
     .disp_uop_i(disp_uop_i),
     .disp_full_i_ff(disp_full_i_ff),
-    .disp_valid_mem(disp_valid_mem),
-    .disp_uop_mem(disp_uop_mem),
-    .disp_full_mem_ff(disp_full_mem_ff),
     .disp_valid_f(disp_valid_f),
     .disp_uop_f(disp_uop_f),
     .disp_full_f_ff(disp_full_f_ff),
+    .disp_valid_mem(disp_valid_mem),
+    .disp_uop_mem(disp_uop_mem),
+    .disp_full_mem_ff(disp_full_mem_ff),
     .slow_wakeup_mem(slow_wakeup_mem),
     .br_update_ff(br_update_ff),
     .rr_i_ff(rr_i_ff),
     .rr_payload_i_ff(rr_payload_i_ff),
+    .rr_f_ff(rr_f_ff),
+    .rr_payload_f_ff(rr_payload_f_ff),
     .rr_mem_ff(rr_mem_ff),
     .rr_payload_mem_ff(rr_payload_mem_ff),
-    .rr_issue_part_mem_ff(rr_issue_part_mem_ff),
-    .rr_f_ff(rr_f_ff),
-    .rr_payload_f_ff(rr_payload_f_ff)
+    .rr_issue_part_mem_ff(rr_issue_part_mem_ff)
   );
 
   rf_top u_rf_top (
     .clk(clk),
-    .rst(rst),
     .flush(flush),
     .rr_i_ff(rr_i_ff),
     .rr_payload_i_ff(rr_payload_i_ff),
+    .rr_f_ff(rr_f_ff),
+    .rr_payload_f_ff(rr_payload_f_ff),
     .rr_mem_ff(rr_mem_ff),
     .rr_payload_mem_ff(rr_payload_mem_ff),
     .rr_issue_part_mem_ff(rr_issue_part_mem_ff),
-    .rr_f_ff(rr_f_ff),
-    .rr_payload_f_ff(rr_payload_f_ff),
     .rr_ex_i(rr_ex_i),
-    .rr_ex_mem(rr_ex_mem),
     .rr_ex_f(rr_ex_f),
+    .rr_ex_mem(rr_ex_mem),
     .wb_i_int(wb_i_int),
-    .wb_mem(wb_mem),
     .wb_f_float(wb_f_float),
     .wb_f_int(wb_f_int),
+    .bypass_f_float(bypass_f_float),
+    .wb_mem(wb_mem),
     .complete_idx(complete_idx),
-    .br_update_ff(br_update_ff)
+    .br_update_ff(br_update_ff),
+    .boot_imem_we(boot_imem_we),
+    .boot_imem_addr(boot_imem_addr),
+    .boot_imem_wdata(boot_imem_wdata)
   );
 
   ex_top u_ex_top (
@@ -165,11 +173,12 @@ module backend_top
     .rst(rst),
     .flush(flush),
     .rr_ex_i(rr_ex_i),
-    .rr_ex_mem(rr_ex_mem),
     .rr_ex_f(rr_ex_f),
+    .rr_ex_mem(rr_ex_mem),
     .wb_i_int(wb_i_int),
     .wb_f_float(wb_f_float),
     .wb_f_int(wb_f_int),
+    .bypass_f_float(bypass_f_float),
     .ex_lsu(ex_lsu),
     .br_update_ff(br_update_ff)
   );

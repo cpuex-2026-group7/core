@@ -98,7 +98,7 @@ module eu_0_top
   // meta_ffの更新
   always_ff @(posedge clk) begin
     meta_ff.valid   <= !rst & rr_ex.common.valid;
-    meta_ff.is_br   <= rr_ex.common.dest_fu == FU_IBR && rr_ex.payload.fu_op[3];  // jal以外
+    meta_ff.is_br   <= rr_ex.common.dest_fu == FU_IBR && rr_ex.payload.fu_op != FU_OP_JAL;
     meta_ff.dest_fu <= rr_ex.common.dest_fu;
     meta_ff.rd      <= rr_ex.common.rd;
     meta_ff.brmask  <= rr_ex.common.brmask;

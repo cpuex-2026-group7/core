@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-module eu_2_fu_2_top
+module fmv
   import types::*;
 (
   input wire logic  clk,
@@ -10,11 +10,13 @@ module eu_2_fu_2_top
   output word_t result
 );
 
-  ftoi u_ftoi (
-    .clk(clk),
-    .rs1_val(rs1_val),
-    .result(result)
-  );
+  word_t rs1_ff;
+
+  always_ff @(posedge clk) begin
+    rs1_ff <= rs1_val;
+  end
+
+  assign result = rs1_ff;
 
 endmodule
 

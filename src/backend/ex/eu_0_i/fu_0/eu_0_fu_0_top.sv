@@ -59,13 +59,13 @@ module eu_0_fu_0_top
     .rs1_val(rs1_val),
     .pc(pc),
     .ofs(pc_t'(imm)),
-    .aux(fu_op[3:2] == 2'b10),
+    .aux(fu_op == FU_OP_JALR),
     .target(br_target_pc)
   );
 
   assign result = word_t'(pc_plus_1);
 
-  assign taken = (fu_op_ff[3:2] != 2'b11) | (fu_op_ff[1] ? lt_taken : eq_taken);  // jal, jalrは必ずtaken
+  assign taken = fu_op_ff[2] | (fu_op_ff[1] ? lt_taken : eq_taken);  // jal, jalrは必ずtaken
   assign target = taken ? br_target_pc : pc_plus_1;
   assign mispredict = taken ? (target != predict_pc_ff) : (pc_plus_1 != predict_pc_ff);
 

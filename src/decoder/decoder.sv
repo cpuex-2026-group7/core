@@ -167,7 +167,7 @@ module decoder #(
         // 0_11: rdなし, rs1=F, rs2=F (ID=[28:27], hc=[26])
         // -----------------------------------------------------------------
         isa::GRP_NONE_FF: begin
-          route          = uop_types::ROUTE_FBEQ;  // 全浮動分岐とも {EU_F_1, FU_FBR}
+          route          = uop_types::ROUTE_FBEQ;  // 全浮動分岐とも {EU_F, FU_FBR}
           fu_op          = {1'b0, raw[28:27]};
           is_branch      = 1'b1;
           is_cond_branch = 1'b1;
@@ -360,13 +360,6 @@ module decoder #(
               rd_type  = ooo_types::PREG_TYPE_FLOAT;
               rs1_type = ooo_types::PREG_TYPE_FLOAT;
               flag1    = instr.flag1;
-            end
-            4'b101_1: begin  // flhi rd(F), hc(F)
-              route   = uop_types::ROUTE_FLHI;
-              fu_op   = uop_types::FU_OP_FLHI;
-              rd_type = ooo_types::PREG_TYPE_FLOAT;
-              hc_sel  = uop_types::HC_RS1;
-              hc_idx  = raw[10:5];
             end
             4'b110_0: begin  // fmul1 rd(F), rs1(F), rs2(F), flag1
               route    = uop_types::ROUTE_FMUL;

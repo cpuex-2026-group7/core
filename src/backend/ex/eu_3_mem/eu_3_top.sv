@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-module eu_1_top
+module eu_3_top
   import types::*;
   import ooo_types::*;
   import uop_types::*;
@@ -39,10 +39,11 @@ module eu_1_top
   addr_t fu_0_addr;
   word_t fu_0_data;
 
-  eu_1_fu_0_top u_fu_0 (
+  eu_3_fu_0_top u_fu_0 (
     .clk(clk),
     .rs1_val(rr_ex.common.rs1_val),
     .rs2_val(rr_ex.common.rs2_val),
+    .fu_op(rr_ex.payload.fu_op),
     .imm(imm),
     .addr(fu_0_addr),
     .data(fu_0_data)
@@ -65,14 +66,14 @@ module eu_1_top
   assign ex_lsu.ldq_idx    = n_meta.ldq_idx;
   assign ex_lsu.stq_idx    = n_meta.stq_idx;
 
-  // meta_ffの更新
   always_ff @(posedge clk) begin
-    meta_ff.valid      <= !rst & rr_ex.common.valid;
+    meta_ff.valid      <= rr_ex.common.valid;
     meta_ff.issue_part <= rr_ex.issue_part;
     meta_ff.is_store   <= rr_ex.payload.is_store;
     meta_ff.brmask     <= rr_ex.common.brmask;
     meta_ff.ldq_idx    <= rr_ex.payload.ldq_idx;
     meta_ff.stq_idx    <= rr_ex.payload.stq_idx;
+    if (rst) meta_ff.valid <= 1'b0;
   end
 
 endmodule
