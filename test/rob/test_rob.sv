@@ -227,14 +227,16 @@ module test_rob;
       input brmask_t brmask = '0
   );
     disp_uop_t u;
-    u            = '0;
-    u.pc         = pc;
-    u.predict_pc = pred_taken ? (pc + pc_t'(16'h0010)) : (pc + pc_t'(1));
-    u.rd         = PREG_NONE;
-    u.brmask     = brmask;
-    u.dest_eu    = EU_I;
-    u.dest_fu    = FU_IBR;
-    u.fu_op      = 4'b1100;  // beq
+    u                = '0;
+    u.pc             = pc;
+    u.predict_pc     = pred_taken ? (pc + pc_t'(16'h0010)) : (pc + pc_t'(1));
+    u.rd             = PREG_NONE;
+    u.brmask         = brmask;
+    u.dest_eu        = EU_I;
+    u.dest_fu        = FU_IBR;
+    u.fu_op          = FU_OP_BEQ;
+    u.is_branch      = 1'b1;
+    u.is_cond_branch = 1'b1;
     return u;
   endfunction
 
@@ -244,14 +246,16 @@ module test_rob;
       input brmask_t brmask = '0
   );
     disp_uop_t u;
-    u            = '0;
-    u.pc         = pc;
-    u.predict_pc = pred_taken ? (pc + pc_t'(16'h0020)) : (pc + pc_t'(1));
-    u.rd         = PREG_NONE;
-    u.brmask     = brmask;
-    u.dest_eu    = EU_F_1;
-    u.dest_fu    = FU_FBR;
-    u.fu_op      = 4'b1100;  // fbeq
+    u                = '0;
+    u.pc             = pc;
+    u.predict_pc     = pred_taken ? (pc + pc_t'(16'h0020)) : (pc + pc_t'(1));
+    u.rd             = PREG_NONE;
+    u.brmask         = brmask;
+    u.dest_eu        = EU_F_1;
+    u.dest_fu        = FU_FBR;
+    u.fu_op          = FU_OP_FBEQ;
+    u.is_branch      = 1'b1;
+    u.is_cond_branch = 1'b1;
     return u;
   endfunction
 
@@ -261,14 +265,16 @@ module test_rob;
       input brmask_t brmask = '0
   );
     disp_uop_t u;
-    u            = '0;
-    u.pc         = pc;
-    u.predict_pc = pc + pc_t'(16'h0030);
-    u.rd         = rd;
-    u.brmask     = brmask;
-    u.dest_eu    = EU_I;
-    u.dest_fu    = FU_IBR;
-    u.fu_op      = 4'b1000;  // jalr (fu_op[3]=1, fu_op[3:2]=10)
+    u                = '0;
+    u.pc             = pc;
+    u.predict_pc     = pc + pc_t'(16'h0030);
+    u.rd             = rd;
+    u.brmask         = brmask;
+    u.dest_eu        = EU_I;
+    u.dest_fu        = FU_IBR;
+    u.fu_op          = FU_OP_JALR;
+    u.is_branch      = 1'b1;
+    u.is_cond_branch = 1'b0;
     return u;
   endfunction
 
@@ -278,14 +284,16 @@ module test_rob;
       input brmask_t brmask = '0
   );
     disp_uop_t u;
-    u            = '0;
-    u.pc         = pc;
-    u.predict_pc = pc + pc_t'(16'h0040);
-    u.rd         = rd;
-    u.brmask     = brmask;
-    u.dest_eu    = EU_I;
-    u.dest_fu    = FU_IBR;
-    u.fu_op      = 4'b0100;  // jal (fu_op[3]=0)
+    u                = '0;
+    u.pc             = pc;
+    u.predict_pc     = pc + pc_t'(16'h0040);
+    u.rd             = rd;
+    u.brmask         = brmask;
+    u.dest_eu        = EU_I;
+    u.dest_fu        = FU_IBR;
+    u.fu_op          = FU_OP_JAL;
+    u.is_branch      = 1'b0;
+    u.is_cond_branch = 1'b0;
     return u;
   endfunction
 

@@ -280,7 +280,6 @@ module rename_top #(
 
   always_comb begin : calc_disp_lsu
     for (int i = 0; i < DISPATCH_W; i++) begin
-      logic is_br;
       ooo_types::rob_idx_t lane_rob_idx;
       lane_rob_idx = '{row: rob_tail, bank: ROB_BANK_W'(i)};
 
@@ -292,37 +291,37 @@ module rename_top #(
       disp_st[i].valid = disp_valid_mem[i] && dec_uop_after_FF[i].is_store;
       disp_st[i].rob_idx = lane_rob_idx;
 
-      // brtag を持つ分岐 (beq..bge, jalr, fbeq..fbge) を LSU へ通知して tail snapshot を取る
-      is_br = ((dec_uop_after_FF[i].dest_eu == uop_types::EU_I) &&
-               (dec_uop_after_FF[i].dest_fu == uop_types::FU_IBR) &&
-               dec_uop_after_FF[i].fu_op[3]) ||
-              ((dec_uop_after_FF[i].dest_eu == uop_types::EU_F_1) &&
-               (dec_uop_after_FF[i].dest_fu == uop_types::FU_FBR));
-      disp_br_valid[i] = disp_valid[i] && is_br;
+      // brtag を持つ分岐 (beq1..bge2, jalr, fbeq1..fbge2) を LSU へ通知して tail snapshot を取る
+      disp_br_valid[i] = disp_valid[i] && dec_uop_after_FF[i].is_branch;
       disp_br_tag[i] = dec_uop_after_FF[i].br_tag;
     end
   end
 
   always_comb begin : assign_disp_uop
     for (int i = 0; i < DISPATCH_W; i++) begin
-      disp_uops[i]            = '0;
-      disp_uops[i].rd         = rename_pipeline_reg[i].rd;
-      disp_uops[i].rs1        = rename_pipeline_reg[i].rs1;
-      disp_uops[i].rs2        = rename_pipeline_reg[i].rs2;
-      disp_uops[i].pc         = dec_uop_after_FF[i].pc;
-      disp_uops[i].predict_pc = dec_uop_after_FF[i].predict_pc;
-      disp_uops[i].ftq_idx    = dec_uop_after_FF[i].ftq_idx;
-      disp_uops[i].rob_idx    = '{row: rob_tail, bank: ROB_BANK_W'(i)};
-      disp_uops[i].brmask     = dec_uop_after_FF[i].brmask;
-      disp_uops[i].br_tag     = dec_uop_after_FF[i].br_tag;
-      disp_uops[i].imm_type   = dec_uop_after_FF[i].imm_type;
-      disp_uops[i].imm        = dec_uop_after_FF[i].imm;
-      disp_uops[i].is_store   = dec_uop_after_FF[i].is_store;
-      disp_uops[i].dest_eu    = dec_uop_after_FF[i].dest_eu;
-      disp_uops[i].dest_fu    = dec_uop_after_FF[i].dest_fu;
-      disp_uops[i].fu_op      = dec_uop_after_FF[i].fu_op;
-      disp_uops[i].ldq_idx    = disp_ldq_idx[i];
-      disp_uops[i].stq_idx    = disp_stq_idx[i];
+      disp_uops[i]                = '0;
+      disp_uops[i].rd             = rename_pipeline_reg[i].rd;
+      disp_uops[i].rs1            = rename_pipeline_reg[i].rs1;
+      disp_uops[i].rs2            = rename_pipeline_reg[i].rs2;
+      disp_uops[i].pc             = dec_uop_after_FF[i].pc;
+      disp_uops[i].predict_pc     = dec_uop_after_FF[i].predict_pc;
+      disp_uops[i].ftq_idx        = dec_uop_after_FF[i].ftq_idx;
+      disp_uops[i].rob_idx        = '{row: rob_tail, bank: ROB_BANK_W'(i)};
+      disp_uops[i].brmask         = dec_uop_after_FF[i].brmask;
+      disp_uops[i].br_tag         = dec_uop_after_FF[i].br_tag;
+      disp_uops[i].imm            = dec_uop_after_FF[i].imm;
+      disp_uops[i].hc_sel         = dec_uop_after_FF[i].hc_sel;
+      disp_uops[i].hc_idx         = dec_uop_after_FF[i].hc_idx;
+      disp_uops[i].flag1          = dec_uop_after_FF[i].flag1;
+      disp_uops[i].flag2          = dec_uop_after_FF[i].flag2;
+      disp_uops[i].is_branch      = dec_uop_after_FF[i].is_branch;
+      disp_uops[i].is_cond_branch = dec_uop_after_FF[i].is_cond_branch;
+      disp_uops[i].is_store       = dec_uop_after_FF[i].is_store;
+      disp_uops[i].dest_eu        = dec_uop_after_FF[i].dest_eu;
+      disp_uops[i].dest_fu        = dec_uop_after_FF[i].dest_fu;
+      disp_uops[i].fu_op          = dec_uop_after_FF[i].fu_op;
+      disp_uops[i].ldq_idx        = disp_ldq_idx[i];
+      disp_uops[i].stq_idx        = disp_stq_idx[i];
     end
     for (int i = 0; i < DISPATCH_W_I; i++) begin
       disp_uop_i[i] = disp_uops[i];

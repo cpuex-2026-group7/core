@@ -16,6 +16,60 @@ module test_br_decoder;
       .brdec_resp(brdec_resp)
   );
 
+  // ISA v3.0 instruction encoders
+  function automatic types::word_t enc_ibr1(
+      input logic [1:0] cond,
+      input logic [4:0] rs1,
+      input logic [4:0] rs2,
+      input logic signed [14:0] ofs
+  );
+    return {4'b0_00_1, cond, 1'b0, ofs[14:6], rs2, ofs[5], rs1, ofs[4:0]};
+  endfunction
+
+  function automatic types::word_t enc_ibr2(
+      input logic [1:0] cond,
+      input logic [4:0] rs1,
+      input logic [5:0] hc,
+      input logic signed [13:0] ofs
+  );
+    return {4'b0_00_1, cond, 1'b1, ofs[13:6], hc, ofs[5], rs1, ofs[4:0]};
+  endfunction
+
+  function automatic types::word_t enc_fbr1(
+      input logic [1:0] cond,
+      input logic [4:0] rs1,
+      input logic [4:0] rs2,
+      input logic [1:0] flag1,
+      input logic signed [13:0] ofs
+  );
+    return {3'b0_11, cond, 1'b0, ofs[13:7], flag1, ofs[6], rs2, ofs[5], rs1, ofs[4:0]};
+  endfunction
+
+  function automatic types::word_t enc_fbr2(
+      input logic [1:0] cond,
+      input logic [4:0] rs1,
+      input logic [5:0] hc,
+      input logic [1:0] flag1,
+      input logic signed [12:0] ofs
+  );
+    return {3'b0_11, cond, 1'b1, ofs[12:6], flag1, hc, ofs[5], rs1, ofs[4:0]};
+  endfunction
+
+  function automatic types::word_t enc_jal(
+      input logic [4:0] rd,
+      input logic signed [15:0] ofs
+  );
+    return {6'b1_00_101, ofs, 5'd0, rd};
+  endfunction
+
+  function automatic types::word_t enc_jalr(
+      input logic [4:0] rd,
+      input logic [4:0] rs1,
+      input logic signed [15:0] ofs
+  );
+    return {6'b1_00_100, ofs, rs1, rd};
+  endfunction
+
   task automatic check_lane(
       input int lane,
       input types::word_t bits_value,
@@ -58,62 +112,91 @@ module test_br_decoder;
     end
 
     for (int lane = 0; lane < FETCH_W; lane++) begin
-      // Conditional branch immediates combine rd[4:0] and rest[9:0] (15-bit signed).
-      for (int id = 0; id < 4; id++) begin
-        check_lane(lane, {5'b00011, 2'(id), 5'd1, 5'd31, 5'd31, 10'd0},
+      // 1. Int conditional branches (beq1..bge1: 15-bit signed ofs)
+      for (int cond = 0; cond < 4; cond++) begin
+        check_lane(lane, enc_ibr1(2'(cond), 5'd31, 5'd31, 15'sd1024),
                    16'h1000, frontend_pkg::BR_BRANCH, 16'h1400, 1'b0, 1'b0);
-        check_lane(lane, {5'b00011, 2'(id), 5'd16, 5'd31, 5'd31, 10'd0},
+        check_lane(lane, enc_ibr1(2'(cond), 5'd31, 5'd31, -15'sd16384),
                    16'h1000, frontend_pkg::BR_BRANCH, 16'hd000, 1'b0, 1'b0);
-        check_lane(lane, {5'b00011, 2'(id), 5'd31, 5'd0, 5'd0, 10'd1023},
+        check_lane(lane, enc_ibr1(2'(cond), 5'd2, 5'd2, -15'sd1),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h0fff, 1'b0, 1'b0);
+        check_lane(lane, enc_ibr1(2'(cond), 5'd1, 5'd2, 15'sd33),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1021, 1'b0, 1'b0);  // ofs[5]=1, ofs[0]=1
+      end
+
+      // 2. Int conditional branches with hc (beq2..bge2: 14-bit signed ofs, hc in [16:11])
+      for (int cond = 0; cond < 4; cond++) begin
+        check_lane(lane, enc_ibr2(2'(cond), 5'd2, 6'b111111, 14'sd1024),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1400, 1'b0, 1'b0);
+        check_lane(lane, enc_ibr2(2'(cond), 5'd2, 6'b101010, -14'sd8192),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'hf000, 1'b0, 1'b0);
+        check_lane(lane, enc_ibr2(2'(cond), 5'd2, 6'b111111, -14'sd1),
                    16'h1000, frontend_pkg::BR_BRANCH, 16'h0fff, 1'b0, 1'b0);
       end
 
-      // JAL immediates combine rs1, rs2 and rest (20-bit signed truncated to 16-bit pc_t).
-      check_lane(lane, {5'b00101, 2'b00, 5'd0, 20'h00010},
+      // 3. FP conditional branches (fbeq1..fbge1: 14-bit signed ofs, flag1 in [18:17])
+      for (int cond = 0; cond < 4; cond++) begin
+        check_lane(lane, enc_fbr1(2'(cond), 5'd31, 5'd31, 2'b11, 14'sd1024),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1400, 1'b0, 1'b0);
+        check_lane(lane, enc_fbr1(2'(cond), 5'd31, 5'd31, 2'b10, 14'sd97),  // ofs[6]=1, ofs[5]=1, ofs[0]=1
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1061, 1'b0, 1'b0);
+        check_lane(lane, enc_fbr1(2'(cond), 5'd2, 5'd2, 2'b01, -14'sd8192),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'hf000, 1'b0, 1'b0);
+        check_lane(lane, enc_fbr1(2'(cond), 5'd0, 5'd0, 2'b11, -14'sd1),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h0fff, 1'b0, 1'b0);
+      end
+
+      // 4. FP conditional branches with hc (fbeq2..fbge2: 13-bit signed ofs, flag1 + hc)
+      for (int cond = 0; cond < 4; cond++) begin
+        check_lane(lane, enc_fbr2(2'(cond), 5'd2, 6'b111111, 2'b11, 13'sd1024),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1400, 1'b0, 1'b0);
+        check_lane(lane, enc_fbr2(2'(cond), 5'd2, 6'b101010, 2'b01, -13'sd4096),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h0000, 1'b0, 1'b0);
+        check_lane(lane, enc_fbr2(2'(cond), 5'd2, 6'b111111, 2'b10, -13'sd1),
+                   16'h1000, frontend_pkg::BR_BRANCH, 16'h0fff, 1'b0, 1'b0);
+      end
+
+      // 5. JAL (16-bit signed ofs = [25:10], rd = [4:0])
+      check_lane(lane, enc_jal(5'd0, 16'sd16),
                  16'h1000, frontend_pkg::BR_JAL, 16'h1010, 1'b0, 1'b0);
-      check_lane(lane, {5'b00101, 2'b00, 5'd1, 20'h00010},
+      check_lane(lane, enc_jal(5'd1, 16'sd16),
                  16'h1000, frontend_pkg::BR_JAL, 16'h1010, 1'b0, 1'b0);  // x1=sp is not RA
-      check_lane(lane, {5'b00101, 2'b00, 5'd2, 20'hfffff},
+      check_lane(lane, enc_jal(5'd2, -16'sd1),
                  16'h0000, frontend_pkg::BR_JAL, 16'hffff, 1'b1, 1'b0);  // x2=ra -> call
 
-      // JALR: only id=00 is BR_JALR; id!=00 (ADDI/LW) must NOT set call/ret.
-      check_lane(lane, {5'b00110, 2'b00, 5'd2, 5'd3, 15'd0},
+      // 6. JALR (rd = [4:0], rs1 = [9:5])
+      check_lane(lane, enc_jalr(5'd2, 5'd3, 16'sd0),
                  16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b1, 1'b0);
-      check_lane(lane, {5'b00110, 2'b00, 5'd0, 5'd2, 15'd0},
+      check_lane(lane, enc_jalr(5'd0, 5'd2, 16'sd0),
                  16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b0, 1'b1);
-      check_lane(lane, {5'b00110, 2'b00, 5'd2, 5'd2, 15'd0},
+      check_lane(lane, enc_jalr(5'd2, 5'd2, 16'sd0),
                  16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b1, 1'b0);
-      check_lane(lane, {5'b00110, 2'b00, 5'd1, 5'd3, 15'd0},
+      check_lane(lane, enc_jalr(5'd1, 5'd3, 16'sd0),
                  16'h1000, frontend_pkg::BR_JALR, 16'h1001, 1'b0, 1'b0);
 
-      for (int id = 1; id < 4; id++) begin
-        check_lane(lane, {5'b00110, 2'(id), 5'd2, 5'd3, 15'd0},
-                   16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
-        check_lane(lane, {5'b00110, 2'(id), 5'd0, 5'd2, 15'd0},
-                   16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
+      // 7. Non-branch instructions in GRP_I_II with rd=ra / rs1=ra must NOT trigger call/ret
+      for (int id3 = 0; id3 < 8; id3++) begin
+        if (id3 != 4 && id3 != 5) begin
+          check_lane(lane, {3'b1_00, 3'(id3), 16'h0000, 5'd2, 5'd2},
+                     16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
+          check_lane(lane, {3'b1_00, 3'(id3), 16'h0000, 5'd2, 5'd0},
+                     16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
+        end
       end
 
-      // FP conditional branches (fbeq/fbne/fblt/fbge: 5'b1_00_11, IMM_D).
-      for (int id = 0; id < 4; id++) begin
-        check_lane(lane, {5'b10011, 2'(id), 5'd1, 5'd31, 5'd31, 10'd0},
-                   16'h1000, frontend_pkg::BR_BRANCH, 16'h1400, 1'b0, 1'b0);
-        check_lane(lane, {5'b10011, 2'(id), 5'd16, 5'd31, 5'd31, 10'd0},
-                   16'h1000, frontend_pkg::BR_BRANCH, 16'hd000, 1'b0, 1'b0);
-        check_lane(lane, {5'b10011, 2'(id), 5'd31, 5'd0, 5'd0, 10'd1023},
-                   16'h1000, frontend_pkg::BR_BRANCH, 16'h0fff, 1'b0, 1'b0);
-      end
-
-      // Non-branches (nop, FPU arith, halt).
-      check_lane(lane, 32'h0, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
-      check_lane(lane, {7'b1_10_11_00, 25'b0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
-      check_lane(lane, {7'b1_11_11_11, 25'b0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);
+      // 8. Other non-branches (halt, nop, sw, fsw, fadd1)
+      check_lane(lane, 32'h0000_0000, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);  // halt
+      check_lane(lane, 32'h2000_0000, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);  // nop
+      check_lane(lane, {7'b0_00_001_0, 25'd0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);  // sw
+      check_lane(lane, {4'b0_10_0, 28'd0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);  // fsw
+      check_lane(lane, {7'b1_11_000_0, 25'd0}, 16'h1000, frontend_pkg::BR_NONE, 16'h1001, 1'b0, 1'b0);  // fadd1
     end
 
     // Simultaneous decode across both lanes (when FETCH_W >= 2).
     if (FETCH_W >= 2) begin
-      instr[0]     = isa::instr_t'({5'b00101, 2'b00, 5'd2, 20'd16});  // JAL call (+16, rd=x2=ra)
+      instr[0]     = isa::instr_t'(enc_jal(5'd2, 16'sd16));       // JAL call (+16, rd=x2=ra)
       pcs[0]       = 16'h0100;
-      instr[LANE1] = isa::instr_t'({5'b00110, 2'b00, 5'd0, 5'd2, 15'd0});  // JALR ret (rs1=x2=ra)
+      instr[LANE1] = isa::instr_t'(enc_jalr(5'd0, 5'd2, 16'sd0)); // JALR ret (rs1=x2=ra)
       pcs[LANE1]   = 16'h0101;
       #1;
       if (brdec_resp.branch_types[0] !== frontend_pkg::BR_JAL ||
