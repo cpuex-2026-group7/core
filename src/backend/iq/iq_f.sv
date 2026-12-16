@@ -53,9 +53,12 @@ module iq_f
       disp_entry[i].brmask = disp_uop[i].brmask;
 
       disp_payload[i] = f_payload_t'{
-        imm_type: disp_uop[i].imm_type,
         fu_op: disp_uop[i].fu_op,
         imm: disp_uop[i].imm,
+        hc_sel: disp_uop[i].hc_sel,
+        hc_idx: disp_uop[i].hc_idx,
+        flag1: disp_uop[i].flag1,
+        flag2: disp_uop[i].flag2,
         pc: disp_uop[i].pc,
         predict_pc: disp_uop[i].predict_pc,
         ftq_idx: disp_uop[i].ftq_idx,

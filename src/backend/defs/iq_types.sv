@@ -32,9 +32,10 @@ package iq_types;
   } wrapper_ff_t;
 
   typedef struct packed {
-    imm_t     imm_type;
     fu_op_t   fu_op;
     imm_raw_t imm;
+    hc_sel_t  hc_sel;
+    hc_idx_t  hc_idx;
     pc_t      pc;
     pc_t      predict_pc;
     ftq_idx_t ftq_idx;
@@ -43,7 +44,7 @@ package iq_types;
   } i_payload_t;
 
   typedef struct packed {
-    imm_t     imm_type;
+    fu_op_t   fu_op;
     logic     is_store;
     imm_raw_t imm;
     rob_idx_t rob_idx;
@@ -52,14 +53,17 @@ package iq_types;
   } mem_payload_t;
 
   typedef struct packed {
-    imm_t     imm_type;
-    fu_op_t   fu_op;
-    imm_raw_t imm;
-    pc_t      pc;
-    pc_t      predict_pc;
-    ftq_idx_t ftq_idx;
-    rob_idx_t rob_idx;
-    br_tag_t  br_tag;
+    fu_op_t    fu_op;
+    imm_raw_t  imm;
+    hc_sel_t   hc_sel;
+    hc_idx_t   hc_idx;
+    fpu_flag_t flag1;
+    fpu_flag_t flag2;
+    pc_t       pc;
+    pc_t       predict_pc;
+    ftq_idx_t  ftq_idx;
+    rob_idx_t  rob_idx;
+    br_tag_t   br_tag;
   } f_payload_t;
 
   // IQとRRの間のFF

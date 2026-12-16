@@ -36,12 +36,8 @@ module ex_top
   br_result_t br_result[BR_EU_NUM];
 
   // extend
-  function automatic word_t extend_imm(input imm_t imm_type, input imm_raw_t imm);
-    case (imm_type)
-      IMM_A:   return {imm[19:0], 12'b0};
-      IMM_B:   return {{12{imm[19]}}, imm[19:0]};
-      default: return {{17{imm[14]}}, imm[14:0]};  // C, D
-    endcase
+  function automatic word_t extend_imm(input imm_raw_t imm);
+    return {{14{imm[17]}}, imm};
   endfunction
 
   eu_0_top u_eu_0_top (
@@ -49,7 +45,7 @@ module ex_top
     .rst(rst),
     .flush(flush),
     .rr_ex(rr_ex_i[0]),
-    .imm(extend_imm(rr_ex_i[0].payload.imm_type, rr_ex_i[0].payload.imm)),
+    .imm(extend_imm(rr_ex_i[0].payload.imm)),
     .br_update_ff(br_update_ff),
     .to_wb_int(wb_i_int[0]),
     .br_result(br_result[0])
@@ -60,7 +56,7 @@ module ex_top
     .rst(rst),
     .flush(flush),
     .rr_ex(rr_ex_mem[0]),
-    .imm(extend_imm(rr_ex_mem[0].payload.imm_type, rr_ex_mem[0].payload.imm)),
+    .imm(extend_imm(rr_ex_mem[0].payload.imm)),
     .br_update_ff(br_update_ff),
     .ex_lsu(ex_lsu[0])
   );
@@ -70,7 +66,7 @@ module ex_top
     .rst(rst),
     .flush(flush),
     .rr_ex(rr_ex_f[0]),
-    .imm(extend_imm(rr_ex_f[0].payload.imm_type, rr_ex_f[0].payload.imm)),
+    .imm(extend_imm(rr_ex_f[0].payload.imm)),
     .br_update_ff(br_update_ff),
     .to_wb_float(wb_f_float[0]),
     .to_wb_int(wb_f_int),

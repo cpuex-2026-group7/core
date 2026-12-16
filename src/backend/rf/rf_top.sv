@@ -41,7 +41,12 @@ module rf_top
   output complete_t complete_idx[COMPLETE_EU_W],
 
   // ex_topのFFから
-  input wire br_update_t br_update_ff
+  input wire br_update_t br_update_ff,
+
+  // from loader
+  input logic  boot_imem_we,
+  input addr_t boot_imem_addr,
+  input word_t boot_imem_wdata
 );
 
   localparam int ENTRY_WIDTH_INT = 32;
@@ -71,7 +76,47 @@ module rf_top
     wb_float[2] = type_check(wb_f_float[1], PREG_TYPE_FLOAT);
   end
 
-  word_t r_data_int[R_INT];
+  localparam int HC_SIZE = 64;
+  localparam int HC_R_INT = 1;
+  localparam int HC_R_FLOAT = 3;
+
+  logic hc_we_int;
+  logic hc_we_float;
+  word_t hc_int[HC_R_INT];
+  word_t hc_float[HC_R_FLOAT];
+
+  assign hc_we_int   = boot_imem_we && boot_imem_addr[31:6] == 26'h0;
+  assign hc_we_float = boot_imem_we && boot_imem_addr[31:6] == 26'h1;
+
+  multi_port_ram #(
+    .SIZE(HC_SIZE),
+    .ENTRY_WIDTH(ENTRY_WIDTH_INT),
+    .R(HC_R_INT),
+    .W(1)
+  ) u_hc_int (
+    .clk(clk),
+    .w_en('{hc_we_int}),
+    .w_addr('{boot_imem_addr[5:0]}),
+    .w_data('{boot_imem_wdata}),
+    .r_addr('{rr_payload_i_ff[0].hc_idx}),
+    .r_data(hc_int)
+  );
+
+  multi_port_ram #(
+    .SIZE(HC_SIZE),
+    .ENTRY_WIDTH(ENTRY_WIDTH_FLOAT),
+    .R(HC_R_FLOAT),
+    .W(1)
+  ) u_hc_float (
+    .clk(clk),
+    .w_en('{hc_we_float}),
+    .w_addr('{boot_imem_addr[5:0]}),
+    .w_data('{boot_imem_wdata}),
+    .r_addr('{rr_payload_f_ff[0].hc_idx, rr_payload_f_ff[1].hc_idx, rr_payload_f_ff[1].hc_idx}),
+    .r_data(hc_float)
+  );
+
+  word_t rf_i[R_INT];
   // INT
   multi_port_ram #(
     .SIZE(PREG_NUM_INT),
@@ -84,10 +129,10 @@ module rf_top
     .w_addr('{wb_int[0].rd.idx, wb_int[1].rd.idx, wb_int[2].rd.idx}),
     .w_data('{wb_int[0].value, wb_int[1].value, wb_int[2].value}),
     .r_addr('{rr_i_ff[0].rs1.idx, rr_i_ff[0].rs2.idx, rr_mem_ff[0].rs1.idx, rr_mem_ff[0].rs2.idx, rr_f_ff[1].rs1.idx}),
-    .r_data(r_data_int)
+    .r_data(rf_i)
   );
 
-  word_t r_data_float[R_FLOAT];
+  word_t rf_f[R_FLOAT];
   // FLOAT
   multi_port_ram #(
     .SIZE(PREG_NUM_FLOAT),
@@ -100,7 +145,7 @@ module rf_top
     .w_addr('{wb_float[0].rd.idx, wb_float[1].rd.idx, wb_float[2].rd.idx}),
     .w_data('{wb_float[0].value, wb_float[1].value, wb_float[2].value}),
     .r_addr('{rr_mem_ff[0].rs2.idx, rr_f_ff[0].rs1.idx, rr_f_ff[0].rs2.idx, rr_f_ff[1].rs1.idx, rr_f_ff[1].rs2.idx}),
-    .r_data(r_data_float)
+    .r_data(rf_f)
   );
 
   // WBからのバイパス
@@ -145,8 +190,9 @@ module rf_top
     rr_ex_i[0].common.rd = rr_i_ff[0].rd;
     rr_ex_i[0].common.rs1 = rr_i_ff[0].rs1;
     rr_ex_i[0].common.rs2 = rr_i_ff[0].rs2;
-    rr_ex_i[0].common.rs1_val = get_val_int(rr_i_ff[0].rs1, r_data_int[0], wb_int);
-    rr_ex_i[0].common.rs2_val = get_val_int(rr_i_ff[0].rs2, r_data_int[1], wb_int);
+    rr_ex_i[0].common.rs1_val = get_val_int(rr_i_ff[0].rs1, rf_i[0], wb_int);
+    rr_ex_i[0].common.rs2_val = rr_payload_i_ff[0].hc_sel == HC_RS2 ? hc_int[0] :
+      get_val_int(rr_i_ff[0].rs2, rf_i[1], wb_int);
     rr_ex_i[0].common.dest_fu = rr_i_ff[0].dest_fu;
     rr_ex_i[0].common.brmask = apply_br_resolve(rr_i_ff[0].brmask, br_update_ff);
     rr_ex_i[0].payload = rr_payload_i_ff[0];
@@ -156,9 +202,8 @@ module rf_top
     rr_ex_mem[0].common.rd = rr_mem_ff[0].rd;
     rr_ex_mem[0].common.rs1 = rr_mem_ff[0].rs1;
     rr_ex_mem[0].common.rs2 = rr_mem_ff[0].rs2;
-    rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, r_data_int[2], wb_int);
-    rr_ex_mem[0].common.rs2_val =
-      get_val_int_or_float(rr_mem_ff[0].rs2, r_data_int[3], r_data_float[0], wb_int, wb_float);
+    rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, rf_i[2], wb_int);
+    rr_ex_mem[0].common.rs2_val = get_val_int_or_float(rr_mem_ff[0].rs2, rf_i[3], rf_f[0], wb_int, wb_float);
     rr_ex_mem[0].common.dest_fu = rr_mem_ff[0].dest_fu;
     rr_ex_mem[0].common.brmask = apply_br_resolve(rr_mem_ff[0].brmask, br_update_ff);
     rr_ex_mem[0].payload = rr_payload_mem_ff[0];
@@ -169,8 +214,9 @@ module rf_top
     rr_ex_f[0].common.rd = rr_f_ff[0].rd;
     rr_ex_f[0].common.rs1 = rr_f_ff[0].rs1;
     rr_ex_f[0].common.rs2 = rr_f_ff[0].rs2;
-    rr_ex_f[0].common.rs1_val = get_val_float(rr_f_ff[0].rs1, r_data_float[1], wb_float);
-    rr_ex_f[0].common.rs2_val = get_val_float(rr_f_ff[0].rs2, r_data_float[2], wb_float);
+    rr_ex_f[0].common.rs1_val = get_val_float(rr_f_ff[0].rs1, rf_f[1], wb_float);
+    rr_ex_f[0].common.rs2_val = rr_payload_f_ff[0].hc_sel == HC_RS2 ? hc_float[0] :
+      get_val_float(rr_f_ff[0].rs2, rf_f[2], wb_float);
     rr_ex_f[0].common.dest_fu = rr_f_ff[0].dest_fu;
     rr_ex_f[0].common.brmask = apply_br_resolve(rr_f_ff[0].brmask, br_update_ff);
     rr_ex_f[0].payload = rr_payload_f_ff[0];
@@ -180,8 +226,10 @@ module rf_top
     rr_ex_f[1].common.rd = rr_f_ff[1].rd;
     rr_ex_f[1].common.rs1 = rr_f_ff[1].rs1;
     rr_ex_f[1].common.rs2 = rr_f_ff[1].rs2;
-    rr_ex_f[1].common.rs1_val = get_val_int_or_float(rr_f_ff[1].rs1, r_data_int[4], r_data_float[3], wb_int, wb_float);
-    rr_ex_f[1].common.rs2_val = get_val_float(rr_f_ff[1].rs2, r_data_float[4], wb_float);
+    rr_ex_f[1].common.rs1_val = rr_payload_f_ff[1].hc_sel == HC_RS1 ? hc_float[1] :
+      get_val_int_or_float(rr_f_ff[1].rs1, rf_i[4], rf_f[3], wb_int, wb_float);
+    rr_ex_f[1].common.rs2_val = rr_payload_f_ff[1].hc_sel == HC_RS2 ? hc_float[2] :
+      get_val_float(rr_f_ff[1].rs2, rf_f[4], wb_float);
     rr_ex_f[1].common.dest_fu = rr_f_ff[1].dest_fu;
     rr_ex_f[1].common.brmask = apply_br_resolve(rr_f_ff[1].brmask, br_update_ff);
     rr_ex_f[1].payload = rr_payload_f_ff[1];
