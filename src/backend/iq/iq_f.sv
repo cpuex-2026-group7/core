@@ -101,7 +101,7 @@ module iq_f
     .SIZE(SIZE),
     .DISP_W(DISP_W),
     .ISSUE_W(1),
-    .EU_BASE(EU_F_1),
+    .EU_BASE(EU_F),
     .WAKEUP_DELAY(WAKEUP_DELAY),
     .WAKEUP_W_INT(WAKEUP_W_INT),
     .WAKEUP_W_FLOAT(WAKEUP_W_FLOAT),

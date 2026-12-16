@@ -29,7 +29,7 @@ module eu_0_fu_1_top
     .rs1_val(rs1_val),
     .rs2_val(rs2_val),
     .imm(imm),
-    .aux(!fu_op[2]),
+    .aux(fu_op[1]),
     .result(add_result)
   );
 
@@ -47,10 +47,9 @@ module eu_0_fu_1_top
     .result(sra_result)
   );
 
-  // addi 1001, sra 1011, add 1100, sub 1101
+  // add 000, sub 001, addi 010, sra 011
   always_comb begin
-    if (fu_op_ff[1]) result = sra_result;
-    else if (fu_op_ff[2] & fu_op_ff[0]) result = sub_result;
+    if (fu_op_ff[0]) result = fu_op_ff[1] ? sra_result : sub_result;
     else result = add_result;
   end
 

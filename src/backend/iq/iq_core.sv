@@ -186,7 +186,11 @@ module iq_core
   always_comb begin
     for (int i = 0; i < SIZE; i++) begin
       if (ALLOW_SPLIT_ISSUE) begin
-        part_ready[i] = {pend[i][1] && rs2_ready_ff[i], pend[i][0] && rs1_ready_ff[i]};
+        // pendはまだissueしていない部分
+        // readyは正しい値が読めるかどうか
+        part_ready[i] = {
+          pend[i][1] && rs2_ready_ff[i], pend[i][0] && rs1_ready_ff[i] && (pend[i][1] || rs2_ready_ff[i])
+        };
         ready[i] = |part_ready[i];
       end else begin
         part_ready[i] = 2'b11;

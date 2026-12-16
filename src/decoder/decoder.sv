@@ -167,7 +167,7 @@ module decoder #(
         // 0_11: rdなし, rs1=F, rs2=F (ID=[28:27], hc=[26])
         // -----------------------------------------------------------------
         isa::GRP_NONE_FF: begin
-          route          = uop_types::ROUTE_FBEQ;  // 全浮動分岐とも {EU_F_1, FU_FBR}
+          route          = uop_types::ROUTE_FBEQ;  // 全浮動分岐とも {EU_F, FU_FBR}
           fu_op          = {1'b0, raw[28:27]};
           is_branch      = 1'b1;
           is_cond_branch = 1'b1;

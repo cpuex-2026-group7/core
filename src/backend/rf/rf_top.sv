@@ -15,26 +15,26 @@ module rf_top
   input wire logic flush, // loadの順序違反でflush
 
   // from IQ
-  input wire iq_rr_t rr_i_ff[1],
-  input wire i_payload_t rr_payload_i_ff[1],
+  input wire iq_rr_t rr_i_ff[2],
+  input wire i_payload_t rr_payload_i_ff[2],
+
+  input wire iq_rr_t rr_f_ff[1],
+  input wire f_payload_t rr_payload_f_ff[1],
 
   input wire iq_rr_t rr_mem_ff[1],
   input wire mem_payload_t rr_payload_mem_ff[1],
   input wire logic [1:0] rr_issue_part_mem_ff[1],
 
-  input wire iq_rr_t rr_f_ff[1],
-  input wire f_payload_t rr_payload_f_ff[1],
-
   // to EX
-  output rr_ex_i_t   rr_ex_i  [1],
-  output rr_ex_mem_t rr_ex_mem[1],
+  output rr_ex_i_t   rr_ex_i  [2],
   output rr_ex_f_t   rr_ex_f  [1],
+  output rr_ex_mem_t rr_ex_mem[1],
 
   // WB input
-  input wire ex_wb_t wb_i_int[1],
-  input wire ex_wb_t wb_mem[1],
+  input wire ex_wb_t wb_i_int[2],
   input wire ex_wb_t wb_f_float,
   input wire ex_wb_t wb_f_int,
+  input wire ex_wb_t wb_mem[1],
 
   // FSHORTからのバイパス
   input wire ex_wb_t bypass_f_float,
@@ -46,14 +46,14 @@ module rf_top
   input wire br_update_t br_update_ff,
 
   // from loader
-  input logic  boot_imem_we,
-  input addr_t boot_imem_addr,
-  input word_t boot_imem_wdata
+  input wire logic  boot_imem_we,
+  input wire addr_t boot_imem_addr,
+  input wire word_t boot_imem_wdata
 );
 
   localparam int ENTRY_WIDTH_INT = 32;
-  localparam int R_INT = 5;
-  localparam int W_INT = 3;
+  localparam int R_INT = 7;
+  localparam int W_INT = 4;
 
   localparam int ENTRY_WIDTH_FLOAT = 32;
   localparam int R_FLOAT = 3;
@@ -72,11 +72,12 @@ module rf_top
 
   always_comb begin
     wb_int[0]   = type_check(wb_i_int[0], PREG_TYPE_INT);
-    wb_int[1]   = type_check(wb_mem[0], PREG_TYPE_INT);
+    wb_int[1]   = type_check(wb_i_int[1], PREG_TYPE_INT);
     wb_int[2]   = type_check(wb_f_int, PREG_TYPE_INT);
+    wb_int[3]   = type_check(wb_mem[0], PREG_TYPE_INT);
 
-    wb_float[0] = type_check(wb_mem[0], PREG_TYPE_FLOAT);
-    wb_float[1] = type_check(wb_f_float, PREG_TYPE_FLOAT);
+    wb_float[0] = type_check(wb_f_float, PREG_TYPE_FLOAT);
+    wb_float[1] = type_check(wb_mem[0], PREG_TYPE_FLOAT);
 
     bp_float[0] = wb_float[0];
     bp_float[1] = wb_float[1];
@@ -132,10 +133,20 @@ module rf_top
     .W(W_INT)
   ) u_rf_int (
     .clk(clk),
-    .w_en('{wb_int[0].valid, wb_int[1].valid, wb_int[2].valid}),
-    .w_addr('{wb_int[0].rd.idx, wb_int[1].rd.idx, wb_int[2].rd.idx}),
-    .w_data('{wb_int[0].value, wb_int[1].value, wb_int[2].value}),
-    .r_addr('{rr_i_ff[0].rs1.idx, rr_i_ff[0].rs2.idx, rr_mem_ff[0].rs1.idx, rr_mem_ff[0].rs2.idx, rr_f_ff[0].rs1.idx}),
+    .w_en('{wb_int[0].valid, wb_int[1].valid, wb_int[2].valid, wb_int[3].valid}),
+    .w_addr('{wb_int[0].rd.idx, wb_int[1].rd.idx, wb_int[2].rd.idx, wb_int[3].rd.idx}),
+    .w_data('{wb_int[0].value, wb_int[1].value, wb_int[2].value, wb_int[3].value}),
+    .r_addr(
+    '{
+      rr_i_ff[0].rs1.idx,
+      rr_i_ff[0].rs2.idx,
+      rr_i_ff[1].rs1.idx,
+      rr_i_ff[1].rs2.idx,
+      rr_f_ff[0].rs1.idx,
+      rr_mem_ff[0].rs1.idx,
+      rr_mem_ff[0].rs2.idx
+    }
+    ),
     .r_data(rf_i)
   );
 
@@ -151,7 +162,7 @@ module rf_top
     .w_en('{wb_float[0].valid, wb_float[1].valid}),
     .w_addr('{wb_float[0].rd.idx, wb_float[1].rd.idx}),
     .w_data('{wb_float[0].value, wb_float[1].value}),
-    .r_addr('{rr_mem_ff[0].rs2.idx, rr_f_ff[0].rs1.idx, rr_f_ff[0].rs2.idx}),
+    .r_addr('{rr_f_ff[0].rs1.idx, rr_f_ff[0].rs2.idx, rr_mem_ff[0].rs2.idx}),
     .r_data(rf_f)
   );
 
@@ -192,7 +203,7 @@ module rf_top
   endfunction
 
   always_comb begin
-    // I
+    // I1
     rr_ex_i[0].common.valid = !flush & rr_i_ff[0].valid & !br_kill_check(rr_i_ff[0].brmask, br_update_ff);
     rr_ex_i[0].common.rd = rr_i_ff[0].rd;
     rr_ex_i[0].common.rs1 = rr_i_ff[0].rs1;
@@ -204,17 +215,16 @@ module rf_top
     rr_ex_i[0].common.brmask = apply_br_resolve(rr_i_ff[0].brmask, br_update_ff);
     rr_ex_i[0].payload = rr_payload_i_ff[0];
 
-    // MEM
-    rr_ex_mem[0].common.valid = !flush & rr_mem_ff[0].valid & !br_kill_check(rr_mem_ff[0].brmask, br_update_ff);
-    rr_ex_mem[0].common.rd = rr_mem_ff[0].rd;
-    rr_ex_mem[0].common.rs1 = rr_mem_ff[0].rs1;
-    rr_ex_mem[0].common.rs2 = rr_mem_ff[0].rs2;
-    rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, rf_i[2], wb_int);
-    rr_ex_mem[0].common.rs2_val = get_val_int_or_float(rr_mem_ff[0].rs2, rf_i[3], rf_f[0], wb_int, bp_float);
-    rr_ex_mem[0].common.dest_fu = rr_mem_ff[0].dest_fu;
-    rr_ex_mem[0].common.brmask = apply_br_resolve(rr_mem_ff[0].brmask, br_update_ff);
-    rr_ex_mem[0].payload = rr_payload_mem_ff[0];
-    rr_ex_mem[0].issue_part = rr_issue_part_mem_ff[0];
+    // I2
+    rr_ex_i[1].common.valid = !flush & rr_i_ff[1].valid & !br_kill_check(rr_i_ff[1].brmask, br_update_ff);
+    rr_ex_i[1].common.rd = rr_i_ff[1].rd;
+    rr_ex_i[1].common.rs1 = rr_i_ff[1].rs1;
+    rr_ex_i[1].common.rs2 = rr_i_ff[1].rs2;
+    rr_ex_i[1].common.rs1_val = get_val_int(rr_i_ff[1].rs1, rf_i[2], wb_int);
+    rr_ex_i[1].common.rs2_val = get_val_int(rr_i_ff[1].rs2, rf_i[3], wb_int);
+    rr_ex_i[1].common.dest_fu = rr_i_ff[1].dest_fu;
+    rr_ex_i[1].common.brmask = apply_br_resolve(rr_i_ff[1].brmask, br_update_ff);
+    rr_ex_i[1].payload = rr_payload_i_ff[1];
 
     // F
     rr_ex_f[0].common.valid = !flush & rr_f_ff[0].valid & !br_kill_check(rr_f_ff[0].brmask, br_update_ff);
@@ -222,22 +232,36 @@ module rf_top
     rr_ex_f[0].common.rs1 = rr_f_ff[0].rs1;
     rr_ex_f[0].common.rs2 = rr_f_ff[0].rs2;
     rr_ex_f[0].common.rs1_val = rr_payload_f_ff[0].hc_sel == HC_RS1 ? hc_float[0] :
-      get_val_int_or_float(rr_f_ff[0].rs1, rf_i[4], rf_f[1], wb_int, bp_float);
+      get_val_int_or_float(rr_f_ff[0].rs1, rf_i[4], rf_f[0], wb_int, bp_float);
     rr_ex_f[0].common.rs2_val = rr_payload_f_ff[0].hc_sel == HC_RS2 ? hc_float[0] :
-      get_val_float(rr_f_ff[0].rs2, rf_f[2], bp_float);
+      get_val_float(rr_f_ff[0].rs2, rf_f[1], bp_float);
     rr_ex_f[0].common.dest_fu = rr_f_ff[0].dest_fu;
     rr_ex_f[0].common.brmask = apply_br_resolve(rr_f_ff[0].brmask, br_update_ff);
     rr_ex_f[0].payload = rr_payload_f_ff[0];
+
+    // MEM
+    rr_ex_mem[0].common.valid = !flush & rr_mem_ff[0].valid & !br_kill_check(rr_mem_ff[0].brmask, br_update_ff);
+    rr_ex_mem[0].common.rd = rr_mem_ff[0].rd;
+    rr_ex_mem[0].common.rs1 = rr_mem_ff[0].rs1;
+    rr_ex_mem[0].common.rs2 = rr_mem_ff[0].rs2;
+    rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, rf_i[5], wb_int);
+    rr_ex_mem[0].common.rs2_val = get_val_int_or_float(rr_mem_ff[0].rs2, rf_i[6], rf_f[2], wb_int, bp_float);
+    rr_ex_mem[0].common.dest_fu = rr_mem_ff[0].dest_fu;
+    rr_ex_mem[0].common.brmask = apply_br_resolve(rr_mem_ff[0].brmask, br_update_ff);
+    rr_ex_mem[0].payload = rr_payload_mem_ff[0];
+    rr_ex_mem[0].issue_part = rr_issue_part_mem_ff[0];
   end
 
   always_comb begin
     // EXで分岐ミスkillできていれば復帰より前に書き込まれてok
     complete_idx[0].valid   = wb_i_int[0].valid;
     complete_idx[0].rob_idx = wb_i_int[0].rob_idx;
-    complete_idx[1].valid   = wb_mem[0].valid;  // loadはここ
-    complete_idx[1].rob_idx = wb_mem[0].rob_idx;
+    complete_idx[1].valid   = wb_i_int[1].valid;
+    complete_idx[1].rob_idx = wb_i_int[1].rob_idx;
     complete_idx[2].valid   = wb_f_float.valid;
     complete_idx[2].rob_idx = wb_f_float.rob_idx;
+    complete_idx[3].valid   = wb_mem[0].valid;  // loadはここ
+    complete_idx[3].rob_idx = wb_mem[0].rob_idx;
   end
 
 endmodule

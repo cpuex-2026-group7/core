@@ -19,25 +19,25 @@ package uop_types;
   typedef logic [2:0] dest_eu_t;
   typedef logic [1:0] dest_fu_t;  // EU の中の FU
 
-  localparam int       FU_PER_EU = 1 << $bits(dest_fu_t);
+  localparam int FU_PER_EU = 1 << $bits(dest_fu_t);
 
-  localparam dest_eu_t EU_I      = 3'd0;
-  localparam dest_eu_t EU_MEM    = 3'd1;
-  localparam dest_eu_t EU_F_1    = 3'd2;
-  localparam dest_eu_t EU_NONE   = 3'd7;
+  localparam dest_eu_t EU_I = 3'd0;
+  localparam dest_eu_t EU_F = 3'd2;
+  localparam dest_eu_t EU_MEM = 3'd3;
+  localparam dest_eu_t EU_NONE = 3'd7;
 
   // I
-  localparam dest_fu_t FU_IBR    = 2'd0;                   // beq1..bge2, jal, jalr
-  localparam dest_fu_t FU_IARITH = 2'd1;                   // add, sub, addi, sra
+  localparam dest_fu_t FU_IBR = 2'd0;  // beq1..bge2, jal, jalr
+  localparam dest_fu_t FU_IARITH = 2'd1;  // add, sub, addi, sra
   // MEM
-  localparam dest_fu_t FU_MEM    = 2'd0;                   // lw1/2, flw1/2, sw, fsw
+  localparam dest_fu_t FU_MEM = 2'd0;  // lw1/2, flw1/2, sw, fsw
   // F
-  localparam dest_fu_t FU_FBR    = 2'd0;                   // fbeq1..fbge2
-  localparam dest_fu_t FU_FSHORT = 2'd1;                   // 1サイクル: fmv, fmul1/2
-  localparam dest_fu_t FU_FLONG  = 2'd2;                   // 2サイクル: fadd1/2, fdiv1/2/3, fsqrt, fdsqrt1/2, itof, ftoi
+  localparam dest_fu_t FU_FBR = 2'd0;  // fbeq1..fbge2
+  localparam dest_fu_t FU_FSHORT = 2'd1;  // 1サイクル: fmv, fmul1/2
+  localparam dest_fu_t FU_FLONG = 2'd2;  // 2サイクル: fadd1/2, fdiv1/2/3, fsqrt, fdsqrt1/2, itof, ftoi
   // NONE (IQ に入らず ROB のみ)
-  localparam dest_fu_t FU_NOP    = 2'd0;
-  localparam dest_fu_t FU_HALT   = 2'd1;
+  localparam dest_fu_t FU_NOP = 2'd0;
+  localparam dest_fu_t FU_HALT = 2'd1;
 
   // FU ごとの演算種別 (ISA ビット配置から独立した正規化エンコード、最大 6 種のため 3bit)
   typedef logic [2:0] fu_op_t;
@@ -100,18 +100,18 @@ package uop_types;
   localparam uop_route_t ROUTE_SW     = '{dest_eu: EU_MEM, dest_fu: FU_MEM};
   localparam uop_route_t ROUTE_FSW    = '{dest_eu: EU_MEM, dest_fu: FU_MEM};
   // F
-  localparam uop_route_t ROUTE_FBEQ   = '{dest_eu: EU_F_1, dest_fu: FU_FBR};
-  localparam uop_route_t ROUTE_FBNE   = '{dest_eu: EU_F_1, dest_fu: FU_FBR};
-  localparam uop_route_t ROUTE_FBLT   = '{dest_eu: EU_F_1, dest_fu: FU_FBR};
-  localparam uop_route_t ROUTE_FBGE   = '{dest_eu: EU_F_1, dest_fu: FU_FBR};
-  localparam uop_route_t ROUTE_FMV    = '{dest_eu: EU_F_1, dest_fu: FU_FSHORT};
-  localparam uop_route_t ROUTE_FMUL   = '{dest_eu: EU_F_1, dest_fu: FU_FSHORT};
-  localparam uop_route_t ROUTE_FTOI   = '{dest_eu: EU_F_1, dest_fu: FU_FLONG};
-  localparam uop_route_t ROUTE_ITOF   = '{dest_eu: EU_F_1, dest_fu: FU_FLONG};
-  localparam uop_route_t ROUTE_FADD   = '{dest_eu: EU_F_1, dest_fu: FU_FLONG};
-  localparam uop_route_t ROUTE_FDIV   = '{dest_eu: EU_F_1, dest_fu: FU_FLONG};
-  localparam uop_route_t ROUTE_FSQRT  = '{dest_eu: EU_F_1, dest_fu: FU_FLONG};
-  localparam uop_route_t ROUTE_FDSQRT = '{dest_eu: EU_F_1, dest_fu: FU_FLONG};
+  localparam uop_route_t ROUTE_FBEQ   = '{dest_eu: EU_F, dest_fu: FU_FBR};
+  localparam uop_route_t ROUTE_FBNE   = '{dest_eu: EU_F, dest_fu: FU_FBR};
+  localparam uop_route_t ROUTE_FBLT   = '{dest_eu: EU_F, dest_fu: FU_FBR};
+  localparam uop_route_t ROUTE_FBGE   = '{dest_eu: EU_F, dest_fu: FU_FBR};
+  localparam uop_route_t ROUTE_FMV    = '{dest_eu: EU_F, dest_fu: FU_FSHORT};
+  localparam uop_route_t ROUTE_FMUL   = '{dest_eu: EU_F, dest_fu: FU_FSHORT};
+  localparam uop_route_t ROUTE_FTOI   = '{dest_eu: EU_F, dest_fu: FU_FLONG};
+  localparam uop_route_t ROUTE_ITOF   = '{dest_eu: EU_F, dest_fu: FU_FLONG};
+  localparam uop_route_t ROUTE_FADD   = '{dest_eu: EU_F, dest_fu: FU_FLONG};
+  localparam uop_route_t ROUTE_FDIV   = '{dest_eu: EU_F, dest_fu: FU_FLONG};
+  localparam uop_route_t ROUTE_FSQRT  = '{dest_eu: EU_F, dest_fu: FU_FLONG};
+  localparam uop_route_t ROUTE_FDSQRT = '{dest_eu: EU_F, dest_fu: FU_FLONG};
   // NONE
   localparam uop_route_t ROUTE_NOP    = '{dest_eu: EU_NONE, dest_fu: FU_NOP};
   localparam uop_route_t ROUTE_HALT   = '{dest_eu: EU_NONE, dest_fu: FU_HALT};
