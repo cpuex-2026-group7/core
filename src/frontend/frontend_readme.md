@@ -64,4 +64,4 @@
 - **GShare / GHR**: 条件分岐（`BR_BRANCH`）のみ GHR へ記録・GShare 学習する。`gshare_idx` は FTQ に保存し、commit 時に `ftq_head_dout.bp_data.gshare_idx` から読み出して更新する。
 - **RAS**: `call`（`JAL`/`JALR` で `rd == x1`）で `pcs_F1[i] + 1` を push、`ret`（`JALR` で `rd != x1 && rs1 == x1`）で pop。`br_tag` ごとにフルスタックスナップショットを保持して `ber` 時に復元する。
 - **`br_tag` / `brmask`**: `BR_BRANCH` と `BR_JALR` のみ割当対象（`BR_JAL` は backend で解決しないため割当しない）。空きタグ不足は `brtag_ready = !(|(alive_branch_mask & ~brtag_resp_valid))` で複数分岐同時要求を含めて検出する。
-- **Fetch Queue**: 投入パケットの有効レーンのみを左詰め圧縮して 1 命令単位（個別 `pc`・`ftq_idx` 付き `fetchq_entry_t`）でリングバッファへ格納し、先頭から最大 `DISPATCH_W` 命令を出力する（`free_slots >= FETCH_W` で `ready`、非バイパス）。滞留中・投入・出力エントリの `brmask` へ `br_update.resolve_mask` を適用する。`ber` / `excp` サイクルの旧出力を消費しないよう後段でも `!ber && !excp` を確認すること。
+- **Fetch Queue**: 有効レーンは lane 0 から連続する前提で、 1 命令単位（個別 `pc`・`ftq_idx` 付き `fetchq_entry_t`）でリングバッファへ格納し、先頭から最大 `DISPATCH_W` 命令を出力する（`free_slots >= FETCH_W` で `ready`、非バイパス）。滞留中・投入・出力エントリの `brmask` へ `br_update.resolve_mask` を適用する。`ber` / `excp` サイクルの旧出力を消費しないよう後段でも `!ber && !excp` を確認すること。

@@ -74,23 +74,22 @@ module br_checker (
       assign branch_taken   = valid && do_branch[0];
       assign target_pc      = branch_taken ? predict_pcs[0] : pc_seq;
     end else begin : gen_multi_fetch
-      frontend_pkg::fetch_lane_t bidx;
 
-      always_comb begin : calc_bidx
-        bidx = frontend_pkg::fetch_lane_t'(FETCH_W - 1);
-        for (int i = FETCH_W - 1; i >= 0; i--) begin
-          if (do_branch[i]) bidx = frontend_pkg::fetch_lane_t'(i);
-        end
+      assign instr_valid[0] = valid;
+      for (genvar i = 1; i < FETCH_W; i++) begin : gen_instr_valid
+        assign instr_valid[i] = valid && !(|do_branch[i-1:0]);
       end
 
-      always_comb begin : calc_instr_valid
+      logic [FETCH_W-1:0] first_taken;
+      assign first_taken  = do_branch & instr_valid;
+      assign branch_taken = valid && (|do_branch);
+
+      always_comb begin : calc_target_pc
+        target_pc = branch_taken ? '0 : pc_seq;
         for (int i = 0; i < FETCH_W; i++) begin
-          instr_valid[i] = valid && (frontend_pkg::fetch_lane_t'(i) <= bidx);
+          target_pc |= {$bits(types::pc_t) {first_taken[i]}} & predict_pcs[i];
         end
       end
-
-      assign branch_taken = valid && do_branch[bidx];
-      assign target_pc    = branch_taken ? predict_pcs[bidx] : pc_seq;
     end
   endgenerate
 

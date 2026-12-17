@@ -2,7 +2,7 @@
 `default_nettype none
 
 module fetchq #(
-    parameter int IDX_WIDTH = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
+    parameter int IDX_WIDTH  = frontend_pkg::DEFAULT_FETCHQ_IDX_WIDTH,
     parameter int DISPATCH_W = ooo_types::DISPATCH_W
 ) (
     input wire logic clk,
@@ -13,7 +13,7 @@ module fetchq #(
 
     input wire ooo_types::brmask_t resolve_mask,
 
-    output frontend_pkg::fetchq_entry_t dout [DISPATCH_W],
+    output frontend_pkg::fetchq_entry_t dout[DISPATCH_W],
     input wire logic pop,
 
     output logic ready,
@@ -21,7 +21,6 @@ module fetchq #(
 );
 
   localparam int FETCH_W = frontend_pkg::FETCH_W;
-  localparam int FETCH_IDX_W = (FETCH_W > 1) ? $clog2(FETCH_W) : 1;
   localparam int NENTRY = 2 ** IDX_WIDTH;
   localparam int PTR_W = IDX_WIDTH + 1;
 
@@ -40,49 +39,60 @@ module fetchq #(
     ooo_types::br_tag_t  brtag;
   } payload_t;
 
-  logic data_w_en [BANK_SIZE];
-  logic [ROW_W-1:0] data_w_addr [BANK_SIZE];
-  payload_t data_w_data [BANK_SIZE];
-  logic [ROW_W-1:0] data_r_addr [BANK_SIZE];
-  payload_t data_r_data [BANK_SIZE];
+  logic data_w_en[BANK_SIZE];
+  logic [ROW_W-1:0] data_w_addr[BANK_SIZE];
+  payload_t data_w_data[BANK_SIZE];
+  logic [ROW_W-1:0] data_r_addr[BANK_SIZE];
+  payload_t data_r_data[BANK_SIZE];
 
   generate
     for (genvar i = 0; i < BANK_SIZE; i++) begin : gen_bank
       lutram_1r1w #(
-        .SIZE(LUTRAM_SIZE),
-        .ENTRY_WIDTH($bits(payload_t))
+          .SIZE(LUTRAM_SIZE),
+          .ENTRY_WIDTH($bits(payload_t))
       ) u_lutram_1r1w (
-        .clk(clk),
-        .w_en(data_w_en[i]),
-        .w_addr(data_w_addr[i]),
-        .w_data(data_w_data[i]),
-        .r_addr(data_r_addr[i]),
-        .r_data(data_r_data[i])
+          .clk(clk),
+          .w_en(data_w_en[i]),
+          .w_addr(data_w_addr[i]),
+          .w_data(data_w_data[i]),
+          .r_addr(data_r_addr[i]),
+          .r_data(data_r_data[i])
       );
     end
   endgenerate
 
-  ooo_types::brmask_t brmask_data [NENTRY];
+  ooo_types::brmask_t brmask_data[NENTRY];
 
-  // Compact valid lanes of the incoming fetch packet into contiguous entries.
-  frontend_pkg::fetchq_entry_t compacted[FETCH_W];
+  // br_checker supplies a contiguous valid prefix starting at lane 0.
+  payload_t lane_data[BANK_SIZE];
+  logic [BANK_SIZE-1:0] lane_valid;
   logic [PTR_W-1:0] push_cnt;
 
-  always_comb begin : compact_din
-    push_cnt = '0;
+  assign lane_valid = BANK_SIZE'(din.valid);
+
+  localparam int POPCOUNT_W = $clog2(FETCH_W + 1);
+  function automatic logic [POPCOUNT_W-1:0] popcount_F(input logic [FETCH_W-1:0] x);
+    logic [POPCOUNT_W-1:0] count;
+    count = '0;
     for (int i = 0; i < FETCH_W; i++) begin
-      compacted[i] = '0;
+      count = count + POPCOUNT_W'(x[i]);
     end
-    for (int i = 0; i < FETCH_W; i++) begin
-      if (din.valid[i]) begin
-        compacted[push_cnt[FETCH_IDX_W-1:0]].instr      = din.instr[i];
-        compacted[push_cnt[FETCH_IDX_W-1:0]].pc         = din.pc_head + types::pc_t'(i);
-        compacted[push_cnt[FETCH_IDX_W-1:0]].predict_pc = din.predict_pc[i];
-        compacted[push_cnt[FETCH_IDX_W-1:0]].ftq_idx    = din.ftq_idx;
-        compacted[push_cnt[FETCH_IDX_W-1:0]].brmask     = din.brmask[i] & ~resolve_mask;
-        compacted[push_cnt[FETCH_IDX_W-1:0]].brtag      = din.brtag[i];
-        push_cnt = push_cnt + PTR_W'(1);
-      end
+    return count;
+  endfunction
+
+  assign push_cnt = PTR_W'(popcount_F(din.valid));
+
+  for (genvar i = 0; i < BANK_SIZE; i++) begin : gen_lane_data
+    if (i < FETCH_W) begin : gen_payload
+      assign lane_data[i] = '{
+              instr: din.instr[i],
+              pc: din.pc_head + types::pc_t'(i),
+              predict_pc: din.predict_pc[i],
+              ftq_idx: din.ftq_idx,
+              brtag: din.brtag[i]
+          };
+    end else begin : gen_unused
+      assign lane_data[i] = '0;
     end
   end
 
@@ -97,7 +107,7 @@ module fetchq #(
   assign pop_cnt = (count >= PTR_W'(DISPATCH_W)) ? PTR_W'(DISPATCH_W) : count;
 
   logic do_push;
-  assign do_push = push && ready && (push_cnt != '0);
+  assign do_push = push && ready;
 
   logic do_pop;
   assign do_pop = pop && (pop_cnt != '0);
@@ -105,15 +115,9 @@ module fetchq #(
   generate
     if (BANK_SIZE == 1) begin : gen_single_bank
       always_comb begin : calc_w_single
-        data_w_en[0]   = do_push && !rst;
+        data_w_en[0]   = do_push && !rst && din.valid[0];
         data_w_addr[0] = ptr_tail[IDX_WIDTH-1:0];
-        data_w_data[0] = '{
-          instr:      compacted[0].instr,
-          pc:         compacted[0].pc,
-          predict_pc: compacted[0].predict_pc,
-          ftq_idx:    compacted[0].ftq_idx,
-          brtag:      compacted[0].brtag
-        };
+        data_w_data[0] = lane_data[0];
       end
 
       assign data_r_addr[0] = ptr_head[IDX_WIDTH-1:0];
@@ -131,8 +135,8 @@ module fetchq #(
       end
     end else begin : gen_multi_bank
       logic [BANK_IDX_W-1:0] ptr_tail_bank;
-      logic [ROW_W-1:0]      ptr_tail_row;
-      logic [ROW_W-1:0]      ptr_tail_row_p1;
+      logic [     ROW_W-1:0] ptr_tail_row;
+      logic [     ROW_W-1:0] ptr_tail_row_p1;
       assign ptr_tail_bank   = ptr_tail[BANK_IDX_W-1:0];
       assign ptr_tail_row    = ptr_tail[IDX_WIDTH-1:BANK_IDX_W];
       assign ptr_tail_row_p1 = ptr_tail_row + ROW_W'(1);
@@ -140,29 +144,16 @@ module fetchq #(
       always_comb begin : calc_w_en_addr_data
         for (int i = 0; i < BANK_SIZE; i++) begin
           logic [BANK_IDX_W-1:0] lane;
-          logic [FETCH_IDX_W-1:0] cidx;
           lane = BANK_IDX_W'(i) - ptr_tail_bank;
-          cidx = (FETCH_W == 1) ? '0 : lane[FETCH_IDX_W-1:0];
-          if (do_push && !rst && (PTR_W'(lane) < push_cnt)) begin
-            data_w_en[i] = 1'b1;
-            data_w_data[i] = '{
-              instr:      compacted[cidx].instr,
-              pc:         compacted[cidx].pc,
-              predict_pc: compacted[cidx].predict_pc,
-              ftq_idx:    compacted[cidx].ftq_idx,
-              brtag:      compacted[cidx].brtag
-            };
-          end else begin
-            data_w_en[i]   = 1'b0;
-            data_w_data[i] = '0;
-          end
+          data_w_en[i] = do_push && !rst && lane_valid[lane];
+          data_w_data[i] = lane_data[lane];
           data_w_addr[i] = (BANK_IDX_W'(i) < ptr_tail_bank) ? ptr_tail_row_p1 : ptr_tail_row;
         end
       end
 
       logic [BANK_IDX_W-1:0] ptr_head_bank;
-      logic [ROW_W-1:0]      ptr_head_row;
-      logic [ROW_W-1:0]      ptr_head_row_p1;
+      logic [     ROW_W-1:0] ptr_head_row;
+      logic [     ROW_W-1:0] ptr_head_row_p1;
       assign ptr_head_bank   = ptr_head[BANK_IDX_W-1:0];
       assign ptr_head_row    = ptr_head[IDX_WIDTH-1:BANK_IDX_W];
       assign ptr_head_row_p1 = ptr_head_row + ROW_W'(1);
@@ -176,7 +167,7 @@ module fetchq #(
       always_comb begin : calc_dout
         for (int k = 0; k < DISPATCH_W; k++) begin
           logic [BANK_IDX_W-1:0] rbank;
-          logic [IDX_WIDTH-1:0]  ridx;
+          logic [ IDX_WIDTH-1:0] ridx;
           rbank              = ptr_head_bank + BANK_IDX_W'(k);
           ridx               = {data_r_addr[rbank], rbank};
           valid[k]           = (count > PTR_W'(k));
@@ -201,8 +192,8 @@ module fetchq #(
       end
       if (do_push) begin
         for (int k = 0; k < FETCH_W; k++) begin
-          if (PTR_W'(k) < push_cnt) begin
-            brmask_data[ptr_tail[IDX_WIDTH-1:0] + IDX_WIDTH'(k)] <= compacted[k].brmask;
+          if (din.valid[k]) begin
+            brmask_data[ptr_tail[IDX_WIDTH-1:0]+IDX_WIDTH'(k)] <= din.brmask[k] & ~resolve_mask;
           end
         end
         ptr_tail <= ptr_tail + push_cnt;

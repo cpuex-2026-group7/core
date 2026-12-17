@@ -9,7 +9,8 @@ module test_fetchq;
 
   localparam int FETCH_W = frontend_pkg::FETCH_W;
   localparam int LANE1 = (FETCH_W >= 2) ? 1 : 0;
-  localparam int IDX_W = 2;  // 4 entries for tight wrap/full testing
+  localparam int IDX_W = (FETCH_W > 2) ? 3 : 2;
+  localparam int DEPTH = 1 << IDX_W;
 
   logic clk = 0;
   always #5 clk = ~clk;
@@ -44,7 +45,7 @@ module test_fetchq;
   );
 
   // ------------------------------------------------------------------
-  // DUT 2: DISPATCH_W = 3 (asymmetric: DISPATCH_W > FETCH_W)
+  // DUT 2: DISPATCH_W = 3
   // ------------------------------------------------------------------
   logic rst3 = 1;
   fetch_packet_t din3 = '0;
@@ -123,6 +124,12 @@ module test_fetchq;
       p.brtag[LANE1] = tag1;
       p.predict_pc[LANE1] = pred1;
     end
+    for (int i = 2; i < FETCH_W; i++) begin
+      p.instr[i] = instr_t'(32'h1000_0000 | (32'(pc_head) + i));
+      p.brmask[i] = bm0 ^ brmask_t'(i);
+      p.brtag[i] = br_tag_t'(i);
+      p.predict_pc[i] = pc_head + pc_t'(i + 1);
+    end
     return p;
   endfunction
 
@@ -195,25 +202,17 @@ module test_fetchq;
       $fatal(1, "After 1-instr push: expected valid=2'b01 ready=1, got valid=%b ready=%b", valid2, ready2);
     check_entry("pack_single", dout2[0], 16'd20, 16'd100, 5'd3, 8'b0000_0011, 3'd2);
 
-    if (FETCH_W >= 2) begin
-      // Push lane1 only (valid=2'b10, pc_head=30 -> lane1 pc=31, ftq=4) -> packs next to pc=20!
-      @(negedge clk);
-      push2 = 1;
-      din2 = make_pkt(16'd30, FETCH_W'(2), 5'd4, 8'b0000_0001, 8'b0000_0110, 3'd4, 3'd5, 16'd31, 16'd200);
-      tick();
-    end else begin
-      // Push 1 instr (pc=31, ftq=4) -> packs next to pc=20!
-      @(negedge clk);
-      push2 = 1;
-      din2 = make_pkt(16'd31, FETCH_W'(1), 5'd4, 8'b0000_0110, 8'h00, 3'd5, 3'd0, 16'd200, 16'd0);
-      tick();
-    end
+    // The next packet also starts at lane 0, even when the tail is unaligned.
+    @(negedge clk);
+    push2 = 1;
+    din2 = make_pkt(16'd31, FETCH_W'(1), 5'd4, 8'b0000_0110, 8'h00, 3'd5, 3'd0, 16'd200, 16'd0);
+    tick();
     if (valid2 !== 2'b11 || !ready2)
       $fatal(1, "After 2nd 1-instr push: expected valid=2'b11 ready=1, got valid=%b ready=%b", valid2, ready2);
     check_entry("cross_pkt_0", dout2[0], 16'd20, 16'd100, 5'd3, 8'b0000_0011, 3'd2);
     check_entry("cross_pkt_1", dout2[1], 16'd31, 16'd200, 5'd4, 8'b0000_0110, 3'd5);
 
-    // Push 2 more instructions (pc=40,41, ftq=5) -> queue now has 4 entries -> ready=0!
+    // Push 2 more instructions (pc=40,41, ftq=5) -> queue now has 4 entries
     if (FETCH_W >= 2) begin
       @(negedge clk);
       push2 = 1;
@@ -231,17 +230,8 @@ module test_fetchq;
       din2 = make_pkt(16'd41, FETCH_W'(1), 5'd5, 8'b0001_1111, 8'h00, 3'd7, 3'd0, 16'd42, 16'd0);
       tick();
     end
-    if (valid2 !== 2'b11 || ready2 !== 1'b0)
-      $fatal(1, "Expected full (count=4, ready=0), got valid=%b ready=%b", valid2, ready2);
-    checks++;
-
-    // Attempt push while full (!ready) -> must be ignored
-    @(negedge clk);
-    push2 = 1;
-    din2 = make_pkt(16'd99, {FETCH_W{1'b1}}, 5'd9, 8'hff, 8'hff, 3'd0, 3'd0, 16'd100, 16'd101);
-    tick();
-    if (valid2 !== 2'b11 || ready2 !== 1'b0)
-      $fatal(1, "Full queue state corrupted on blocked push");
+    if (valid2 !== 2'b11 || ready2 !== (DEPTH - 4 >= FETCH_W))
+      $fatal(1, "Unexpected queue state at count=4");
     checks++;
 
     // ------------------------------------------------------------------
@@ -273,17 +263,21 @@ module test_fetchq;
       $fatal(1, "After simultaneous pop2+push1: expected valid=2'b01 ready=1, got valid=%b ready=%b", valid2, ready2);
     check_entry("resolve_din", dout2[0], 16'd50, 16'd51, 5'd6, 8'b0011_0000, 3'd1);
 
-    // Conservative ready check: count=1 -> push 2 -> count=3 -> ready=(free_slots >= FETCH_W)
-    if (FETCH_W >= 2) begin
+    // Fill until fewer than FETCH_W slots remain, then try a blocked push.
+    for (int n = 1; n <= DEPTH - FETCH_W; n++) begin
       @(negedge clk);
       push2 = 1;
-      pop2 = 0;
-      din2 = make_pkt(16'd60, FETCH_W'(3), 5'd7, 8'h00, 8'h00, 3'd0, 3'd0, 16'd61, 16'd62);
+      din2 = make_pkt(pc_t'(60+n), FETCH_W'(1), 5'd7, 8'h00, 8'h00, 3'd0, 3'd0, 16'd61, 16'd62);
       tick();
-      if (valid2 !== 2'b11 || ready2 !== 1'b0)
-        $fatal(1, "Conservative ready check failed at count=3: valid=%b ready=%b", valid2, ready2);
+      if (ready2 !== (DEPTH - n - 1 >= FETCH_W)) $fatal(1, "ready mismatch at count=%0d", n+1);
       checks++;
     end
+    @(negedge clk);
+    din2.valid = '1;
+    tick();
+    if (ready2 || valid2 !== 2'b11 || dut2.count != (IDX_W+1)'(DEPTH-FETCH_W+1))
+      $fatal(1, "Blocked push changed queue occupancy");
+    checks++;
 
     // Flush via rst
     @(negedge clk);
@@ -296,10 +290,10 @@ module test_fetchq;
     if (valid2 !== 2'b00 || !ready2)
       $fatal(1, "Reset flush failed: valid=%b ready=%b", valid2, ready2);
     checks++;
-    $display("PASS: 1-3. compaction, cross-packet packing, conservative ready, resolve_mask, rst");
+    $display("PASS: 1-3. cross-packet packing, conservative ready, resolve_mask, rst");
 
     // ------------------------------------------------------------------
-    // 4. Asymmetric DISPATCH_W=3 (DISPATCH_W > FETCH_W)
+    // 4. Asymmetric DISPATCH_W=3
     // ------------------------------------------------------------------
     // Push 4 instrs (pc=100..103) -> count=4 -> pop outputs 3 (100,101,102), leaves 1 (103)
     if (FETCH_W >= 2) begin
@@ -394,7 +388,7 @@ module test_fetchq;
       rng = rng * 32'd1103515245 + 32'd12345;
       do_p = rng[16];
       do_o = rng[17];
-      vm   = rng[18 +: FETCH_W];
+      vm   = '1 >> (rng % (FETCH_W + 1));
       rm   = rng[27:20];
       pc_h = 16'(cyc * FETCH_W);
       fi   = 5'(cyc[4:0]);
@@ -416,7 +410,7 @@ module test_fetchq;
         bit exp_ready;
         logic [1:0] exp_valid;
         int n_pop;
-        exp_ready = ((4 - golden.size()) >= FETCH_W);
+        exp_ready = ((DEPTH - golden.size()) >= FETCH_W);
         exp_valid[0] = (golden.size() > 0);
         exp_valid[1] = (golden.size() > 1);
         if (ready2 !== exp_ready || valid2 !== exp_valid)
