@@ -40,7 +40,7 @@ module frontend_top #(
 );
 
   localparam int FETCH_W = frontend_pkg::FETCH_W;
-  localparam int MAX_BR = ooo_types::MAX_BR;
+  localparam int MAX_BR  = ooo_types::MAX_BR;
 
   types::pc_t pc_seq;
   assign pc_seq = fetch_pcs[0] + types::pc_t'(FETCH_W);
@@ -82,7 +82,7 @@ module frontend_top #(
     end else if (ber || excp) begin
       valid_F1 <= 1'b0;
     end else if (!frontend_stall) begin
-      pcs_F1 <= fetch_pcs;
+      pcs_F1   <= fetch_pcs;
       valid_F1 <= !branch_taken;
     end
   end
@@ -98,7 +98,7 @@ module frontend_top #(
   assign ftq_ready = !(|alive_branch_mask && ftq_full);
 
   logic brtag_ready;
-  assign brtag_ready = !(|(alive_branch_mask & ~brtag_resp_valid));
+  assign brtag_ready = brtag_resp_valid;
 
   logic frontend_stall;
   assign frontend_stall =
@@ -168,8 +168,8 @@ module frontend_top #(
   logic [GHR_ENTRY-1:0] ghr;
 
   // output from br_checker
-  logic [FETCH_W-1:0] cond_branch_mask;
-  logic [FETCH_W-1:0] takens;
+  logic [  FETCH_W-1:0] cond_branch_mask;
+  logic [  FETCH_W-1:0] takens;
 
   ghr #(
       .GHR_ENTRY(GHR_ENTRY)
@@ -240,7 +240,7 @@ module frontend_top #(
   );
 
   ooo_types::br_tag_t brtag_resp[FETCH_W];
-  logic [FETCH_W-1:0] brtag_resp_valid;
+  logic brtag_resp_valid;
   ooo_types::brmask_t brmask_resp[FETCH_W];
 
   brtag_mng #(
@@ -277,13 +277,13 @@ module frontend_top #(
   fetchq #(
       .IDX_WIDTH(FETCHQ_IDX_WIDTH)
   ) u_fetchq (
-      .clk  (clk),
-      .rst  (rst || ber || excp),
-      .din  (fetchq_din),
-      .push (fire_instr),
+      .clk(clk),
+      .rst(rst || ber || excp),
+      .din(fetchq_din),
+      .push(fire_instr),
       .resolve_mask(br_update.resolve_mask),
-      .dout (fetchq_dout),
-      .pop  (fetchq_pop),
+      .dout(fetchq_dout),
+      .pop(fetchq_pop),
       .ready(fetchq_ready),
       .valid(fetchq_valid)
   );
