@@ -83,7 +83,7 @@ module lsu_controller
     for (int i = 0; i < LDQ_SIZE; i++) begin
       // forward待ちはD$にreqしない
       ld_cand[i] = ldq[i].valid && ldq[i].addr_valid && !ldq[i].ld_requested && !ldq[i].gone_to_wb &&
-        !ldq[i].fwd_hit && !br_kill_check(ldq[i].brmask, br_update_ff);
+        !ldq[i].fwd_hit && !ldq[i].waiting_for_addr && !br_kill_check(ldq[i].brmask, br_update_ff);
       ld_cand_half[i] = ld_cand[i] && ldq_idx_t'(i) >= ldq_head_idx;
     end
 
@@ -108,7 +108,7 @@ module lsu_controller
   dc_req_t agu_direct_req;
   always_comb begin
     agu_direct_req = '0;
-    agu_direct_req.valid = ex_ld.valid;
+    agu_direct_req.valid = ex_ld.valid && !ldq[ex_ld.ldq_idx].waiting_for_addr;
     agu_direct_req.addr = ex_ld.addr;
     agu_direct_req.tag.ldq_idx = ex_ld.ldq_idx;
     agu_direct_req.brmask = apply_br_resolve(ldq[ex_ld.ldq_idx].brmask, br_update_ff);

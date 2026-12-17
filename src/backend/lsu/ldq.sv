@@ -18,6 +18,8 @@ module ldq
 
   // dispatch
   input wire disp_ldq_t disp_ld[DISP_W],
+  input wire lwt_idx_t disp_lwt_idx[DISP_W],
+  input wire logic disp_wait_load[DISP_W],  // load wait tableに引っかかった
   output ldq_idx_t disp_ldq_idx[DISP_W],
   output logic disp_full[DISP_W],
   output logic disp_full_all,  // 入力非依存の保守的full (空き < DISP_W)
@@ -29,6 +31,7 @@ module ldq
   input wire older_st_t older_st[DISP_W],
   input wire stq_mask_t stq_release_mask,  // このサイクルに解放したSTQのエントリ。older_st_maskから落とす
   input wire stq_mask_t stq_data_valid_ff,  // fwd_data_validを作る用
+  input wire stq_mask_t stq_addr_valid,  // loadが古いstoreの全部のアドレスを待つ用
 
   // AGUから (t+2)
   input wire ex_ld_t ex_ld,
@@ -51,12 +54,17 @@ module ldq
   // EXから
   input wire br_update_t br_update_ff,
 
+  // load wait tableへ
+  output logic lwt_set,
+  output lwt_idx_t lwt_set_idx,
+
   // ROB
   input wire logic commit_ld[COMMIT_W],
   output load_violation_t load_violation[COMMIT_W]  // headからk番目のloadまでについて情報提供
 );
 
   ldq_mask_t forward_ready_ff;
+  ldq_mask_t all_addr_valid_ff;
 
   ldq_ptr_t ldq_head, ldq_tail;
   ldq_ptr_t ldq_tail_snapshot[MAX_BR];
@@ -91,6 +99,7 @@ module ldq
       ldq_controller_ff[i].fwd_hit = ldq_ff[i].fwd_hit;
       ldq_controller_ff[i].fwd_stq_idx = ldq_ff[i].fwd_stq_idx;
       ldq_controller_ff[i].fwd_ready = forward_ready_ff[i];
+      ldq_controller_ff[i].waiting_for_addr = ldq_ff[i].wait_load && !all_addr_valid_ff[i];
       ldq_controller_ff[i].rd = ldq_ff[i].rd;
       ldq_controller_ff[i].rob_idx = ldq_ff[i].rob_idx;
       ldq_controller_ff[i].brmask = ldq_ff[i].brmask;
@@ -206,6 +215,8 @@ module ldq
           n_ldq_ff[disp_ldq_idx[i]].rd = disp_ld[i].rd;
           n_ldq_ff[disp_ldq_idx[i]].rob_idx = disp_ld[i].rob_idx;
           n_ldq_ff[disp_ldq_idx[i]].brmask = apply_br_resolve(disp_ld[i].brmask, br_update_ff);
+          n_ldq_ff[disp_ldq_idx[i]].wait_load = disp_wait_load[i];
+          n_ldq_ff[disp_ldq_idx[i]].lwt_idx = disp_lwt_idx[i];
         end
       end
     end
@@ -258,6 +269,16 @@ module ldq
       n_ldq_tail = ldq_tail_snapshot[br_update_ff.tag];
     end
   end
+
+  // 古いstoreのアドレスが全部出たか?
+  always_ff @(posedge clk) begin
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      all_addr_valid_ff[i] <= !(|(n_ldq_ff[i].older_st_mask & ~stq_addr_valid));
+    end
+  end
+
+  assign lwt_set = flush && ldq_ff[ldq_head.ldq_idx].valid && ldq_ff[ldq_head.ldq_idx].violated;
+  assign lwt_set_idx = ldq_ff[ldq_head.ldq_idx].lwt_idx;
 
   // violation
   ldq_ptr_t violation_ptr[COMMIT_W+1];

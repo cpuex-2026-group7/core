@@ -105,6 +105,12 @@ module backend_top
   ex_wb_t bypass_f_float;
   ex_wb_t wb_mem[1];
 
+  // LDQとMEM IQには同じスロットでdispatchされる
+  pc_t disp_ld_pc[LSU_DISP_W];
+  always_comb begin
+    for (int i = 0; i < LSU_DISP_W; i++) disp_ld_pc[i] = disp_uop_mem[i].pc;
+  end
+
   // EX -> LSU
   ex_ld_t ex_ld;
   ex_st_t ex_st;
@@ -192,6 +198,7 @@ module backend_top
     .rst(rst),
     .flush(flush),
     .disp_ld(disp_ld),
+    .disp_ld_pc(disp_ld_pc),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_ld_full(disp_ld_full),
     .disp_ld_full_all(disp_ld_full_all),

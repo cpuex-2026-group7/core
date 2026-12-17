@@ -94,6 +94,13 @@ package lsu_types;
   typedef logic [STQ_SIZE-1:0] stq_mask_t;
   typedef logic [LDQ_SIZE-1:0] ldq_mask_t;
 
+  localparam int LWT_W = 10;  // load wait tableのエントリ数は2^LWT_W
+  typedef logic [LWT_W:0] lwt_idx_t;
+
+  function automatic lwt_idx_t lwt_hash(input pc_t pc);
+    return pc[LWT_W:0];
+  endfunction
+
   // 当たったstoreのビットを落とす
   function automatic stq_mask_t apply_st_resolve(input stq_mask_t brmask, input stq_mask_t release_mask);
     return brmask & ~release_mask;
@@ -131,14 +138,16 @@ package lsu_types;
     logic valid;
     logic addr_valid;
     addr_t addr;
-    logic ld_requested;  // D$の返事待ち。
-    logic stale;  // D$に出した後に古いstoreとアドレスが一致した。respを捨てて出し直す
+    logic ld_requested;  // D$の返事待ち
+    logic stale;  // D$に出した後に古いstoreとアドレスが一致した
     stq_mask_t older_st_mask;  // 自分より古いstoreのmask
     stq_idx_t tail_stq_idx;  // dispatch時のSTQのtail
     logic violated;  // load順序違反
     logic fwd_hit;  // 自分より古いstoreにアドレスが一致するものがある
     stq_idx_t fwd_stq_idx;  // 暫定のforward元
-    logic gone_to_wb;  // WBに進んだ
+    logic gone_to_wb;
+    logic wait_load;  // 古いstoreのアドレスが全部出るまでD$に出さない
+    lwt_idx_t lwt_idx;
     preg_t rd;
     rob_idx_t rob_idx;
     brmask_t brmask;
@@ -165,6 +174,7 @@ package lsu_types;
     logic     fwd_hit;
     stq_idx_t fwd_stq_idx;
     logic     fwd_ready;
+    logic     waiting_for_addr;  // 古いstoreのアドレスを待っているのでD$に出さない
     preg_t    rd;
     rob_idx_t rob_idx;
     brmask_t  brmask;

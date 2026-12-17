@@ -19,6 +19,7 @@ module lsu_top
   // dispatch(スロットが小さい方が古い)
   // load
   input wire disp_ldq_t disp_ld[DISP_W],
+  input wire pc_t disp_ld_pc[DISP_W],
   output ldq_idx_t disp_ldq_idx[DISP_W],
   output logic disp_ld_full[DISP_W],
   output logic disp_ld_full_all,
@@ -100,6 +101,28 @@ module lsu_top
   stq_controller_t stq_controller;
   stq_cnt_t stq_cnt;
   stq_searcher_t stq_searcher[STQ_SIZE];
+
+  // load wait table
+  lwt_idx_t disp_lwt_idx[DISP_W];
+  logic disp_wait_load[DISP_W];
+  logic lwt_set;
+  lwt_idx_t lwt_set_idx;
+  stq_mask_t stq_addr_valid;
+  always_comb begin
+    for (int i = 0; i < DISP_W; i++) disp_lwt_idx[i] = lwt_hash(disp_ld_pc[i]);
+    for (int i = 0; i < STQ_SIZE; i++) stq_addr_valid[i] = stq_searcher[i].addr_valid;
+  end
+
+  load_wait_table #(
+    .DISP_W(DISP_W)
+  ) u_load_wait_table (
+    .clk(clk),
+    .rst(rst),
+    .r_idx(disp_lwt_idx),
+    .wait_load(disp_wait_load),
+    .w_en(lwt_set),
+    .w_idx(lwt_set_idx)
+  );
   stq_fwd_t stq_fwd[STQ_SIZE];
 
   ldq_idx_with_valid_t ld_requested, ld_resp, ld_gone_to_wb;
@@ -117,6 +140,11 @@ module lsu_top
     .rst(rst),
     .flush(flush),
     .disp_ld(disp_ld),
+    .disp_lwt_idx(disp_lwt_idx),
+    .disp_wait_load(disp_wait_load),
+    .lwt_set(lwt_set),
+    .lwt_set_idx(lwt_set_idx),
+    .stq_addr_valid(stq_addr_valid),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_full(disp_ld_full),
     .disp_full_all(disp_ld_full_all),
