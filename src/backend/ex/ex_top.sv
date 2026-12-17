@@ -20,13 +20,14 @@ module ex_top
   input wire rr_ex_mem_t rr_ex_mem[2],
 
   // RFへ
-  output ex_wb_t wb_i_int  [2],
+  output ex_wb_t wb_i_int[2],
   output ex_wb_t wb_f_float,
   output ex_wb_t wb_f_int,
   output ex_wb_t bypass_f_float,
 
   // LSUへ
-  output ex_lsu_t ex_lsu[2],  // [0]がload、[1]がstore
+  output ex_ld_t ex_ld,
+  output ex_st_t ex_st,
 
   // 全体へ(FF)
   output br_update_t br_update_ff
@@ -82,7 +83,7 @@ module ex_top
     .rr_ex(rr_ex_mem[0]),
     .imm(extend_imm(rr_ex_mem[0].payload.imm)),
     .br_update_ff(br_update_ff),
-    .ex_lsu(ex_lsu[0])
+    .ex_ld(ex_ld)
   );
 
   eu_4_top u_eu_4_top (
@@ -92,7 +93,7 @@ module ex_top
     .rr_ex(rr_ex_mem[1]),
     .imm(extend_imm(rr_ex_mem[1].payload.imm)),
     .br_update_ff(br_update_ff),
-    .ex_lsu(ex_lsu[1])
+    .ex_st(ex_st)
   );
 
   // 分岐をまとめる

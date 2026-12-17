@@ -107,7 +107,6 @@ module core_top #(
   logic [MAX_BR-1:0] dc_req_brmask_ff;
   logic dc_req_accepted;
   logic dc_resp_valid_ff;
-  logic dc_resp_ack_ff;
   logic [31:0] dc_resp_rdata_ff;
   logic [DC_TAG_W-1:0] dc_resp_tag_ff;
   logic [MAX_BR-1:0] dc_br_kill_mask_ff;
@@ -394,7 +393,6 @@ module core_top #(
     .dc_req_brmask_ff(dc_req_brmask_ff),
     .dc_req_accepted(dc_req_accepted),
     .dc_resp_valid_ff(dc_resp_valid_ff),
-    .dc_resp_ack_ff(dc_resp_ack_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
@@ -451,7 +449,6 @@ module core_top #(
     .dc_kill_all_ff(dc_kill_all_ff),
     .dc_req_accepted(dc_req_accepted),
     .dc_resp_valid_ff(dc_resp_valid_ff),
-    .dc_resp_ack_ff(dc_resp_ack_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff)
   );

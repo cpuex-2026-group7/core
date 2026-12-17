@@ -131,7 +131,7 @@ package lsu_types;
     logic valid;
     logic addr_valid;
     addr_t addr;
-    logic ld_requested;  // NACK来たら落とす
+    logic ld_requested;  // D$の返事待ち。
     logic stale;  // D$に出した後に古いstoreとアドレスが一致した。respを捨てて出し直す
     stq_mask_t older_st_mask;  // 自分より古いstoreのmask
     stq_idx_t tail_stq_idx;  // dispatch時のSTQのtail
@@ -151,9 +151,6 @@ package lsu_types;
     addr_t    addr;
     logic     data_valid;
     word_t    data;
-    logic     st_requested;  // D$に出した(返事はまだ)
-    logic     stale;         // nackでなかったことになった
-    logic     stored;        // D$がACKした
     rob_idx_t rob_idx;
   } stq_entry_t;
 
@@ -187,10 +184,9 @@ package lsu_types;
 
   // STQからcontrollerへ
   typedef struct packed {
-    logic     valid;    // commit済みでまだD$に出していない
-    stq_idx_t stq_idx;
-    addr_t    addr;
-    word_t    data;
+    logic  valid;  // commit済みでまだD$に出していない
+    addr_t addr;
+    word_t data;
   } stq_controller_t;
 
   // STQからsearcherへ
@@ -220,11 +216,21 @@ package lsu_types;
 
   // searcherからLDQへ
   typedef struct packed {
-    logic     hit;
-    stq_idx_t stq_idx;
-    logic     data_valid;  // forward元のデータが来てるか？
+    logic     valid;
+    ldq_idx_t ldq_idx;     // 対象のload
+    logic     hit;         // forward元がある
+    stq_idx_t stq_idx;     // forward元
+    logic     data_valid;  // forward元のデータが来てるか
     logic     released;    // forward元がこのサイクルに解放される
-  } nload_fwd_src_t;
+  } ld_search_t;
+
+  // searcherからLDQへ
+  typedef struct packed {
+    logic      valid;
+    stq_idx_t  stq_idx;         // 対象のstore
+    ldq_mask_t violation_mask;  // WB済みのloadが違反
+    ldq_mask_t stale_mask;      // D$の返事を捨ててforward元をこのstoreにする
+  } st_search_t;
 
   // forwardするloadの候補
   typedef struct packed {
@@ -237,7 +243,6 @@ package lsu_types;
   typedef struct packed {
     logic     is_store;
     ldq_idx_t ldq_idx;
-    stq_idx_t stq_idx;
   } lsu_tag_t;
 
   // D$に渡すtagの幅
@@ -257,7 +262,6 @@ package lsu_types;
   typedef struct packed {
     logic     valid;
     lsu_tag_t tag;
-    logic     ack;    // 1:ack, 0:nack
     word_t    rdata;
   } dc_resp_t;
 

@@ -21,15 +21,13 @@ module eu_4_top
   input wire br_update_t br_update_ff,
 
   // LSUへ(storeのport)
-  output ex_lsu_t ex_lsu
+  output ex_st_t ex_st
 );
 
   typedef struct packed {
     logic       valid;
-    logic [1:0] issue_part;  // [0]がLDA/STA、[1]がSTD
-    logic       is_store;
+    logic [1:0] issue_part;  // [0]がSTA、[1]がSTD
     brmask_t    brmask;
-    ldq_idx_t   ldq_idx;
     stq_idx_t   stq_idx;
   } meta_t;
 
@@ -57,20 +55,16 @@ module eu_4_top
     n_meta.brmask = apply_br_resolve(meta_ff.brmask, br_update_ff);
   end
 
-  assign ex_lsu.is_store   = n_meta.is_store;
-  assign ex_lsu.addr_valid = n_meta.valid & n_meta.issue_part[0];
-  assign ex_lsu.data_valid = n_meta.valid & n_meta.issue_part[1];
-  assign ex_lsu.addr       = fu_0_addr;
-  assign ex_lsu.data       = fu_0_data;
-  assign ex_lsu.ldq_idx    = n_meta.ldq_idx;
-  assign ex_lsu.stq_idx    = n_meta.stq_idx;
+  assign ex_st.addr_valid = n_meta.valid & n_meta.issue_part[0];
+  assign ex_st.data_valid = n_meta.valid & n_meta.issue_part[1];
+  assign ex_st.addr       = fu_0_addr;
+  assign ex_st.data       = fu_0_data;
+  assign ex_st.stq_idx    = n_meta.stq_idx;
 
   always_ff @(posedge clk) begin
     meta_ff.valid      <= rr_ex.common.valid;
     meta_ff.issue_part <= rr_ex.issue_part;
-    meta_ff.is_store   <= rr_ex.payload.is_store;
     meta_ff.brmask     <= rr_ex.common.brmask;
-    meta_ff.ldq_idx    <= rr_ex.payload.ldq_idx;
     meta_ff.stq_idx    <= rr_ex.payload.stq_idx;
     if (rst) meta_ff.valid <= 1'b0;
   end

@@ -72,7 +72,6 @@ module backend_top
   input wire logic dc_req_accepted,
 
   input wire logic dc_resp_valid_ff,
-  input wire logic dc_resp_ack_ff,
   input wire logic [31:0] dc_resp_rdata_ff,
   input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
 
@@ -107,7 +106,8 @@ module backend_top
   ex_wb_t wb_mem[1];
 
   // EX -> LSU
-  ex_lsu_t ex_lsu[2];
+  ex_ld_t ex_ld;
+  ex_st_t ex_st;
 
   // EX, LSU -> IQ
   wakeup_t slow_wakeup_mem;
@@ -179,7 +179,8 @@ module backend_top
     .wb_f_float(wb_f_float),
     .wb_f_int(wb_f_int),
     .bypass_f_float(bypass_f_float),
-    .ex_lsu(ex_lsu),
+    .ex_ld(ex_ld),
+    .ex_st(ex_st),
     .br_update_ff(br_update_ff)
   );
 
@@ -200,7 +201,8 @@ module backend_top
     .disp_st_full_all(disp_st_full_all),
     .disp_br_valid(disp_br_valid),
     .disp_br_tag(disp_br_tag),
-    .ex_lsu(ex_lsu),
+    .ex_ld(ex_ld),
+    .ex_st(ex_st),
     .br_update_ff(br_update_ff),
     .commit_ld(commit_ld),
     .commit_st(commit_st),
@@ -217,7 +219,6 @@ module backend_top
     .dc_req_brmask_ff(dc_req_brmask_ff),
     .dc_req_accepted(dc_req_accepted),
     .dc_resp_valid_ff(dc_resp_valid_ff),
-    .dc_resp_ack_ff(dc_resp_ack_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),

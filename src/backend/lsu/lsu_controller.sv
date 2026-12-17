@@ -20,7 +20,7 @@ module lsu_controller
   input wire ldq_controller_t ldq[LDQ_SIZE],
   input wire ldq_idx_t ldq_head_idx,  // loadの先頭
   output ldq_idx_with_valid_t ld_requested,
-  output ldq_idx_with_valid_t ld_nack,
+  output ldq_idx_with_valid_t ld_resp,  // D$の返事が来た
   output ldq_idx_with_valid_t ld_gone_to_wb,
 
   // STQ
@@ -28,8 +28,7 @@ module lsu_controller
   input wire stq_cnt_t stq_cnt,  // STQの中身の数
   input wire stq_fwd_t stq_fwd[STQ_SIZE],  // forwardするデータ
   output logic st_requested,
-  output stq_idx_with_valid_t st_ack,
-  output stq_idx_with_valid_t st_nack,
+  output logic st_accepted,
 
   // RFへ
   output lsu_wb_t wb_mem,
@@ -44,23 +43,21 @@ module lsu_controller
   input wire dc_resp_t dc_resp
 );
 
-  // ack,nackをつなぐ
+  ldq_idx_t resp_ldq_idx;
+  assign resp_ldq_idx = dc_resp.tag.ldq_idx;
+  logic resp_ld, resp_to_wb;
   always_comb begin
-    st_ack  = '0;
-    st_nack = '0;
-    ld_nack = '0;
-    if (dc_resp.valid) begin
-      if (dc_resp.tag.is_store) begin
-        st_ack.valid = dc_resp.ack;
-        st_ack.stq_idx = dc_resp.tag.stq_idx;
-        st_nack.valid = !dc_resp.ack;
-        st_nack.stq_idx = dc_resp.tag.stq_idx;
-      end else begin
-        ld_nack.valid   = !dc_resp.ack || ldq[dc_resp.tag.ldq_idx].stale;
-        ld_nack.ldq_idx = dc_resp.tag.ldq_idx;
-      end
-    end
+    resp_ld = dc_resp.valid && !dc_resp.tag.is_store && ldq[resp_ldq_idx].ld_requested;
+    resp_to_wb = resp_ld && ldq[resp_ldq_idx].valid && !ldq[resp_ldq_idx].gone_to_wb &&
+              !ldq[resp_ldq_idx].stale && !ldq[resp_ldq_idx].fwd_hit;
   end
+
+  always_comb begin
+    ld_resp.valid   = resp_ld;
+    ld_resp.ldq_idx = resp_ldq_idx;
+  end
+
+  assign st_accepted = dc_req_ff.valid && dc_req_ff.we && dc_accepted;
 
   // storeからのreq
   dc_req_t store_req;
@@ -72,7 +69,6 @@ module lsu_controller
       store_req.addr = head_store.addr;
       store_req.wdata = head_store.data;
       store_req.tag.is_store = 1'b1;
-      store_req.tag.stq_idx = head_store.stq_idx;
     end
   end
 
@@ -165,14 +161,12 @@ module lsu_controller
   end
 
   // WBへ
-  ldq_idx_t resp_ldq_idx;
-  assign resp_ldq_idx = dc_resp.tag.ldq_idx;
 
   logic forwarded;
   always_comb begin
     forwarded = 1'b0;
     wb_mem = '0;
-    if (dc_resp.valid && !dc_resp.tag.is_store && dc_resp.ack && !ldq[resp_ldq_idx].stale) begin
+    if (resp_to_wb) begin
       // loadをWBへ送る
       wb_mem.valid = 1'b1;
       wb_mem.rd = ldq[resp_ldq_idx].rd;

@@ -58,7 +58,6 @@ module iq_mem
 
       disp_payload[i] = mem_payload_t'{
         fu_op: disp_uop[i].fu_op,
-        is_store: disp_uop[i].is_store,
         imm: disp_uop[i].imm,
         rob_idx: disp_uop[i].rob_idx,
         ldq_idx: disp_uop[i].ldq_idx,

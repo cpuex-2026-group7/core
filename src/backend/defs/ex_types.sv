@@ -13,18 +13,21 @@ package ex_types;
     rob_idx_t rob_idx;
   } ex_wb_t;
 
-  // AGUからLSUへ
-  // validは addr_valid | data_valid
-  // STAとSTDを同時にissueできるようにする
+  // AGUからLSUへ(load)
   typedef struct packed {
-    logic     is_store;
-    logic     addr_valid;  // LDA, STA
+    logic     valid;
+    addr_t    addr;
+    ldq_idx_t ldq_idx;
+  } ex_ld_t;
+
+  // AGUからLSUへ(store)。STAとSTDはsplit可
+  typedef struct packed {
+    logic     addr_valid;  // STA
     logic     data_valid;  // STD
     addr_t    addr;
     word_t    data;
-    ldq_idx_t ldq_idx;
     stq_idx_t stq_idx;
-  } ex_lsu_t;
+  } ex_st_t;
 
 endpackage
 

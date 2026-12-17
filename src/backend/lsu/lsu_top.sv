@@ -32,7 +32,8 @@ module lsu_top
   input wire br_tag_t disp_br_tag[DISP_W],
 
   // AGUから
-  input wire ex_lsu_t ex_lsu[2],  // [0]がload、[1]がstore
+  input wire ex_ld_t ex_ld,
+  input wire ex_st_t ex_st,
 
   // EXから
   input wire br_update_t br_update_ff,
@@ -51,13 +52,7 @@ module lsu_top
   output wakeup_t slow_wakeup_mem,
 
   // D$へ
-  // killされたloadは次のサイクル以降validなrespを返さない
-  // killが届くまでに出したrespはcore側の責任で無視する
-  // 生きている要求にはackかnackをちょうど1回返す
-  // nackしたら実行していない(TXならUARTに出していない)
-  // パラメータとして DC_TAG_WとMAX_BRを渡す
-  // clk(coreと同じ)、rst(coreと同じ)D$に渡す
-  // 下は全部core側のFF
+
   output logic dc_req_valid_ff,
   output logic dc_req_we_ff,
   output logic [31:0] dc_req_addr_ff,  // ワードアドレッシング
@@ -68,7 +63,6 @@ module lsu_top
   input wire logic dc_req_accepted,
 
   input wire logic dc_resp_valid_ff,
-  input wire logic dc_resp_ack_ff,  // 1:ack, 0:nack (acceptした後)
   input wire logic [31:0] dc_resp_rdata_ff,
   input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
 
@@ -89,7 +83,6 @@ module lsu_top
 
   assign dc_resp.valid = dc_resp_valid_ff;
   assign dc_resp.tag = lsu_tag_t'(dc_resp_tag_ff);
-  assign dc_resp.ack = dc_resp_ack_ff;
   assign dc_resp.rdata = dc_resp_rdata_ff;
 
   assign dc_br_kill_mask_ff = br_update_ff.kill_mask;
@@ -109,12 +102,12 @@ module lsu_top
   stq_searcher_t stq_searcher[STQ_SIZE];
   stq_fwd_t stq_fwd[STQ_SIZE];
 
-  ldq_idx_with_valid_t ld_requested, ld_nack, ld_gone_to_wb;
+  ldq_idx_with_valid_t ld_requested, ld_resp, ld_gone_to_wb;
   logic st_requested;
-  stq_idx_with_valid_t st_ack, st_nack;
+  logic st_accepted;
 
-  nload_fwd_src_t nload_fwd_src;
-  ldq_mask_t violation_mask, stale_mask;
+  ld_search_t ld_search;
+  st_search_t st_search;
 
   ldq #(
     .DISP_W  (DISP_W),
@@ -132,14 +125,13 @@ module lsu_top
     .stq_data_valid_ff(stq_data_valid),
     .disp_br_valid(disp_br_valid),
     .disp_br_tag(disp_br_tag),
-    .ex_ld(ex_lsu[0]),
-    .ex_st(ex_lsu[1]),
+    .ex_ld(ex_ld),
+    .ex_st(ex_st),
+    .ld_search(ld_search),
+    .st_search(st_search),
     .ld_requested(ld_requested),
-    .ld_nack(ld_nack),
+    .ld_resp(ld_resp),
     .ld_gone_to_wb(ld_gone_to_wb),
-    .violation_mask(violation_mask),
-    .stale_mask(stale_mask),
-    .nload_fwd_src(nload_fwd_src),
     .br_update_ff(br_update_ff),
     .commit_ld(commit_ld),
     .ldq_controller_ff(ldq_controller),
@@ -163,10 +155,9 @@ module lsu_top
     .stq_release_mask(stq_release_mask),
     .disp_br_valid(disp_br_valid),
     .disp_br_tag(disp_br_tag),
-    .ex_lsu(ex_lsu[1]),
+    .ex_st(ex_st),
     .st_requested(st_requested),
-    .st_ack(st_ack),
-    .st_nack(st_nack),
+    .st_accepted(st_accepted),
     .br_update_ff(br_update_ff),
     .commit_st(commit_st),
     .stq_controller(stq_controller),
@@ -188,11 +179,10 @@ module lsu_top
     .head_store(stq_controller),
     .stq_cnt(stq_cnt),
     .ld_requested(ld_requested),
-    .ld_nack(ld_nack),
+    .ld_resp(ld_resp),
     .ld_gone_to_wb(ld_gone_to_wb),
     .st_requested(st_requested),
-    .st_ack(st_ack),
-    .st_nack(st_nack),
+    .st_accepted(st_accepted),
     .stq_fwd(stq_fwd),
     .wb_mem(wb_mem[0]),
     .slow_wakeup_mem(slow_wakeup_mem),
@@ -202,13 +192,15 @@ module lsu_top
   );
 
   lsu_searcher u_lsu_searcher (
+    .clk(clk),
+    .rst(rst),
+    .flush(flush),
     .ldq(ldq_searcher),
     .stq(stq_searcher),
-    .ex_ld(ex_lsu[0]),
-    .ex_st(ex_lsu[1]),
-    .violation_mask(violation_mask),
-    .stale_mask(stale_mask),
-    .nload_fwd_src(nload_fwd_src),
+    .ex_ld(ex_ld),
+    .ex_st(ex_st),
+    .ld_search(ld_search),
+    .st_search(st_search),
     .stq_release_mask(stq_release_mask)
   );
 
