@@ -32,7 +32,7 @@ module lsu_top
   input wire br_tag_t disp_br_tag[DISP_W],
 
   // AGUから
-  input wire ex_lsu_t ex_lsu[1],
+  input wire ex_lsu_t ex_lsu[2],  // [0]がload、[1]がstore
 
   // EXから
   input wire br_update_t br_update_ff,
@@ -132,7 +132,8 @@ module lsu_top
     .stq_data_valid_ff(stq_data_valid),
     .disp_br_valid(disp_br_valid),
     .disp_br_tag(disp_br_tag),
-    .ex_lsu(ex_lsu[0]),
+    .ex_ld(ex_lsu[0]),
+    .ex_st(ex_lsu[1]),
     .ld_requested(ld_requested),
     .ld_nack(ld_nack),
     .ld_gone_to_wb(ld_gone_to_wb),
@@ -162,7 +163,7 @@ module lsu_top
     .stq_release_mask(stq_release_mask),
     .disp_br_valid(disp_br_valid),
     .disp_br_tag(disp_br_tag),
-    .ex_lsu(ex_lsu[0]),
+    .ex_lsu(ex_lsu[1]),
     .st_requested(st_requested),
     .st_ack(st_ack),
     .st_nack(st_nack),
@@ -203,7 +204,8 @@ module lsu_top
   lsu_searcher u_lsu_searcher (
     .ldq(ldq_searcher),
     .stq(stq_searcher),
-    .ex_lsu(ex_lsu[0]),
+    .ex_ld(ex_lsu[0]),
+    .ex_st(ex_lsu[1]),
     .violation_mask(violation_mask),
     .stale_mask(stale_mask),
     .nload_fwd_src(nload_fwd_src),

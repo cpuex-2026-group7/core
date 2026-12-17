@@ -90,14 +90,14 @@ module backend_top
   i_payload_t rr_payload_i_ff[2];
   iq_rr_t rr_f_ff[1];
   f_payload_t rr_payload_f_ff[1];
-  iq_rr_t rr_mem_ff[1];
-  mem_payload_t rr_payload_mem_ff[1];
-  logic [1:0] rr_issue_part_mem_ff[1];
+  iq_rr_t rr_mem_ff[2];
+  mem_payload_t rr_payload_mem_ff[2];
+  logic [1:0] rr_issue_part_mem_ff[2];
 
   // RR -> EX
   rr_ex_i_t rr_ex_i[2];
   rr_ex_f_t rr_ex_f[1];
-  rr_ex_mem_t rr_ex_mem[1];
+  rr_ex_mem_t rr_ex_mem[2];
 
   // EX, LSU -> WB
   ex_wb_t wb_i_int[2];
@@ -107,7 +107,7 @@ module backend_top
   ex_wb_t wb_mem[1];
 
   // EX -> LSU
-  ex_lsu_t ex_lsu[1];
+  ex_lsu_t ex_lsu[2];
 
   // EX, LSU -> IQ
   wakeup_t slow_wakeup_mem;

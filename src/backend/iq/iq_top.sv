@@ -45,9 +45,9 @@ module iq_top
   output iq_rr_t rr_f_ff[1],
   output f_payload_t rr_payload_f_ff[1],
 
-  output iq_rr_t rr_mem_ff[1],
-  output mem_payload_t rr_payload_mem_ff[1],
-  output logic [1:0] rr_issue_part_mem_ff[1]
+  output iq_rr_t rr_mem_ff[2],
+  output mem_payload_t rr_payload_mem_ff[2],
+  output logic [1:0] rr_issue_part_mem_ff[2]
 );
 
   // MEMはissue時にwakeupを出さない(slow_wakeupで来る)
