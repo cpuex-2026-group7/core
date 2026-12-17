@@ -23,6 +23,9 @@ module lsu_controller
   output ldq_idx_with_valid_t ld_resp,  // D$の返事が来た
   output ldq_idx_with_valid_t ld_gone_to_wb,
 
+  // AGUから
+  input wire ex_ld_t ex_ld,  // LDQを飛ばしてD$に出す用
+
   // STQ
   input wire stq_controller_t head_store,  // 次にD$に送るstore
   input wire stq_cnt_t stq_cnt,  // STQの中身の数
@@ -102,6 +105,15 @@ module lsu_controller
     ld_req.brmask = apply_br_resolve(ld_req.brmask, br_update_ff);
   end
 
+  dc_req_t agu_direct_req;
+  always_comb begin
+    agu_direct_req = '0;
+    agu_direct_req.valid = ex_ld.valid;
+    agu_direct_req.addr = ex_ld.addr;
+    agu_direct_req.tag.ldq_idx = ex_ld.ldq_idx;
+    agu_direct_req.brmask = apply_br_resolve(ldq[ex_ld.ldq_idx].brmask, br_update_ff);
+  end
+
   // fwdのreq
   fwd_cand_t fwd_req;
   always_comb begin
@@ -147,6 +159,11 @@ module lsu_controller
         n_dc_req_ff = ld_req;
         ld_requested.valid = 1'b1;
         ld_requested.ldq_idx = ld_req.tag.ldq_idx;
+      end else if (agu_direct_req.valid && !(pri_store && store_req.valid) && !flush) begin
+        // AGUから来たloadをreq
+        n_dc_req_ff = agu_direct_req;
+        ld_requested.valid = 1'b1;
+        ld_requested.ldq_idx = agu_direct_req.tag.ldq_idx;
       end else if (store_req.valid) begin
         // storeをreq
         n_dc_req_ff  = store_req;

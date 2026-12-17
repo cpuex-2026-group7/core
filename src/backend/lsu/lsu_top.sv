@@ -181,6 +181,7 @@ module lsu_top
     .ld_requested(ld_requested),
     .ld_resp(ld_resp),
     .ld_gone_to_wb(ld_gone_to_wb),
+    .ex_ld(ex_ld),
     .st_requested(st_requested),
     .st_accepted(st_accepted),
     .stq_fwd(stq_fwd),
