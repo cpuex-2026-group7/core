@@ -178,15 +178,16 @@ module frontend_top #(
       .clk(clk),
       .rst(rst),
       .ghr(ghr),
-      .spec_valid(fire_instr ? cond_branch_mask : '0),
+      .spec_valid(cond_branch_mask),
       .spec_taken(takens),
       .ghr_push_comm(ghr_push_comm),
-      .snap_push(fire_instr ? alive_branch_mask : '0),
+      .snap_push(alive_branch_mask),
       .snap_push_tag(brtag_resp),
       .snap_recov(ber),
       .snap_recov_tag(br_update.tag),
       .snap_recov_taken(br_update.taken),
-      .comm_recov(excp)
+      .comm_recov(excp),
+      .fire_instr(fire_instr)
   );
 
   frontend_pkg::bpd_resp_t bpd_resp;
