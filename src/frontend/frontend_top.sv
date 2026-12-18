@@ -154,14 +154,15 @@ module frontend_top #(
   ) u_ras (
       .clk(clk),
       .rst(rst),
-      .ras_push(fire_instr ? call_mask : '0),
+      .ras_push(call_mask),
       .ras_push_pc(call_ret_pcs),
-      .ras_pop(fire_instr ? ret_mask : '0),
-      .snap_push(fire_instr ? alive_branch_mask : '0),
+      .ras_pop(ret_mask),
+      .snap_push(alive_branch_mask),
       .snap_push_tag(brtag_resp),
       .snap_recov(ber),
       .snap_recov_tag(br_update.tag),
       .comm_recov(excp),
+      .update_en(fire_instr),
       .ras_target(ras_target)
   );
 
@@ -177,15 +178,16 @@ module frontend_top #(
       .clk(clk),
       .rst(rst),
       .ghr(ghr),
-      .spec_valid(fire_instr ? cond_branch_mask : '0),
+      .spec_valid(cond_branch_mask),
       .spec_taken(takens),
       .ghr_push_comm(ghr_push_comm),
-      .snap_push(fire_instr ? alive_branch_mask : '0),
+      .snap_push(alive_branch_mask),
       .snap_push_tag(brtag_resp),
       .snap_recov(ber),
       .snap_recov_tag(br_update.tag),
       .snap_recov_taken(br_update.taken),
-      .comm_recov(excp)
+      .comm_recov(excp),
+      .fire_instr(fire_instr)
   );
 
   frontend_pkg::bpd_resp_t bpd_resp;
