@@ -103,13 +103,13 @@ module lsu_top
   stq_searcher_t stq_searcher[STQ_SIZE];
 
   // load wait table
-  lwt_idx_t disp_lwt_idx[DISP_W];
-  logic disp_wait_load[DISP_W];
-  logic lwt_set;
-  lwt_idx_t lwt_set_idx;
+  lwt_idx_t lwt_idx[DISP_W];
+  lwt_entry_t lwt_data[DISP_W];
+  logic lwt_vio_wen, lwt_fwd_wen;
+  lwt_idx_t lwt_vio_widx, lwt_fwd_widx;
   stq_mask_t stq_addr_valid;
   always_comb begin
-    for (int i = 0; i < DISP_W; i++) disp_lwt_idx[i] = lwt_hash(disp_ld_pc[i]);
+    for (int i = 0; i < DISP_W; i++) lwt_idx[i] = lwt_hash(disp_ld_pc[i]);
     for (int i = 0; i < STQ_SIZE; i++) stq_addr_valid[i] = stq_searcher[i].addr_valid;
   end
 
@@ -118,10 +118,12 @@ module lsu_top
   ) u_load_wait_table (
     .clk(clk),
     .rst(rst),
-    .r_idx(disp_lwt_idx),
-    .wait_load(disp_wait_load),
-    .w_en(lwt_set),
-    .w_idx(lwt_set_idx)
+    .r_idx(lwt_idx),
+    .lwt_data(lwt_data),
+    .vio_w_en(lwt_vio_wen),
+    .vio_w_idx(lwt_vio_widx),
+    .fwd_w_en(lwt_fwd_wen),
+    .fwd_w_idx(lwt_fwd_widx)
   );
   stq_fwd_t stq_fwd[STQ_SIZE];
 
@@ -140,10 +142,12 @@ module lsu_top
     .rst(rst),
     .flush(flush),
     .disp_ld(disp_ld),
-    .disp_lwt_idx(disp_lwt_idx),
-    .disp_wait_load(disp_wait_load),
-    .lwt_set(lwt_set),
-    .lwt_set_idx(lwt_set_idx),
+    .lwt_idx(lwt_idx),
+    .lwt_data(lwt_data),
+    .lwt_vio_wen(lwt_vio_wen),
+    .lwt_vio_widx(lwt_vio_widx),
+    .lwt_fwd_wen_ff(lwt_fwd_wen),
+    .lwt_fwd_widx_ff(lwt_fwd_widx),
     .stq_addr_valid(stq_addr_valid),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_full(disp_ld_full),

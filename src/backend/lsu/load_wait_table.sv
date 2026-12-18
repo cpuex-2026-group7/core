@@ -5,43 +5,62 @@ module load_wait_table
   import lsu_types::*;
 #(
   parameter int DISP_W = 1,
-  parameter int RST_CNT_W = 15  // 2^RST_CNT_Wサイクルごとに全部消す
+  parameter int VIO_RST_CNT_W = 15,  // 2^VIO_RST_CNT_Wサイクルごとに全部消す
+  parameter int FWD_RST_CNT_W = 15  // 2^FWD_RST_CNT_Wサイクルごとに全部消す
 ) (
   input wire logic clk,
   input wire logic rst,
 
   // dispatch
   input wire lwt_idx_t r_idx[DISP_W],
-  output logic wait_load[DISP_W],
+  output lwt_entry_t lwt_data[DISP_W],
 
   // 順序違反でflushしたload
-  input wire logic w_en,
-  input wire lwt_idx_t w_idx
+  input wire logic vio_w_en,
+  input wire lwt_idx_t vio_w_idx,
+  // forward元が見つかったload
+  input wire logic fwd_w_en,
+  input wire lwt_idx_t fwd_w_idx
 );
 
-  logic [ LWT_SIZE-1:0] wait_table;
-  logic [RST_CNT_W-1:0] rst_cnt;
+  lwt_entry_t [LWT_SIZE-1:0] wait_table;
+  logic [VIO_RST_CNT_W-1:0] vio_rst_cnt;
+  logic [FWD_RST_CNT_W-1:0] fwd_rst_cnt;
 
   always_comb begin
     for (int i = 0; i < DISP_W; i++) begin
-      wait_load[i] = wait_table[r_idx[i]];
+      lwt_data[i] = wait_table[r_idx[i]];
     end
   end
 
-  logic [RST_CNT_W-1:0] n_rst_cnt;
-  assign n_rst_cnt = rst_cnt + 1'b1;
+  logic [VIO_RST_CNT_W-1:0] n_vio_rst_cnt;
+  logic [FWD_RST_CNT_W-1:0] n_fwd_rst_cnt;
+  assign n_vio_rst_cnt = vio_rst_cnt + 1'b1;
+  assign n_fwd_rst_cnt = fwd_rst_cnt + 1'b1;
   always_ff @(posedge clk) begin
     if (rst) begin
-      rst_cnt <= 0;
+      vio_rst_cnt <= 0;
+      fwd_rst_cnt <= 0;
     end else begin
-      rst_cnt <= n_rst_cnt;
+      vio_rst_cnt <= n_vio_rst_cnt;
+      fwd_rst_cnt <= n_fwd_rst_cnt;
     end
 
-    if (rst_cnt == '0) begin
-      wait_table <= '0;
+    if (vio_rst_cnt == '0) begin
+      for (int i = 0; i < LWT_SIZE; i++) begin
+        wait_table[i].violation <= 1'b0;
+      end
     end
-    if (w_en) begin
-      wait_table[w_idx] <= 1'b1;
+    if (fwd_rst_cnt == '0) begin
+      for (int i = 0; i < LWT_SIZE; i++) begin
+        wait_table[i].fwd <= 1'b0;
+      end
+    end
+    if (vio_w_en) begin
+      wait_table[vio_w_idx].violation <= 1'b1;
+    end
+    if (fwd_w_en) begin
+      wait_table[fwd_w_idx].fwd <= 1'b1;
     end
   end
 

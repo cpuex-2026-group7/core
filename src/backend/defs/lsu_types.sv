@@ -95,10 +95,11 @@ package lsu_types;
   typedef logic [LDQ_SIZE-1:0] ldq_mask_t;
 
   localparam int LWT_W = 10;  // load wait tableのエントリ数は2^LWT_W
-  typedef logic [LWT_W:0] lwt_idx_t;
+  localparam int LWT_SIZE = 1 << LWT_W;
+  typedef logic [LWT_W-1:0] lwt_idx_t;
 
   function automatic lwt_idx_t lwt_hash(input pc_t pc);
-    return pc[LWT_W:0];
+    return pc[LWT_W-1:0];
   endfunction
 
   // 当たったstoreのビットを落とす
@@ -146,7 +147,9 @@ package lsu_types;
     logic fwd_hit;  // 自分より古いstoreにアドレスが一致するものがある
     stq_idx_t fwd_stq_idx;  // 暫定のforward元
     logic gone_to_wb;
-    logic wait_load;  // 古いstoreのアドレスが全部出るまでD$に出さない
+    logic wait_staddr;  // 古いstoreのアドレスが全部出るまでD$に出さない
+    logic wait_fwd;  // forward元を探し終わるまでD$に出さない
+    logic fwd_searched;  // forward元を探した
     lwt_idx_t lwt_idx;
     preg_t rd;
     rob_idx_t rob_idx;
@@ -174,7 +177,8 @@ package lsu_types;
     logic     fwd_hit;
     stq_idx_t fwd_stq_idx;
     logic     fwd_ready;
-    logic     waiting_for_addr;  // 古いstoreのアドレスを待っているのでD$に出さない
+    logic     waiting_for_addr;    // 古いstoreのアドレスを待っているのでD$に出さない
+    logic     waiting_for_search;  // forward元を探し終わるのを待っているのでD$に出さない
     preg_t    rd;
     rob_idx_t rob_idx;
     brmask_t  brmask;
@@ -274,6 +278,11 @@ package lsu_types;
     lsu_tag_t tag;
     word_t    rdata;
   } dc_resp_t;
+
+  typedef struct packed {
+    logic violation;
+    logic fwd;
+  } lwt_entry_t;
 
 endpackage
 
