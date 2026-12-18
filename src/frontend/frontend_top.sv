@@ -154,14 +154,15 @@ module frontend_top #(
   ) u_ras (
       .clk(clk),
       .rst(rst),
-      .ras_push(fire_instr ? call_mask : '0),
+      .ras_push(call_mask),
       .ras_push_pc(call_ret_pcs),
-      .ras_pop(fire_instr ? ret_mask : '0),
-      .snap_push(fire_instr ? alive_branch_mask : '0),
+      .ras_pop(ret_mask),
+      .snap_push(alive_branch_mask),
       .snap_push_tag(brtag_resp),
       .snap_recov(ber),
       .snap_recov_tag(br_update.tag),
       .comm_recov(excp),
+      .update_en(fire_instr),
       .ras_target(ras_target)
   );
 
