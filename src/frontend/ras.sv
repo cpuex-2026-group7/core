@@ -19,6 +19,7 @@ module ras #(
 
     // load violation flush (committed call/ret tracking can replace reset when added)
     input wire logic comm_recov,
+    input wire logic update_en,
 
     output types::pc_t ras_target
 );
@@ -121,7 +122,7 @@ module ras #(
           cur_entry[cur_head] = ras_push_pc[i];
         end
         default: ;
-      endcase
+      endcasen
       snap_after_lane[i] = '{head: cur_head, tos: cur_entry[cur_head]};
     end
     head_next  = cur_head;
@@ -136,7 +137,7 @@ module ras #(
     end else if (snap_recov) begin
       head                             <= snap[snap_recov_tag].head;
       entry[snap[snap_recov_tag].head] <= snap[snap_recov_tag].tos;
-    end else begin
+    end else if (update_en) begin
       head  <= head_next;
       entry <= entry_next;
     end
@@ -147,7 +148,7 @@ module ras #(
       for (int i = 0; i < MAX_BR; i++) begin
         snap[i] <= '{head: LAST_IDX, tos: '0};
       end
-    end else if (!snap_recov) begin
+    end else if (update_en && !snap_recov) begin
       for (int i = 0; i < FETCH_W; i++) begin
         if (snap_push[i]) begin
           snap[snap_push_tag[i]] <= snap_after_lane[i];

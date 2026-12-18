@@ -22,20 +22,19 @@ module ghr #(
     input wire ooo_types::br_tag_t snap_recov_tag,
     input wire logic snap_recov_taken,
 
-    input wire logic comm_recov
+    input wire logic comm_recov,
+    input wire logic fire_instr
 );
 
-  localparam int MAX_BR = ooo_types::MAX_BR;
+  localparam int MAX_BR  = ooo_types::MAX_BR;
   localparam int FETCH_W = frontend_pkg::FETCH_W;
 
   logic [GHR_ENTRY-1:0] ghr_snapshot[MAX_BR];
   logic [MAX_BR-1:0] snap_is_cond;
   logic [GHR_ENTRY-1:0] ghr_commited;
 
-  function automatic logic [GHR_ENTRY-1:0] push_comm(
-      input logic [GHR_ENTRY-1:0] hist,
-      input frontend_pkg::ghr_push_t push_info
-  );
+  function automatic logic [GHR_ENTRY-1:0] push_comm(input logic [GHR_ENTRY-1:0] hist,
+                                                     input frontend_pkg::ghr_push_t push_info);
     logic [GHR_ENTRY-1:0] mask;
     mask = (GHR_ENTRY'(1) << push_info.size) - GHR_ENTRY'(1);
     return (hist << push_info.size) | (GHR_ENTRY'(push_info.taken) & mask);
@@ -70,7 +69,7 @@ module ghr #(
       ghr <= ghr_comm_next;
     end else if (snap_recov) begin
       ghr <= ghr_recov_next;
-    end else begin
+    end else if (fire_instr) begin
       ghr <= ghr_spec_next;
     end
   end
@@ -81,7 +80,7 @@ module ghr #(
         ghr_snapshot[i] <= '0;
       end
       snap_is_cond <= '0;
-    end else if (!comm_recov && !snap_recov) begin
+    end else if (!comm_recov && !snap_recov && fire_instr) begin
       for (int i = 0; i < FETCH_W; i++) begin
         if (snap_push[i]) begin
           ghr_snapshot[snap_push_tag[i]] <= ghr_before_lane[i];
@@ -94,7 +93,7 @@ module ghr #(
   always_ff @(posedge clk) begin : update_commit
     if (rst) begin
       ghr_commited <= '0;
-    end else begin
+    end else begin  // commit recovery is accepted even on frontend stall.
       ghr_commited <= ghr_comm_next;
     end
   end
