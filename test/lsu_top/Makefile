@@ -2,6 +2,7 @@
 #
 #   make                         ビルドして実行
 #   make CYCLES=1000000 SEED=7   ランダムテストのサイクル数と乱数の種
+#   make ARGS='+trace_from=100 +trace_to=200'   その区間の動きを表示
 #   make lint                    テストベンチと RTL を Verilator の -Wall で lint だけする
 #   make clean                   ビルド結果を消す
 #
@@ -20,7 +21,7 @@ endif
 # package は使う側より先に読む
 PKGS := $(addprefix $(RTL_DIR)/defs/,types.sv ooo_types.sv isa.sv uop_types.sv) \
         $(addprefix $(RTL_DIR)/backend/defs/,back_types.sv iq_types.sv rr_types.sv ex_types.sv rob_types.sv lsu_types.sv)
-MODS := lsu_top ldq stq lsu_controller lsu_searcher
+MODS := lsu_top ldq stq lsu_controller lsu_searcher load_wait_table
 find_mod = $(shell grep -rlE '^\s*module\s+$(1)\b' --include='*.sv' $(RTL_DIR) /dev/null)
 RTL := $(foreach m,$(MODS),$(call find_mod,$(m)))
 ifneq ($(words $(RTL)),$(words $(MODS)))
@@ -40,7 +41,7 @@ VFLAGS := --binary --timing --build-jobs 0 --verilate-jobs 1 --top-module tb_lsu
 run:
 	@command -v verilator >/dev/null || { echo "verilator が無い。WSL で sudo apt install verilator を実行して"; exit 1; }
 	verilator $(VFLAGS) --Mdir obj_dir $(PKGS) $(RTL) $(TB) -o Vtb_lsu_top
-	./obj_dir/Vtb_lsu_top +cycles=$(CYCLES) +seed=$(SEED)
+	./obj_dir/Vtb_lsu_top +cycles=$(CYCLES) +seed=$(SEED) $(ARGS)
 
 lint:
 	verilator --lint-only --timing -Wall -Wno-DECLFILENAME -Wno-TIMESCALEMOD --top-module tb_lsu_top \
