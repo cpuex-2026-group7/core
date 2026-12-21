@@ -453,6 +453,7 @@ module core_top #(
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
     .dc_kill_all_ff(dc_kill_all_ff),
     .dc_req_accepted(dc_req_accepted[0]),
+    .dc_resp_ack_ff(),
     .dc_resp_valid_ff(dc_resp_valid_ff[0]),
     .dc_resp_rdata_ff(dc_resp_rdata_ff[0]),
     .dc_resp_tag_ff(dc_resp_tag_ff[0]),

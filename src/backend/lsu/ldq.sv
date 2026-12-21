@@ -130,8 +130,7 @@ module ldq
     disp_tail[0] = ldq_tail;
     for (int i = 0; i < DISP_W; i++) begin
       disp_ldq_idx[i] = disp_tail[i].ldq_idx;
-      // D$の返事待ちのスロットには入れない
-      disp_full[i] = ldq_ptr_full(ldq_head, disp_tail[i]) || ldq_ff[disp_tail[i].ldq_idx].ld_requested;
+      disp_full[i] = ldq_ptr_full(ldq_head, disp_tail[i]);
 
       // snapshotを詰める
       if (disp_br_valid[i]) begin
