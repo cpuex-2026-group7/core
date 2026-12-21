@@ -7,10 +7,10 @@ package ooo_types;
 
   localparam int LREG_NUM = 1 << $bits(rf_idx_t);
 `ifdef CFG_PREG_NUM
-  localparam int PREG_NUM_INT = `CFG_PREG_NUM;
+  localparam int PREG_NUM_INT   = `CFG_PREG_NUM;
   localparam int PREG_NUM_FLOAT = `CFG_PREG_NUM;
 `else
-  localparam int PREG_NUM_INT = 64;
+  localparam int PREG_NUM_INT   = 64;
   localparam int PREG_NUM_FLOAT = 64;
 `endif
   localparam int PREG_W = $clog2((PREG_NUM_INT > PREG_NUM_FLOAT) ? PREG_NUM_INT : PREG_NUM_FLOAT);
@@ -41,6 +41,7 @@ package ooo_types;
   localparam int FTQ_IDX_WIDTH = 5;
 `endif
   localparam int DISPATCH_W = 2;
+  localparam int DC_PORT_W  = 1;
 
   typedef enum logic [1:0] {
     PREG_TYPE_INT   = 2'b00,

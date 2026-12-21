@@ -33,7 +33,7 @@ module iq_top
   output logic disp_full_mem_ff,
 
   // slow wakeup
-  input wire wakeup_t slow_wakeup_mem,
+  input wire wakeup_t slow_wakeup_mem[DC_PORT_W],
 
   // ex_topのFFから
   input wire br_update_t br_update_ff,
@@ -45,9 +45,9 @@ module iq_top
   output iq_rr_t rr_f_ff[1],
   output f_payload_t rr_payload_f_ff[1],
 
-  output iq_rr_t rr_mem_ff[1],
-  output mem_payload_t rr_payload_mem_ff[1],
-  output logic [1:0] rr_issue_part_mem_ff[1]
+  output iq_rr_t rr_mem_ff[2],
+  output mem_payload_t rr_payload_mem_ff[2],
+  output logic [1:0] rr_issue_part_mem_ff[2]
 );
 
   // MEMはissue時にwakeupを出さない(slow_wakeupで来る)
@@ -55,8 +55,8 @@ module iq_top
   wakeup_t iq_f_wakeup[1];
 
   // Iはintにしかならないのでそのまま入れる。Fはintかfloatかなし
-  localparam int WAKEUP_W_INT   = 4;
-  localparam int WAKEUP_W_FLOAT = 2;
+  localparam int WAKEUP_W_INT   = 3 + DC_PORT_W;
+  localparam int WAKEUP_W_FLOAT = 1 + DC_PORT_W;
   wakeup_t wakeup_int[WAKEUP_W_INT];
   wakeup_t wakeup_float[WAKEUP_W_FLOAT];
 
@@ -151,9 +151,8 @@ module iq_top
     .disp_full_ff(disp_full_mem_ff),
 
     // wakeup bus
-    .coming_wakeup_int(wakeup_int),
+    .coming_wakeup_int  (wakeup_int),
     .coming_wakeup_float(wakeup_float),
-    .sending_wakeup(),
 
     // ex_topのFFから
     .br_update_ff(br_update_ff),
@@ -173,10 +172,13 @@ module iq_top
     wakeup_int[0]   = iq_i_wakeup[0];
     wakeup_int[1]   = iq_i_wakeup[1];
     wakeup_int[2]   = type_check(iq_f_wakeup[0], PREG_TYPE_INT);  // ftoi
-    wakeup_int[3]   = type_check(slow_wakeup_mem, PREG_TYPE_INT);
 
     wakeup_float[0] = type_check(iq_f_wakeup[0], PREG_TYPE_FLOAT);
-    wakeup_float[1] = type_check(slow_wakeup_mem, PREG_TYPE_FLOAT);
+
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      wakeup_int[3+p]   = type_check(slow_wakeup_mem[p], PREG_TYPE_INT);
+      wakeup_float[1+p] = type_check(slow_wakeup_mem[p], PREG_TYPE_FLOAT);
+    end
   end
 
   function automatic logic get_preg_ready(input preg_t preg, input logic ready_int[PREG_NUM_INT],

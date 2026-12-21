@@ -94,6 +94,16 @@ package lsu_types;
   typedef logic [STQ_SIZE-1:0] stq_mask_t;
   typedef logic [LDQ_SIZE-1:0] ldq_mask_t;
 
+  // load wait tableのエントリ数はviolationが2^LWT_VIO_W、fwdが2^LWT_FWD_W
+  localparam int LWT_VIO_W = 10;
+  localparam int LWT_FWD_W = 12;
+  localparam int LWT_W = (LWT_VIO_W > LWT_FWD_W) ? LWT_VIO_W : LWT_FWD_W;  // 大きい方
+  typedef logic [LWT_W-1:0] lwt_idx_t;
+
+  function automatic lwt_idx_t lwt_hash(input pc_t pc);
+    return pc[LWT_W-1:0];
+  endfunction
+
   // 当たったstoreのビットを落とす
   function automatic stq_mask_t apply_st_resolve(input stq_mask_t brmask, input stq_mask_t release_mask);
     return brmask & ~release_mask;
@@ -131,14 +141,19 @@ package lsu_types;
     logic valid;
     logic addr_valid;
     addr_t addr;
-    logic ld_requested;  // NACK来たら落とす
-    logic stale;  // D$に出した後に古いstoreとアドレスが一致した。respを捨てて出し直す
+    logic ld_requested;  // D$の返事待ち
+    logic stale;  // D$に出した後に古いstoreとアドレスが一致した
     stq_mask_t older_st_mask;  // 自分より古いstoreのmask
     stq_idx_t tail_stq_idx;  // dispatch時のSTQのtail
     logic violated;  // load順序違反
     logic fwd_hit;  // 自分より古いstoreにアドレスが一致するものがある
     stq_idx_t fwd_stq_idx;  // 暫定のforward元
-    logic gone_to_wb;  // WBに進んだ
+    logic gone_to_wb;
+    logic woken_up_by_hit;
+    logic wait_staddr;  // 古いstoreのアドレスが全部出るまでD$に出さない
+    logic wait_fwd;  // forward元を探し終わるまでD$に出さない
+    logic fwd_searched;  // forward元を探した
+    lwt_idx_t lwt_idx;
     preg_t rd;
     rob_idx_t rob_idx;
     brmask_t brmask;
@@ -151,9 +166,6 @@ package lsu_types;
     addr_t    addr;
     logic     data_valid;
     word_t    data;
-    logic     st_requested;  // D$に出した(返事はまだ)
-    logic     stale;         // nackでなかったことになった
-    logic     stored;        // D$がACKした
     rob_idx_t rob_idx;
   } stq_entry_t;
 
@@ -165,9 +177,12 @@ package lsu_types;
     logic     ld_requested;
     logic     stale;
     logic     gone_to_wb;
+    logic     woken_up_by_hit;
     logic     fwd_hit;
     stq_idx_t fwd_stq_idx;
     logic     fwd_ready;
+    logic     waiting_for_addr;    // 古いstoreのアドレスを待っているのでD$に出さない
+    logic     waiting_for_search;  // forward元を探し終わるのを待っているのでD$に出さない
     preg_t    rd;
     rob_idx_t rob_idx;
     brmask_t  brmask;
@@ -187,10 +202,9 @@ package lsu_types;
 
   // STQからcontrollerへ
   typedef struct packed {
-    logic     valid;    // commit済みでまだD$に出していない
-    stq_idx_t stq_idx;
-    addr_t    addr;
-    word_t    data;
+    logic  valid;  // commit済みでまだD$に出していない
+    addr_t addr;
+    word_t data;
   } stq_controller_t;
 
   // STQからsearcherへ
@@ -220,11 +234,21 @@ package lsu_types;
 
   // searcherからLDQへ
   typedef struct packed {
-    logic     hit;
-    stq_idx_t stq_idx;
-    logic     data_valid;  // forward元のデータが来てるか？
+    logic     valid;
+    ldq_idx_t ldq_idx;     // 対象のload
+    logic     hit;         // forward元がある
+    stq_idx_t stq_idx;     // forward元
+    logic     data_valid;  // forward元のデータが来てるか
     logic     released;    // forward元がこのサイクルに解放される
-  } nload_fwd_src_t;
+  } ld_search_t;
+
+  // searcherからLDQへ
+  typedef struct packed {
+    logic      valid;
+    stq_idx_t  stq_idx;         // 対象のstore
+    ldq_mask_t violation_mask;  // WB済みのloadが違反
+    ldq_mask_t stale_mask;      // D$の返事を捨ててforward元をこのstoreにする
+  } st_search_t;
 
   // forwardするloadの候補
   typedef struct packed {
@@ -237,10 +261,8 @@ package lsu_types;
   typedef struct packed {
     logic     is_store;
     ldq_idx_t ldq_idx;
-    stq_idx_t stq_idx;
   } lsu_tag_t;
 
-  // D$に渡すtagの幅
   localparam int DC_TAG_W = $bits(lsu_tag_t);
 
   // controllerからD$へ
@@ -257,9 +279,13 @@ package lsu_types;
   typedef struct packed {
     logic     valid;
     lsu_tag_t tag;
-    logic     ack;    // 1:ack, 0:nack
     word_t    rdata;
   } dc_resp_t;
+
+  typedef struct packed {
+    logic violation;
+    logic fwd;
+  } lwt_entry_t;
 
 endpackage
 

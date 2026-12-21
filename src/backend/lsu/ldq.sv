@@ -18,6 +18,8 @@ module ldq
 
   // dispatch
   input wire disp_ldq_t disp_ld[DISP_W],
+  input wire lwt_idx_t lwt_idx[DISP_W],
+  input wire lwt_entry_t lwt_data[DISP_W],  // load wait tableを引いた結果
   output ldq_idx_t disp_ldq_idx[DISP_W],
   output logic disp_full[DISP_W],
   output logic disp_full_all,  // 入力非依存の保守的full (空き < DISP_W)
@@ -28,21 +30,23 @@ module ldq
   // STQから
   input wire older_st_t older_st[DISP_W],
   input wire stq_mask_t stq_release_mask,  // このサイクルに解放したSTQのエントリ。older_st_maskから落とす
-  input wire stq_mask_t stq_data_valid_ff,  // fwd_readyを作る用
+  input wire stq_mask_t stq_data_valid_ff,  // fwd_data_validを作る用
+  input wire stq_mask_t stq_addr_valid,  // loadが古いstoreの全部のアドレスを待つ用
 
-  // AGUから
-  input wire ex_lsu_t ex_lsu,
+  // AGUから (t+2)
+  input wire ex_ld_t ex_ld,
+  input wire ex_st_t ex_st,
 
   // controller
-  input wire ldq_idx_with_valid_t ld_requested,
-  input wire ldq_idx_with_valid_t ld_nack,
-  input wire ldq_idx_with_valid_t ld_gone_to_wb,
+  input wire ldq_idx_with_valid_t ld_requested[DC_PORT_W],
+  input wire ldq_idx_with_valid_t ld_resp[DC_PORT_W],  // D$の返事が来た
+  input wire ldq_idx_with_valid_t ld_gone_to_wb[DC_PORT_W],
+  input wire ldq_idx_with_valid_t ld_woken_up_by_hit[DC_PORT_W],  // D$のヒットでwakeupした
   output ldq_idx_t ldq_head_idx,
 
-  // searcher
-  input wire ldq_mask_t violation_mask,  // WBに出た後のloadが違反
-  input wire ldq_mask_t stale_mask,  // WBに出る前のloadでアドレス一致したもの
-  input wire nload_fwd_src_t nload_fwd_src,  // AGUに来たloadのforward元
+  // searcherから (t+3)
+  input wire ld_search_t ld_search,
+  input wire st_search_t st_search,
 
   // controller、searcherへ
   output ldq_controller_t ldq_controller_ff[LDQ_SIZE],
@@ -51,12 +55,19 @@ module ldq
   // EXから
   input wire br_update_t br_update_ff,
 
+  // load wait tableへ
+  output logic lwt_vio_wen,
+  output lwt_idx_t lwt_vio_widx,
+  output logic lwt_fwd_wen_ff,
+  output lwt_idx_t lwt_fwd_widx_ff,
+
   // ROB
   input wire logic commit_ld[COMMIT_W],
   output load_violation_t load_violation[COMMIT_W]  // headからk番目のloadまでについて情報提供
 );
 
   ldq_mask_t forward_ready_ff;
+  ldq_mask_t all_addr_valid_ff;
 
   ldq_ptr_t ldq_head, ldq_tail;
   ldq_ptr_t ldq_tail_snapshot[MAX_BR];
@@ -66,7 +77,18 @@ module ldq
 
   ldq_cnt_t ldq_cnt;
   assign ldq_cnt = ldq_ptr_dist(ldq_head, ldq_tail);
-  assign disp_full_all = (ldq_cnt_t'(LDQ_SIZE) - ldq_cnt) < ldq_cnt_t'(DISP_W);
+  // 入れる先のDISP_W個のスロットに返事待ちあるか？
+  logic tail_pending;
+  always_comb begin
+    ldq_ptr_t p;
+    p = ldq_tail;
+    tail_pending = 1'b0;
+    for (int i = 0; i < DISP_W; i++) begin
+      tail_pending |= ldq_ff[p.ldq_idx].ld_requested;
+      p = ldq_ptr_inc(p);
+    end
+  end
+  assign disp_full_all = (ldq_cnt_t'(LDQ_SIZE) - ldq_cnt) < ldq_cnt_t'(DISP_W) || tail_pending;
 
   // ldq_ffからcontroller,searcherへ
   always_comb begin
@@ -77,9 +99,12 @@ module ldq
       ldq_controller_ff[i].ld_requested = ldq_ff[i].ld_requested;
       ldq_controller_ff[i].stale = ldq_ff[i].stale;
       ldq_controller_ff[i].gone_to_wb = ldq_ff[i].gone_to_wb;
+      ldq_controller_ff[i].woken_up_by_hit = ldq_ff[i].woken_up_by_hit;
       ldq_controller_ff[i].fwd_hit = ldq_ff[i].fwd_hit;
       ldq_controller_ff[i].fwd_stq_idx = ldq_ff[i].fwd_stq_idx;
       ldq_controller_ff[i].fwd_ready = forward_ready_ff[i];
+      ldq_controller_ff[i].waiting_for_addr = ldq_ff[i].wait_staddr && !all_addr_valid_ff[i];
+      ldq_controller_ff[i].waiting_for_search = ldq_ff[i].wait_fwd && !ldq_ff[i].fwd_searched;
       ldq_controller_ff[i].rd = ldq_ff[i].rd;
       ldq_controller_ff[i].rob_idx = ldq_ff[i].rob_idx;
       ldq_controller_ff[i].brmask = ldq_ff[i].brmask;
@@ -149,7 +174,10 @@ module ldq
     end
     // kill_mask
     for (int i = 0; i < LDQ_SIZE; i++) begin
-      n_ldq_ff[i].valid &= !br_kill_check(ldq_ff[i].brmask, br_update_ff);
+      if (ldq_ff[i].valid && br_kill_check(ldq_ff[i].brmask, br_update_ff)) begin
+        n_ldq_ff[i].valid = 1'b0;
+        n_ldq_ff[i].ld_requested = 1'b0;  // これも落とす
+      end
     end
     // store resolve
     for (int i = 0; i < LDQ_SIZE; i++) begin
@@ -157,23 +185,33 @@ module ldq
     end
 
     // requested
-    if (ld_requested.valid) begin
-      n_ldq_ff[ld_requested.ldq_idx].ld_requested = 1'b1;
-    end
-    // gone_to_wb
-    if (ld_gone_to_wb.valid) begin
-      n_ldq_ff[ld_gone_to_wb.ldq_idx].ld_requested = 1'b0;
-      n_ldq_ff[ld_gone_to_wb.ldq_idx].gone_to_wb   = 1'b1;
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      if (ld_requested[p].valid) begin
+        n_ldq_ff[ld_requested[p].ldq_idx].ld_requested = 1'b1;
+      end
+      // gone_to_wb
+      if (ld_gone_to_wb[p].valid) begin
+        n_ldq_ff[ld_gone_to_wb[p].ldq_idx].gone_to_wb = 1'b1;
+      end
+      // ヒットでwakeup
+      if (ld_woken_up_by_hit[p].valid) begin
+        n_ldq_ff[ld_woken_up_by_hit[p].ldq_idx].gone_to_wb = 1'b1;
+        n_ldq_ff[ld_woken_up_by_hit[p].ldq_idx].woken_up_by_hit = 1'b1;
+      end
     end
     // violation,stale
     for (int i = 0; i < LDQ_SIZE; i++) begin
-      n_ldq_ff[i].violated |= violation_mask[i] | (n_ldq_ff[i].gone_to_wb & stale_mask[i]);  // wbまで行った救いようのない違反
-      n_ldq_ff[i].stale |= n_ldq_ff[i].ld_requested & stale_mask[i];  // wbに行く前なのでstaleにして救う
+      // wbまで行った救いようのない違反
+      n_ldq_ff[i].violated |= st_search.violation_mask[i] | (n_ldq_ff[i].gone_to_wb & st_search.stale_mask[i]);
+      // wbに行く前なのでstaleにして救う hitしたものはstaleにしない
+      n_ldq_ff[i].stale |= n_ldq_ff[i].ld_requested & st_search.stale_mask[i] & !n_ldq_ff[i].gone_to_wb;
     end
-    // nack
-    if (ld_nack.valid) begin
-      n_ldq_ff[ld_nack.ldq_idx].ld_requested = 1'b0;
-      n_ldq_ff[ld_nack.ldq_idx].stale = 1'b0;
+    // 返事が来た
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      if (ld_resp[p].valid) begin
+        n_ldq_ff[ld_resp[p].ldq_idx].ld_requested = 1'b0;
+        n_ldq_ff[ld_resp[p].ldq_idx].stale = 1'b0;
+      end
     end
 
     // dispatch
@@ -189,9 +227,14 @@ module ldq
           n_ldq_ff[disp_ldq_idx[i]].violated = 1'b0;
           n_ldq_ff[disp_ldq_idx[i]].fwd_hit = 1'b0;
           n_ldq_ff[disp_ldq_idx[i]].gone_to_wb = 1'b0;
+          n_ldq_ff[disp_ldq_idx[i]].woken_up_by_hit = 1'b0;
           n_ldq_ff[disp_ldq_idx[i]].rd = disp_ld[i].rd;
           n_ldq_ff[disp_ldq_idx[i]].rob_idx = disp_ld[i].rob_idx;
           n_ldq_ff[disp_ldq_idx[i]].brmask = apply_br_resolve(disp_ld[i].brmask, br_update_ff);
+          n_ldq_ff[disp_ldq_idx[i]].wait_staddr = lwt_data[i].violation;
+          n_ldq_ff[disp_ldq_idx[i]].wait_fwd = lwt_data[i].fwd;
+          n_ldq_ff[disp_ldq_idx[i]].fwd_searched = 1'b0;
+          n_ldq_ff[disp_ldq_idx[i]].lwt_idx = lwt_idx[i];
         end
       end
     end
@@ -199,24 +242,32 @@ module ldq
     // stq_releaseによるforward元の解放
     for (int i = 0; i < LDQ_SIZE; i++) begin
       if (stq_release_mask[ldq_ff[i].fwd_stq_idx]) begin
+        n_ldq_ff[i].stale |= n_ldq_ff[i].fwd_hit && n_ldq_ff[i].ld_requested;
         n_ldq_ff[i].fwd_hit = 1'b0;
       end
     end
 
     // AGUから
-    if (!ex_lsu.is_store && ex_lsu.addr_valid) begin
+    if (ex_ld.valid) begin
       // loadのアドレスが来た場合
-      n_ldq_ff[ex_lsu.ldq_idx].addr_valid = 1'b1;
-      n_ldq_ff[ex_lsu.ldq_idx].addr = ex_lsu.addr;
-      n_ldq_ff[ex_lsu.ldq_idx].fwd_hit = nload_fwd_src.hit && !nload_fwd_src.released;
-      n_ldq_ff[ex_lsu.ldq_idx].fwd_stq_idx = nload_fwd_src.stq_idx;
+      n_ldq_ff[ex_ld.ldq_idx].addr_valid = 1'b1;
+      n_ldq_ff[ex_ld.ldq_idx].addr = ex_ld.addr;
     end
-    if (ex_lsu.is_store && ex_lsu.addr_valid) begin
-      // storeのアドレスが来た場合
+
+    // searcherから
+    if (ld_search.valid) begin
+      // loadのforward元を探した結果
+      n_ldq_ff[ld_search.ldq_idx].fwd_hit = ld_search.hit && !ld_search.released;
+      n_ldq_ff[ld_search.ldq_idx].fwd_stq_idx = ld_search.stq_idx;
+      n_ldq_ff[ld_search.ldq_idx].fwd_searched = 1'b1;
+    end
+    if (st_search.valid) begin
+      // storeのアドレスで探した結果
       for (int i = 0; i < LDQ_SIZE; i++) begin
-        if (stale_mask[i]) begin
-          n_ldq_ff[i].fwd_hit = !stq_release_mask[ex_lsu.stq_idx];
-          n_ldq_ff[i].fwd_stq_idx = ex_lsu.stq_idx;
+        // (staleはhitが判明する前に立てている)
+        if (st_search.stale_mask[i] && !n_ldq_ff[i].gone_to_wb) begin
+          n_ldq_ff[i].fwd_hit = 1'b1;
+          n_ldq_ff[i].fwd_stq_idx = st_search.stq_idx;  // 新しいstoreに付け替える
         end
       end
     end
@@ -234,10 +285,27 @@ module ldq
       n_ldq_tail = n_ldq_head;
       for (int i = 0; i < LDQ_SIZE; i++) begin
         n_ldq_ff[i].valid = 1'b0;
+        n_ldq_ff[i].ld_requested = 1'b0;
       end
     end else if (br_update_ff.mispredict) begin
       n_ldq_tail = ldq_tail_snapshot[br_update_ff.tag];
     end
+  end
+
+  // 古いstoreのアドレスが全部出たか?
+  always_ff @(posedge clk) begin
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      all_addr_valid_ff[i] <= !(|(n_ldq_ff[i].older_st_mask & ~stq_addr_valid));
+    end
+  end
+
+  assign lwt_vio_wen  = flush && ldq_ff[ldq_head.ldq_idx].valid && ldq_ff[ldq_head.ldq_idx].violated;
+  assign lwt_vio_widx = ldq_ff[ldq_head.ldq_idx].lwt_idx;
+
+  always_ff @(posedge clk) begin
+    lwt_fwd_wen_ff  <= ld_search.valid && ld_search.hit;
+    lwt_fwd_widx_ff <= ldq_ff[ld_search.ldq_idx].lwt_idx;
+    if (rst) lwt_fwd_wen_ff <= 1'b0;
   end
 
   // violation
@@ -278,23 +346,19 @@ module ldq
   always_comb begin
     for (int i = 0; i < LDQ_SIZE; i++) begin
       fwd_data_valid[i] = stq_data_valid_ff[ldq_ff[i].fwd_stq_idx];
-      if (!ex_lsu.is_store) begin
-        if (ex_lsu.addr_valid && ex_lsu.ldq_idx == ldq_idx_t'(i)) begin
-          // loadのアドレスが来た
-          fwd_data_valid[i] = nload_fwd_src.data_valid;
-        end
-      end else begin
-        if (ex_lsu.data_valid) begin
-          // storeのデータが来た
-          fwd_data_valid[i] |= (ex_lsu.stq_idx == ldq_ff[i].fwd_stq_idx);
-        end
-        if (ex_lsu.addr_valid) begin
-          // storeのアドレスが来て
-          if (stale_mask[i]) begin
-            // アドレス一致している
-            fwd_data_valid[i] = stq_data_valid_ff[ex_lsu.stq_idx] || ex_lsu.data_valid;  // (上書き)
-          end
-        end
+      // storeのデータが来た
+      if (ex_st.data_valid) begin
+        fwd_data_valid[i] |= (ex_st.stq_idx == ldq_ff[i].fwd_stq_idx);
+      end
+      // staleしていたやつ
+      if (st_search.valid && st_search.stale_mask[i]) begin
+        // stq既存のやつ+AGUから
+        fwd_data_valid[i] = stq_data_valid_ff[st_search.stq_idx] ||
+                            (ex_st.data_valid && ex_st.stq_idx == st_search.stq_idx);
+      end
+      // 新規
+      if (ld_search.valid && ld_search.ldq_idx == ldq_idx_t'(i)) begin
+        fwd_data_valid[i] = ld_search.data_valid;
       end
     end
   end
@@ -305,7 +369,7 @@ module ldq
       forward_ready_ff <= '0;
     end else begin
       for (int i = 0; i < LDQ_SIZE; i++) begin
-        forward_ready_ff[i] <= n_ldq_ff[i].valid && n_ldq_ff[i].addr_valid && !n_ldq_ff[i].ld_requested && !n_ldq_ff[i].gone_to_wb && n_ldq_ff[i].fwd_hit && fwd_data_valid[i];
+        forward_ready_ff[i] <= n_ldq_ff[i].valid && n_ldq_ff[i].addr_valid && !n_ldq_ff[i].gone_to_wb && n_ldq_ff[i].fwd_hit && fwd_data_valid[i];
       end
     end
   end

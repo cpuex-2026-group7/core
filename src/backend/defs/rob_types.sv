@@ -7,8 +7,8 @@ package rob_types;
   import uop_types::*;
   import isa::*;
 
-  // 完了通知ポート数 (EU_I 2本, EU_MEM(load), EU_F + store)
-  localparam int COMPLETE_EU_W = 4;
+  // 完了通知ポート数 (EU_I 2本, EU_F, store, LSUのslow_wakeup)
+  localparam int COMPLETE_EU_W = 3 + DC_PORT_W;
   localparam int COMPLETE_W    = COMPLETE_EU_W + 1;
 
   // WBからROBへの完了通知

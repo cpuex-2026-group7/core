@@ -55,26 +55,27 @@ module backend_top
 
   // ROB
   output complete_t complete_idx[COMPLETE_EU_W],
-  output complete_t complete_st,
+  output complete_t complete_st_ff,
   output logic stq_store_done,
   output load_violation_t load_violation[COMMIT_W],
   input wire logic commit_ld[COMMIT_W],
   input wire logic commit_st[COMMIT_W],
 
   // D$
-  output logic dc_req_valid_ff,
-  output logic dc_req_we_ff,
-  output logic [31:0] dc_req_addr_ff,
-  output logic [31:0] dc_req_wdata_ff,
-  output logic [DC_TAG_W-1:0] dc_req_tag_ff,
-  output logic [MAX_BR-1:0] dc_req_brmask_ff,
+  output logic dc_req_valid_ff[DC_PORT_W],
+  output logic dc_req_we_ff[DC_PORT_W],
+  output logic [31:0] dc_req_addr_ff[DC_PORT_W],
+  output logic [31:0] dc_req_wdata_ff[DC_PORT_W],
+  output logic [DC_TAG_W-1:0] dc_req_tag_ff[DC_PORT_W],
+  output logic [MAX_BR-1:0] dc_req_brmask_ff[DC_PORT_W],
 
-  input wire logic dc_req_accepted,
+  input wire logic dc_req_accepted[DC_PORT_W],
 
-  input wire logic dc_resp_valid_ff,
-  input wire logic dc_resp_ack_ff,
-  input wire logic [31:0] dc_resp_rdata_ff,
-  input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
+  input wire logic dc_resp_valid_ff[DC_PORT_W],
+  input wire logic [31:0] dc_resp_rdata_ff[DC_PORT_W],
+  input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff[DC_PORT_W],
+  input wire logic dc_hit[DC_PORT_W],
+  input wire logic [DC_TAG_W-1:0] dc_hit_tag[DC_PORT_W],
 
   output logic [MAX_BR-1:0] dc_br_kill_mask_ff,
   output logic [MAX_BR-1:0] dc_br_resolve_mask_ff,
@@ -90,27 +91,34 @@ module backend_top
   i_payload_t rr_payload_i_ff[2];
   iq_rr_t rr_f_ff[1];
   f_payload_t rr_payload_f_ff[1];
-  iq_rr_t rr_mem_ff[1];
-  mem_payload_t rr_payload_mem_ff[1];
-  logic [1:0] rr_issue_part_mem_ff[1];
+  iq_rr_t rr_mem_ff[2];
+  mem_payload_t rr_payload_mem_ff[2];
+  logic [1:0] rr_issue_part_mem_ff[2];
 
   // RR -> EX
   rr_ex_i_t rr_ex_i[2];
   rr_ex_f_t rr_ex_f[1];
-  rr_ex_mem_t rr_ex_mem[1];
+  rr_ex_mem_t rr_ex_mem[2];
 
   // EX, LSU -> WB
   ex_wb_t wb_i_int[2];
   ex_wb_t wb_f_float;
   ex_wb_t wb_f_int;
   ex_wb_t bypass_f_float;
-  ex_wb_t wb_mem[1];
+  ex_wb_t wb_mem[DC_PORT_W];
+
+  // LDQとMEM IQには同じスロットでdispatchされる
+  pc_t disp_ld_pc[LSU_DISP_W];
+  always_comb begin
+    for (int i = 0; i < LSU_DISP_W; i++) disp_ld_pc[i] = disp_uop_mem[i].pc;
+  end
 
   // EX -> LSU
-  ex_lsu_t ex_lsu[1];
+  ex_ld_t ex_ld;
+  ex_st_t ex_st;
 
   // EX, LSU -> IQ
-  wakeup_t slow_wakeup_mem;
+  wakeup_t slow_wakeup_mem[DC_PORT_W];
 
   iq_top #(
     .SIZE_I(SIZE_I),
@@ -179,7 +187,8 @@ module backend_top
     .wb_f_float(wb_f_float),
     .wb_f_int(wb_f_int),
     .bypass_f_float(bypass_f_float),
-    .ex_lsu(ex_lsu),
+    .ex_ld(ex_ld),
+    .ex_st(ex_st),
     .br_update_ff(br_update_ff)
   );
 
@@ -191,6 +200,7 @@ module backend_top
     .rst(rst),
     .flush(flush),
     .disp_ld(disp_ld),
+    .disp_ld_pc(disp_ld_pc),
     .disp_ldq_idx(disp_ldq_idx),
     .disp_ld_full(disp_ld_full),
     .disp_ld_full_all(disp_ld_full_all),
@@ -200,11 +210,12 @@ module backend_top
     .disp_st_full_all(disp_st_full_all),
     .disp_br_valid(disp_br_valid),
     .disp_br_tag(disp_br_tag),
-    .ex_lsu(ex_lsu),
+    .ex_ld(ex_ld),
+    .ex_st(ex_st),
     .br_update_ff(br_update_ff),
     .commit_ld(commit_ld),
     .commit_st(commit_st),
-    .complete_st(complete_st),
+    .complete_st_ff(complete_st_ff),
     .stq_store_done(stq_store_done),
     .load_violation(load_violation),
     .wb_mem(wb_mem),
@@ -217,9 +228,10 @@ module backend_top
     .dc_req_brmask_ff(dc_req_brmask_ff),
     .dc_req_accepted(dc_req_accepted),
     .dc_resp_valid_ff(dc_resp_valid_ff),
-    .dc_resp_ack_ff(dc_resp_ack_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff),
+    .dc_hit(dc_hit),
+    .dc_hit_tag(dc_hit_tag),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
     .dc_kill_all_ff(dc_kill_all_ff)

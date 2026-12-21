@@ -52,6 +52,7 @@ module core_top #(
   localparam int DISPATCH_W     = ooo_types::DISPATCH_W;
   localparam int MAX_BR         = ooo_types::MAX_BR;
   localparam int DC_TAG_W       = lsu_types::DC_TAG_W;
+  localparam int DC_PORT_W      = ooo_types::DC_PORT_W;
   localparam int NUM_PHYS_REGS  = ooo_types::PREG_NUM_INT;   // freelist は INT == FLOAT 前提
   localparam int NUM_LOGIC_REGS = ooo_types::LREG_NUM;
   localparam int COMPLETE_EU_W  = rob_types::COMPLETE_EU_W;
@@ -99,17 +100,18 @@ module core_top #(
   logic [31:0] boot_imem_wdata;
 
   // D$
-  logic dc_req_valid_ff;
-  logic dc_req_we_ff;
-  logic [31:0] dc_req_addr_ff;
-  logic [31:0] dc_req_wdata_ff;
-  logic [DC_TAG_W-1:0] dc_req_tag_ff;
-  logic [MAX_BR-1:0] dc_req_brmask_ff;
-  logic dc_req_accepted;
-  logic dc_resp_valid_ff;
-  logic dc_resp_ack_ff;
-  logic [31:0] dc_resp_rdata_ff;
-  logic [DC_TAG_W-1:0] dc_resp_tag_ff;
+  logic dc_req_valid_ff[DC_PORT_W];
+  logic dc_req_we_ff[DC_PORT_W];
+  logic [31:0] dc_req_addr_ff[DC_PORT_W];
+  logic [31:0] dc_req_wdata_ff[DC_PORT_W];
+  logic [DC_TAG_W-1:0] dc_req_tag_ff[DC_PORT_W];
+  logic [MAX_BR-1:0] dc_req_brmask_ff[DC_PORT_W];
+  logic dc_req_accepted[DC_PORT_W];
+  logic dc_resp_valid_ff[DC_PORT_W];
+  logic [31:0] dc_resp_rdata_ff[DC_PORT_W];
+  logic [DC_TAG_W-1:0] dc_resp_tag_ff[DC_PORT_W];
+  logic dc_hit[DC_PORT_W];
+  logic [DC_TAG_W-1:0] dc_hit_tag[DC_PORT_W];
   logic [MAX_BR-1:0] dc_br_kill_mask_ff;
   logic [MAX_BR-1:0] dc_br_resolve_mask_ff;
   logic dc_kill_all_ff;
@@ -194,7 +196,7 @@ module core_top #(
 
   // lsu -> rob
   rob_types::complete_t complete_idx[COMPLETE_EU_W];
-  rob_types::complete_t complete_st;
+  rob_types::complete_t complete_st_ff;
   logic stq_store_done;
   rob_types::load_violation_t load_violation[DISPATCH_W];
   logic commit_ld[DISPATCH_W];
@@ -327,7 +329,7 @@ module core_top #(
     .dis_uops(dis_uops),
     .dis_ldst(dis_ldst),
     .dis_stale_pdst(dis_stale_pdst),
-    .wb_comp({complete_idx, complete_st}),
+    .wb_comp({complete_idx, complete_st_ff}),
     .load_violation(load_violation),
     .stq_store_done(stq_store_done),
     .commit_ld(commit_ld),
@@ -381,7 +383,7 @@ module core_top #(
     .disp_br_tag(disp_br_tag),
     .br_update_ff(br_update_ff),
     .complete_idx(complete_idx),
-    .complete_st(complete_st),
+    .complete_st_ff(complete_st_ff),
     .stq_store_done(stq_store_done),
     .load_violation(load_violation),
     .commit_ld(commit_ld),
@@ -394,9 +396,10 @@ module core_top #(
     .dc_req_brmask_ff(dc_req_brmask_ff),
     .dc_req_accepted(dc_req_accepted),
     .dc_resp_valid_ff(dc_resp_valid_ff),
-    .dc_resp_ack_ff(dc_resp_ack_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff),
+    .dc_hit(dc_hit),
+    .dc_hit_tag(dc_hit_tag),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
     .dc_kill_all_ff(dc_kill_all_ff),
@@ -440,20 +443,22 @@ module core_top #(
     .core_inst_en(i_mem_fetch_en),
     .core_inst_addr(i_mem_addr),
     .core_inst_rdata(i_mem_rdata),
-    .dc_req_valid_ff(dc_req_valid_ff),
-    .dc_req_we_ff(dc_req_we_ff),
-    .dc_req_addr_ff(dc_req_addr_ff),
-    .dc_req_wdata_ff(dc_req_wdata_ff),
-    .dc_req_tag_ff(dc_req_tag_ff),
-    .dc_req_brmask_ff(dc_req_brmask_ff),
+    .dc_req_valid_ff(dc_req_valid_ff[0]),
+    .dc_req_we_ff(dc_req_we_ff[0]),
+    .dc_req_addr_ff(dc_req_addr_ff[0]),
+    .dc_req_wdata_ff(dc_req_wdata_ff[0]),
+    .dc_req_tag_ff(dc_req_tag_ff[0]),
+    .dc_req_brmask_ff(dc_req_brmask_ff[0]),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
     .dc_kill_all_ff(dc_kill_all_ff),
-    .dc_req_accepted(dc_req_accepted),
-    .dc_resp_valid_ff(dc_resp_valid_ff),
-    .dc_resp_ack_ff(dc_resp_ack_ff),
-    .dc_resp_rdata_ff(dc_resp_rdata_ff),
-    .dc_resp_tag_ff(dc_resp_tag_ff)
+    .dc_req_accepted(dc_req_accepted[0]),
+    .dc_resp_ack_ff(),
+    .dc_resp_valid_ff(dc_resp_valid_ff[0]),
+    .dc_resp_rdata_ff(dc_resp_rdata_ff[0]),
+    .dc_resp_tag_ff(dc_resp_tag_ff[0]),
+    .dc_hit(dc_hit[0]),
+    .dc_hit_tag(dc_hit_tag[0])
   );
 
   // 7セグメントLED表示 (Fetch PC)

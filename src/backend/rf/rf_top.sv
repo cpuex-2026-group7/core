@@ -21,20 +21,20 @@ module rf_top
   input wire iq_rr_t rr_f_ff[1],
   input wire f_payload_t rr_payload_f_ff[1],
 
-  input wire iq_rr_t rr_mem_ff[1],
-  input wire mem_payload_t rr_payload_mem_ff[1],
-  input wire logic [1:0] rr_issue_part_mem_ff[1],
+  input wire iq_rr_t rr_mem_ff[2],
+  input wire mem_payload_t rr_payload_mem_ff[2],
+  input wire logic [1:0] rr_issue_part_mem_ff[2],
 
   // to EX
   output rr_ex_i_t   rr_ex_i  [2],
   output rr_ex_f_t   rr_ex_f  [1],
-  output rr_ex_mem_t rr_ex_mem[1],
+  output rr_ex_mem_t rr_ex_mem[2],
 
   // WB input
   input wire ex_wb_t wb_i_int[2],
   input wire ex_wb_t wb_f_float,
   input wire ex_wb_t wb_f_int,
-  input wire ex_wb_t wb_mem[1],
+  input wire ex_wb_t wb_mem[DC_PORT_W],
 
   // FSHORTからのバイパス
   input wire ex_wb_t bypass_f_float,
@@ -52,12 +52,12 @@ module rf_top
 );
 
   localparam int ENTRY_WIDTH_INT = 32;
-  localparam int R_INT = 7;
-  localparam int W_INT = 4;
+  localparam int R_INT = 9;
+  localparam int W_INT = 3 + DC_PORT_W;
 
   localparam int ENTRY_WIDTH_FLOAT = 32;
   localparam int R_FLOAT = 3;
-  localparam int W_FLOAT = 2;
+  localparam int W_FLOAT = 1 + DC_PORT_W;
   localparam int BP_FLOAT = W_FLOAT + 1;
 
   // 書き込みをint/floatに分ける
@@ -74,14 +74,36 @@ module rf_top
     wb_int[0]   = type_check(wb_i_int[0], PREG_TYPE_INT);
     wb_int[1]   = type_check(wb_i_int[1], PREG_TYPE_INT);
     wb_int[2]   = type_check(wb_f_int, PREG_TYPE_INT);
-    wb_int[3]   = type_check(wb_mem[0], PREG_TYPE_INT);
 
     wb_float[0] = type_check(wb_f_float, PREG_TYPE_FLOAT);
-    wb_float[1] = type_check(wb_mem[0], PREG_TYPE_FLOAT);
 
-    bp_float[0] = wb_float[0];
-    bp_float[1] = wb_float[1];
-    bp_float[2] = bypass_f_float;
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      wb_int[3+p]   = type_check(wb_mem[p], PREG_TYPE_INT);
+      wb_float[1+p] = type_check(wb_mem[p], PREG_TYPE_FLOAT);
+    end
+
+    bp_float[0] = bypass_f_float;
+    for (int i = 0; i < W_FLOAT; i++) bp_float[1+i] = wb_float[i];
+  end
+
+  // (まとめるだけ)
+  logic w_en_int[W_INT];
+  preg_idx_t w_addr_int[W_INT];
+  word_t w_data_int[W_INT];
+  logic w_en_float[W_FLOAT];
+  preg_idx_t w_addr_float[W_FLOAT];
+  word_t w_data_float[W_FLOAT];
+  always_comb begin
+    for (int i = 0; i < W_INT; i++) begin
+      w_en_int[i]   = wb_int[i].valid;
+      w_addr_int[i] = wb_int[i].rd.idx;
+      w_data_int[i] = wb_int[i].value;
+    end
+    for (int i = 0; i < W_FLOAT; i++) begin
+      w_en_float[i]   = wb_float[i].valid;
+      w_addr_float[i] = wb_float[i].rd.idx;
+      w_data_float[i] = wb_float[i].value;
+    end
   end
 
   localparam int HC_SIZE = 64;
@@ -133,9 +155,9 @@ module rf_top
     .W(W_INT)
   ) u_rf_int (
     .clk(clk),
-    .w_en('{wb_int[0].valid, wb_int[1].valid, wb_int[2].valid, wb_int[3].valid}),
-    .w_addr('{wb_int[0].rd.idx, wb_int[1].rd.idx, wb_int[2].rd.idx, wb_int[3].rd.idx}),
-    .w_data('{wb_int[0].value, wb_int[1].value, wb_int[2].value, wb_int[3].value}),
+    .w_en(w_en_int),
+    .w_addr(w_addr_int),
+    .w_data(w_data_int),
     .r_addr(
     '{
       rr_i_ff[0].rs1.idx,
@@ -144,7 +166,9 @@ module rf_top
       rr_i_ff[1].rs2.idx,
       rr_f_ff[0].rs1.idx,
       rr_mem_ff[0].rs1.idx,
-      rr_mem_ff[0].rs2.idx
+      rr_mem_ff[0].rs2.idx,
+      rr_mem_ff[1].rs1.idx,
+      rr_mem_ff[1].rs2.idx
     }
     ),
     .r_data(rf_i)
@@ -159,10 +183,10 @@ module rf_top
     .W(W_FLOAT)
   ) u_rf_float (
     .clk(clk),
-    .w_en('{wb_float[0].valid, wb_float[1].valid}),
-    .w_addr('{wb_float[0].rd.idx, wb_float[1].rd.idx}),
-    .w_data('{wb_float[0].value, wb_float[1].value}),
-    .r_addr('{rr_f_ff[0].rs1.idx, rr_f_ff[0].rs2.idx, rr_mem_ff[0].rs2.idx}),
+    .w_en(w_en_float),
+    .w_addr(w_addr_float),
+    .w_data(w_data_float),
+    .r_addr('{rr_f_ff[0].rs1.idx, rr_f_ff[0].rs2.idx, rr_mem_ff[1].rs2.idx}),
     .r_data(rf_f)
   );
 
@@ -239,17 +263,29 @@ module rf_top
     rr_ex_f[0].common.brmask = apply_br_resolve(rr_f_ff[0].brmask, br_update_ff);
     rr_ex_f[0].payload = rr_payload_f_ff[0];
 
-    // MEM
+    // MEM(load)
     rr_ex_mem[0].common.valid = !flush & rr_mem_ff[0].valid & !br_kill_check(rr_mem_ff[0].brmask, br_update_ff);
     rr_ex_mem[0].common.rd = rr_mem_ff[0].rd;
     rr_ex_mem[0].common.rs1 = rr_mem_ff[0].rs1;
     rr_ex_mem[0].common.rs2 = rr_mem_ff[0].rs2;
     rr_ex_mem[0].common.rs1_val = get_val_int(rr_mem_ff[0].rs1, rf_i[5], wb_int);
-    rr_ex_mem[0].common.rs2_val = get_val_int_or_float(rr_mem_ff[0].rs2, rf_i[6], rf_f[2], wb_int, bp_float);
+    rr_ex_mem[0].common.rs2_val = get_val_int(rr_mem_ff[0].rs2, rf_i[6], wb_int);
     rr_ex_mem[0].common.dest_fu = rr_mem_ff[0].dest_fu;
     rr_ex_mem[0].common.brmask = apply_br_resolve(rr_mem_ff[0].brmask, br_update_ff);
     rr_ex_mem[0].payload = rr_payload_mem_ff[0];
     rr_ex_mem[0].issue_part = rr_issue_part_mem_ff[0];
+
+    // MEM(store)
+    rr_ex_mem[1].common.valid = !flush & rr_mem_ff[1].valid & !br_kill_check(rr_mem_ff[1].brmask, br_update_ff);
+    rr_ex_mem[1].common.rd = rr_mem_ff[1].rd;
+    rr_ex_mem[1].common.rs1 = rr_mem_ff[1].rs1;
+    rr_ex_mem[1].common.rs2 = rr_mem_ff[1].rs2;
+    rr_ex_mem[1].common.rs1_val = get_val_int(rr_mem_ff[1].rs1, rf_i[7], wb_int);
+    rr_ex_mem[1].common.rs2_val = get_val_int_or_float(rr_mem_ff[1].rs2, rf_i[8], rf_f[2], wb_int, bp_float);
+    rr_ex_mem[1].common.dest_fu = rr_mem_ff[1].dest_fu;
+    rr_ex_mem[1].common.brmask = apply_br_resolve(rr_mem_ff[1].brmask, br_update_ff);
+    rr_ex_mem[1].payload = rr_payload_mem_ff[1];
+    rr_ex_mem[1].issue_part = rr_issue_part_mem_ff[1];
   end
 
   always_comb begin
@@ -260,8 +296,10 @@ module rf_top
     complete_idx[1].rob_idx = wb_i_int[1].rob_idx;
     complete_idx[2].valid   = wb_f_float.valid;
     complete_idx[2].rob_idx = wb_f_float.rob_idx;
-    complete_idx[3].valid   = wb_mem[0].valid;  // loadはここ
-    complete_idx[3].rob_idx = wb_mem[0].rob_idx;
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      complete_idx[3+p].valid   = wb_mem[p].valid;  // loadはここ
+      complete_idx[3+p].rob_idx = wb_mem[p].rob_idx;
+    end
   end
 
 endmodule

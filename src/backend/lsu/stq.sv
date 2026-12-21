@@ -31,12 +31,11 @@ module stq
   output stq_mask_t stq_data_valid_ff,
 
   // AGUから
-  input wire ex_lsu_t ex_lsu,
+  input wire ex_st_t ex_st,
 
   // controller
   input wire logic st_requested,  // stq_exec_headを進める
-  input wire stq_idx_with_valid_t st_ack,
-  input wire stq_idx_with_valid_t st_nack,  // stq_exec_headをそこまで戻す
+  input wire logic st_accepted,
   output stq_controller_t stq_controller,  // stq_exec_headのstore
   output stq_cnt_t stq_cnt,  // STQの中身の数
 
@@ -50,7 +49,7 @@ module stq
 
   // ROB
   input wire logic commit_st[COMMIT_W],
-  output complete_t complete_st,
+  output complete_t complete_st_ff,
   output logic stq_store_done  // commit済みのstoreも全部D$に書き終わった(halt用)
 );
 
@@ -70,8 +69,7 @@ module stq
   end
 
   // commit済みでまだ要求していないものがある (uartのstoreはstq_headの時のみ)
-  assign stq_controller.valid = stq_exec_head != stq_commit_head && !stq_ff[stq_exec_head.stq_idx].st_requested && (stq_ff[stq_exec_head.stq_idx].addr != MMIO_TX_ADDR || stq_exec_head == stq_head);
-  assign stq_controller.stq_idx = stq_exec_head.stq_idx;
+  assign stq_controller.valid = stq_exec_head != stq_commit_head && (stq_ff[stq_exec_head.stq_idx].addr != MMIO_TX_ADDR || stq_exec_head == stq_head);
   assign stq_controller.addr = stq_ff[stq_exec_head.stq_idx].addr;
   assign stq_controller.data = stq_ff[stq_exec_head.stq_idx].data;
 
@@ -80,10 +78,16 @@ module stq
 
   assign stq_store_done = stq_head == stq_commit_head;
 
-  // headがstoredなら解放
+  // acceptされたstoreを次のサイクルに解放する
+  logic st_accepted_ff;
+  always_ff @(posedge clk) begin
+    st_accepted_ff <= st_accepted;
+    if (rst) st_accepted_ff <= 1'b0;
+  end
+
   always_comb begin
     stq_release_mask = '0;
-    stq_release_mask[stq_head.stq_idx] = stq_ff[stq_head.stq_idx].stored;
+    stq_release_mask[stq_head.stq_idx] = st_accepted_ff;
   end
 
   // disp_tailとtail_snapshot
@@ -131,23 +135,16 @@ module stq
   end
 
   // AGUからの入力
-  logic ex_st_addr_valid, ex_st_data_valid;
-  assign ex_st_addr_valid = ex_lsu.is_store && ex_lsu.addr_valid;
-  assign ex_st_data_valid = ex_lsu.is_store && ex_lsu.data_valid;
+  complete_t n_complete_st;
+  assign n_complete_st.valid = (ex_st.addr_valid || ex_st.data_valid)
+      && (ex_st.addr_valid || stq_ff[ex_st.stq_idx].addr_valid)
+      && (ex_st.data_valid || stq_ff[ex_st.stq_idx].data_valid);
+  assign n_complete_st.rob_idx = stq_ff[ex_st.stq_idx].rob_idx;
 
-  assign complete_st.valid = (ex_st_addr_valid || ex_st_data_valid)
-      && (ex_st_addr_valid || stq_ff[ex_lsu.stq_idx].addr_valid)
-      && (ex_st_data_valid || stq_ff[ex_lsu.stq_idx].data_valid);
-  assign complete_st.rob_idx = stq_ff[ex_lsu.stq_idx].rob_idx;
-
-  // D$の返事
-  logic st_resp_idx_stale;
-  stq_idx_t st_resp_idx;
-  stq_ptr_t st_nack_ptr;
-  assign st_resp_idx = st_nack.valid ? st_nack.stq_idx : st_ack.stq_idx;
-  assign st_resp_idx_stale = (st_ack.valid || st_nack.valid) && stq_ff[st_resp_idx].stale;
-  assign st_nack_ptr.wrap = st_nack.stq_idx >= stq_head.stq_idx ? stq_head.wrap : ~stq_head.wrap;
-  assign st_nack_ptr.stq_idx = st_nack.stq_idx;
+  always_ff @(posedge clk) begin
+    complete_st_ff <= n_complete_st;
+    if (rst || flush) complete_st_ff.valid <= 1'b0;
+  end
 
   // stq_ffとhead,tail
   stq_ptr_t n_stq_head, n_stq_commit_head, n_stq_exec_head, n_stq_tail;
@@ -168,22 +165,19 @@ module stq
           n_stq_ff[disp_stq_idx[i]].valid = 1'b1;
           n_stq_ff[disp_stq_idx[i]].addr_valid = 1'b0;
           n_stq_ff[disp_stq_idx[i]].data_valid = 1'b0;
-          n_stq_ff[disp_stq_idx[i]].st_requested = 1'b0;
-          n_stq_ff[disp_stq_idx[i]].stale = 1'b0;
-          n_stq_ff[disp_stq_idx[i]].stored = 1'b0;
           n_stq_ff[disp_stq_idx[i]].rob_idx = disp_st[i].rob_idx;
         end
       end
     end
 
     // AGUから
-    if (ex_st_addr_valid) begin
-      n_stq_ff[ex_lsu.stq_idx].addr_valid = 1'b1;
-      n_stq_ff[ex_lsu.stq_idx].addr = ex_lsu.addr;
+    if (ex_st.addr_valid) begin
+      n_stq_ff[ex_st.stq_idx].addr_valid = 1'b1;
+      n_stq_ff[ex_st.stq_idx].addr = ex_st.addr;
     end
-    if (ex_st_data_valid) begin
-      n_stq_ff[ex_lsu.stq_idx].data_valid = 1'b1;
-      n_stq_ff[ex_lsu.stq_idx].data = ex_lsu.data;
+    if (ex_st.data_valid) begin
+      n_stq_ff[ex_st.stq_idx].data_valid = 1'b1;
+      n_stq_ff[ex_st.stq_idx].data = ex_st.data;
     end
 
     // commitでcommit_headを進める
@@ -195,36 +189,12 @@ module stq
 
     // exec_headを進める
     if (st_requested) begin
-      n_stq_ff[stq_exec_head.stq_idx].st_requested = 1'b1;
       n_stq_exec_head = stq_ptr_inc(stq_exec_head);
     end
 
-    // ackとnack
-    if (st_resp_idx_stale) begin
-      // staleにしてたやつが帰ってきた
-      n_stq_ff[st_resp_idx].st_requested = 1'b0;
-      n_stq_ff[st_resp_idx].stale = 1'b0;
-    end else if (st_ack.valid) begin
-      // ackされたstoreはstoredにする
-      n_stq_ff[st_ack.stq_idx].st_requested = 1'b0;
-      n_stq_ff[st_ack.stq_idx].stored = 1'b1;
-    end else if (st_nack.valid) begin
-      // nackされたstoreからやりなおし
-      for (int i = 0; i < STQ_SIZE; i++) begin
-        if (stq_in_range(stq_idx_t'(i), st_nack_ptr, n_stq_exec_head)) begin
-          n_stq_ff[i].stored = 1'b0;
-          n_stq_ff[i].stale  = n_stq_ff[i].st_requested;
-        end
-      end
-      n_stq_ff[st_nack.stq_idx].st_requested = 1'b0;
-      n_stq_ff[st_nack.stq_idx].stale = 1'b0;
-      n_stq_exec_head = st_nack_ptr;
-    end
-
-    // headを進める
-    if (stq_ff[stq_head.stq_idx].stored) begin
+    // acceptedでheadを進める
+    if (st_accepted_ff) begin
       n_stq_ff[stq_head.stq_idx].valid = 1'b0;
-      n_stq_ff[stq_head.stq_idx].stored = 1'b0;
       n_stq_head = stq_ptr_inc(stq_head);
     end
 
@@ -245,9 +215,6 @@ module stq
         stq_ff[i].valid <= 1'b0;
         stq_ff[i].addr_valid <= 1'b0;
         stq_ff[i].data_valid <= 1'b0;
-        stq_ff[i].st_requested <= 1'b0;
-        stq_ff[i].stale <= 1'b0;
-        stq_ff[i].stored <= 1'b0;
       end
       stq_head <= '0;
       stq_commit_head <= '0;

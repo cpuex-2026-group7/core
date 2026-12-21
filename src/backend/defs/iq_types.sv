@@ -45,7 +45,6 @@ package iq_types;
 
   typedef struct packed {
     fu_op_t   fu_op;
-    logic     is_store;
     imm_raw_t imm;
     rob_idx_t rob_idx;
     ldq_idx_t ldq_idx;
