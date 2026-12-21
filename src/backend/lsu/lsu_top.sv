@@ -66,6 +66,8 @@ module lsu_top
   input wire logic dc_resp_valid_ff,
   input wire logic [31:0] dc_resp_rdata_ff,
   input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
+  input wire logic dc_hit,
+  input wire logic [DC_TAG_W-1:0] dc_hit_tag,
 
   output logic [MAX_BR-1:0] dc_br_kill_mask_ff,  // 予測ミスしていてkillすべき分岐のmask
   output logic [MAX_BR-1:0] dc_br_resolve_mask_ff,  // 予測あっていてbitを落とすべき分岐のmask
@@ -127,7 +129,7 @@ module lsu_top
   );
   stq_fwd_t stq_fwd[STQ_SIZE];
 
-  ldq_idx_with_valid_t ld_requested, ld_resp, ld_gone_to_wb;
+  ldq_idx_with_valid_t ld_requested, ld_resp, ld_gone_to_wb, ld_woken_up_by_hit;
   logic st_requested;
   logic st_accepted;
 
@@ -164,6 +166,7 @@ module lsu_top
     .ld_requested(ld_requested),
     .ld_resp(ld_resp),
     .ld_gone_to_wb(ld_gone_to_wb),
+    .ld_woken_up_by_hit(ld_woken_up_by_hit),
     .br_update_ff(br_update_ff),
     .commit_ld(commit_ld),
     .ldq_controller_ff(ldq_controller),
@@ -221,7 +224,10 @@ module lsu_top
     .slow_wakeup_mem(slow_wakeup_mem),
     .dc_req_ff(dc_req_ff),
     .dc_accepted(dc_req_accepted),
-    .dc_resp(dc_resp)
+    .dc_resp(dc_resp),
+    .dc_hit(dc_hit),
+    .dc_hit_tag(lsu_tag_t'(dc_hit_tag)),
+    .ld_woken_up_by_hit(ld_woken_up_by_hit)
   );
 
   lsu_searcher u_lsu_searcher (

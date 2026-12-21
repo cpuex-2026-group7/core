@@ -147,6 +147,7 @@ package lsu_types;
     logic fwd_hit;  // 自分より古いstoreにアドレスが一致するものがある
     stq_idx_t fwd_stq_idx;  // 暫定のforward元
     logic gone_to_wb;
+    logic woken_up_by_hit;
     logic wait_staddr;  // 古いstoreのアドレスが全部出るまでD$に出さない
     logic wait_fwd;  // forward元を探し終わるまでD$に出さない
     logic fwd_searched;  // forward元を探した
@@ -174,6 +175,7 @@ package lsu_types;
     logic     ld_requested;
     logic     stale;
     logic     gone_to_wb;
+    logic     woken_up_by_hit;
     logic     fwd_hit;
     stq_idx_t fwd_stq_idx;
     logic     fwd_ready;

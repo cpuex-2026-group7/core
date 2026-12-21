@@ -41,6 +41,7 @@ module ldq
   input wire ldq_idx_with_valid_t ld_requested,
   input wire ldq_idx_with_valid_t ld_resp,  // D$の返事が来た
   input wire ldq_idx_with_valid_t ld_gone_to_wb,
+  input wire ldq_idx_with_valid_t ld_woken_up_by_hit,  // D$のヒットでwakeupした
   output ldq_idx_t ldq_head_idx,
 
   // searcherから (t+3)
@@ -98,6 +99,7 @@ module ldq
       ldq_controller_ff[i].ld_requested = ldq_ff[i].ld_requested;
       ldq_controller_ff[i].stale = ldq_ff[i].stale;
       ldq_controller_ff[i].gone_to_wb = ldq_ff[i].gone_to_wb;
+      ldq_controller_ff[i].woken_up_by_hit = ldq_ff[i].woken_up_by_hit;
       ldq_controller_ff[i].fwd_hit = ldq_ff[i].fwd_hit;
       ldq_controller_ff[i].fwd_stq_idx = ldq_ff[i].fwd_stq_idx;
       ldq_controller_ff[i].fwd_ready = forward_ready_ff[i];
@@ -191,10 +193,17 @@ module ldq
     if (ld_gone_to_wb.valid) begin
       n_ldq_ff[ld_gone_to_wb.ldq_idx].gone_to_wb = 1'b1;
     end
+    // ヒットでwakeup
+    if (ld_woken_up_by_hit.valid) begin
+      n_ldq_ff[ld_woken_up_by_hit.ldq_idx].gone_to_wb = 1'b1;
+      n_ldq_ff[ld_woken_up_by_hit.ldq_idx].woken_up_by_hit = 1'b1;
+    end
     // violation,stale
     for (int i = 0; i < LDQ_SIZE; i++) begin
-      n_ldq_ff[i].violated |= st_search.violation_mask[i] | (n_ldq_ff[i].gone_to_wb & st_search.stale_mask[i]);  // wbまで行った救いようのない違反
-      n_ldq_ff[i].stale |= n_ldq_ff[i].ld_requested & st_search.stale_mask[i];  // wbに行く前なのでstaleにして救う
+      // wbまで行った救いようのない違反
+      n_ldq_ff[i].violated |= st_search.violation_mask[i] | (n_ldq_ff[i].gone_to_wb & st_search.stale_mask[i]);
+      // wbに行く前なのでstaleにして救う hitしたものはstaleにしない
+      n_ldq_ff[i].stale |= n_ldq_ff[i].ld_requested & st_search.stale_mask[i] & !n_ldq_ff[i].gone_to_wb;
     end
     // 返事が来た
     if (ld_resp.valid) begin
@@ -215,6 +224,7 @@ module ldq
           n_ldq_ff[disp_ldq_idx[i]].violated = 1'b0;
           n_ldq_ff[disp_ldq_idx[i]].fwd_hit = 1'b0;
           n_ldq_ff[disp_ldq_idx[i]].gone_to_wb = 1'b0;
+          n_ldq_ff[disp_ldq_idx[i]].woken_up_by_hit = 1'b0;
           n_ldq_ff[disp_ldq_idx[i]].rd = disp_ld[i].rd;
           n_ldq_ff[disp_ldq_idx[i]].rob_idx = disp_ld[i].rob_idx;
           n_ldq_ff[disp_ldq_idx[i]].brmask = apply_br_resolve(disp_ld[i].brmask, br_update_ff);
@@ -251,7 +261,8 @@ module ldq
     if (st_search.valid) begin
       // storeのアドレスで探した結果
       for (int i = 0; i < LDQ_SIZE; i++) begin
-        if (st_search.stale_mask[i]) begin
+        // (staleはhitが判明する前に立てている)
+        if (st_search.stale_mask[i] && !n_ldq_ff[i].gone_to_wb) begin
           n_ldq_ff[i].fwd_hit = 1'b1;
           n_ldq_ff[i].fwd_stq_idx = st_search.stq_idx;  // 新しいstoreに付け替える
         end

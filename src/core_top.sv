@@ -109,6 +109,8 @@ module core_top #(
   logic dc_resp_valid_ff;
   logic [31:0] dc_resp_rdata_ff;
   logic [DC_TAG_W-1:0] dc_resp_tag_ff;
+  logic dc_hit;
+  logic [DC_TAG_W-1:0] dc_hit_tag;
   logic [MAX_BR-1:0] dc_br_kill_mask_ff;
   logic [MAX_BR-1:0] dc_br_resolve_mask_ff;
   logic dc_kill_all_ff;
@@ -395,6 +397,8 @@ module core_top #(
     .dc_resp_valid_ff(dc_resp_valid_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff),
+    .dc_hit(dc_hit),
+    .dc_hit_tag(dc_hit_tag),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
     .dc_kill_all_ff(dc_kill_all_ff),
@@ -450,7 +454,9 @@ module core_top #(
     .dc_req_accepted(dc_req_accepted),
     .dc_resp_valid_ff(dc_resp_valid_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
-    .dc_resp_tag_ff(dc_resp_tag_ff)
+    .dc_resp_tag_ff(dc_resp_tag_ff),
+    .dc_hit(dc_hit),
+    .dc_hit_tag(dc_hit_tag)
   );
 
   // 7セグメントLED表示 (Fetch PC)

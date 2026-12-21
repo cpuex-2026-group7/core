@@ -43,15 +43,23 @@ module lsu_controller
   // ここ3つはFF
   output dc_req_t dc_req_ff,  // acceptされるまで保持。毎サイクルbr_update_ffを当てる
   input wire logic dc_accepted,
-  input wire dc_resp_t dc_resp
+  input wire dc_resp_t dc_resp,
+  input wire logic dc_hit,
+  input wire lsu_tag_t dc_hit_tag,
+
+  // LDQへ
+  output ldq_idx_with_valid_t ld_woken_up_by_hit
 );
 
   ldq_idx_t resp_ldq_idx;
   assign resp_ldq_idx = dc_resp.tag.ldq_idx;
   logic resp_ld, resp_to_wb;
   always_comb begin
+    // ldの返事が来た?
     resp_ld = dc_resp.valid && !dc_resp.tag.is_store && ldq[resp_ldq_idx].ld_requested;
-    resp_to_wb = resp_ld && ldq[resp_ldq_idx].valid && !ldq[resp_ldq_idx].gone_to_wb &&
+    // RFに書き込む?
+    resp_to_wb = resp_ld && ldq[resp_ldq_idx].valid &&
+              (!ldq[resp_ldq_idx].gone_to_wb || ldq[resp_ldq_idx].woken_up_by_hit) &&
               !ldq[resp_ldq_idx].stale && !ldq[resp_ldq_idx].fwd_hit;
   end
 
@@ -182,6 +190,24 @@ module lsu_controller
 
   // WBへ
 
+  // D$のヒットでwakeup
+  // 条件はエントリごとに先に作って、tagで選ぶ
+  logic hit_wakeup_valid;
+  always_comb begin
+    ldq_mask_t hit_cand;
+    logic dc_hit_wakeup, wb_slow_wakeup;
+    for (int i = 0; i < LDQ_SIZE; i++) begin
+      hit_cand[i] = ldq[i].valid && ldq[i].ld_requested && !ldq[i].stale && !ldq[i].fwd_hit && !ldq[i].gone_to_wb &&
+                    !br_kill_check(ldq[i].brmask, br_update_ff);
+    end
+    dc_hit_wakeup = dc_hit && !dc_hit_tag.is_store && hit_cand[dc_hit_tag.ldq_idx] && !flush;
+    // wakeupのバスは1本なので、返事のWBがwakeupを出しうるときは譲る
+    wb_slow_wakeup = resp_ld && !ldq[resp_ldq_idx].gone_to_wb;
+    hit_wakeup_valid = dc_hit_wakeup && !wb_slow_wakeup;
+  end
+
+  assign ld_woken_up_by_hit = '{valid: hit_wakeup_valid, ldq_idx: dc_hit_tag.ldq_idx};
+
   logic forwarded;
   always_comb begin
     forwarded = 1'b0;
@@ -192,8 +218,8 @@ module lsu_controller
       wb_mem.rd = ldq[resp_ldq_idx].rd;
       wb_mem.value = dc_resp.rdata;
       wb_mem.rob_idx = ldq[resp_ldq_idx].rob_idx;
-    end else if (fwd_req.valid) begin
-      // 空いていればforward
+    end else if (fwd_req.valid && !hit_grant) begin
+      // 空いていて、hitのwakeupもないサイクルにforward
       wb_mem.valid = 1'b1;
       wb_mem.rd = ldq[fwd_req.ldq_idx].rd;
       wb_mem.value = stq_fwd[fwd_req.stq_idx].data;
@@ -202,7 +228,18 @@ module lsu_controller
     end
   end
 
-  assign slow_wakeup_mem = wakeup_t'{valid: wb_mem.valid, preg: wb_mem.rd};
+  always_comb begin
+    if (hit_grant) begin
+      // hitしたloadのwakeup
+      slow_wakeup_mem = wakeup_t'{valid: 1'b1, preg: ldq[dc_hit_tag.ldq_idx].rd};
+    end else begin
+      // forwardしたloadのwakeup
+      slow_wakeup_mem = wakeup_t'{
+        valid: wb_mem.valid && (forwarded || !ldq[resp_ldq_idx].woken_up_by_hit),
+        preg: wb_mem.rd
+      };
+    end
+  end
 
   // LDQへ報告
   always_comb begin

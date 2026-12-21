@@ -74,6 +74,8 @@ module backend_top
   input wire logic dc_resp_valid_ff,
   input wire logic [31:0] dc_resp_rdata_ff,
   input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
+  input wire logic dc_hit,
+  input wire logic [DC_TAG_W-1:0] dc_hit_tag,
 
   output logic [MAX_BR-1:0] dc_br_kill_mask_ff,
   output logic [MAX_BR-1:0] dc_br_resolve_mask_ff,
@@ -228,6 +230,8 @@ module backend_top
     .dc_resp_valid_ff(dc_resp_valid_ff),
     .dc_resp_rdata_ff(dc_resp_rdata_ff),
     .dc_resp_tag_ff(dc_resp_tag_ff),
+    .dc_hit(dc_hit),
+    .dc_hit_tag(dc_hit_tag),
     .dc_br_kill_mask_ff(dc_br_kill_mask_ff),
     .dc_br_resolve_mask_ff(dc_br_resolve_mask_ff),
     .dc_kill_all_ff(dc_kill_all_ff)
