@@ -47,46 +47,52 @@ module lsu_top
   output load_violation_t load_violation[COMMIT_W],  // headからk番目のloadまでについて情報提供
 
   // RFへ
-  output lsu_wb_t wb_mem[1],  // loadをRFへ
+  output lsu_wb_t wb_mem[DC_PORT_W],  // loadをRFへ
 
   // IQへ
-  output wakeup_t slow_wakeup_mem,
+  output wakeup_t slow_wakeup_mem[DC_PORT_W],
 
   // D$へ
 
-  output logic dc_req_valid_ff,
-  output logic dc_req_we_ff,
-  output logic [31:0] dc_req_addr_ff,  // ワードアドレッシング
-  output logic [31:0] dc_req_wdata_ff,
-  output logic [DC_TAG_W-1:0] dc_req_tag_ff,
-  output logic [MAX_BR-1:0] dc_req_brmask_ff,  // storeはcommit後なので'0
+  output logic dc_req_valid_ff[DC_PORT_W],
+  output logic dc_req_we_ff[DC_PORT_W],
+  output logic [31:0] dc_req_addr_ff[DC_PORT_W],  // ワードアドレッシング
+  output logic [31:0] dc_req_wdata_ff[DC_PORT_W],
+  output logic [DC_TAG_W-1:0] dc_req_tag_ff[DC_PORT_W],
+  output logic [MAX_BR-1:0] dc_req_brmask_ff[DC_PORT_W],  // storeはcommit後なので'0
 
-  input wire logic dc_req_accepted,
+  input wire logic dc_req_accepted[DC_PORT_W],
 
-  input wire logic dc_resp_valid_ff,
-  input wire logic [31:0] dc_resp_rdata_ff,
-  input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
-  input wire logic dc_hit,
-  input wire logic [DC_TAG_W-1:0] dc_hit_tag,
+  input wire logic dc_resp_valid_ff[DC_PORT_W],
+  input wire logic [31:0] dc_resp_rdata_ff[DC_PORT_W],
+  input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff[DC_PORT_W],
+  input wire logic dc_hit[DC_PORT_W],
+  input wire logic [DC_TAG_W-1:0] dc_hit_tag[DC_PORT_W],
 
   output logic [MAX_BR-1:0] dc_br_kill_mask_ff,  // 予測ミスしていてkillすべき分岐のmask
   output logic [MAX_BR-1:0] dc_br_resolve_mask_ff,  // 予測あっていてbitを落とすべき分岐のmask
   output logic dc_kill_all_ff  // loadを全kill
 );
 
-  dc_req_t  dc_req_ff;
-  dc_resp_t dc_resp;
+  dc_req_t dc_req_ff[DC_PORT_W];
+  dc_resp_t dc_resp[DC_PORT_W];
+  lsu_tag_t dc_hit_lsu_tag[DC_PORT_W];
 
-  assign dc_req_valid_ff = dc_req_ff.valid;
-  assign dc_req_we_ff = dc_req_ff.we;
-  assign dc_req_addr_ff = dc_req_ff.addr;
-  assign dc_req_wdata_ff = dc_req_ff.wdata;
-  assign dc_req_tag_ff = dc_req_ff.tag;
-  assign dc_req_brmask_ff = dc_req_ff.brmask;
+  always_comb begin
+    for (int i = 0; i < DC_PORT_W; i++) begin
+      dc_req_valid_ff[i] = dc_req_ff[i].valid;
+      dc_req_we_ff[i] = dc_req_ff[i].we;
+      dc_req_addr_ff[i] = dc_req_ff[i].addr;
+      dc_req_wdata_ff[i] = dc_req_ff[i].wdata;
+      dc_req_tag_ff[i] = dc_req_ff[i].tag;
+      dc_req_brmask_ff[i] = dc_req_ff[i].brmask;
 
-  assign dc_resp.valid = dc_resp_valid_ff;
-  assign dc_resp.tag = lsu_tag_t'(dc_resp_tag_ff);
-  assign dc_resp.rdata = dc_resp_rdata_ff;
+      dc_resp[i].valid = dc_resp_valid_ff[i];
+      dc_resp[i].tag = lsu_tag_t'(dc_resp_tag_ff[i]);
+      dc_resp[i].rdata = dc_resp_rdata_ff[i];
+      dc_hit_lsu_tag[i] = lsu_tag_t'(dc_hit_tag[i]);
+    end
+  end
 
   assign dc_br_kill_mask_ff = br_update_ff.kill_mask;
   assign dc_br_resolve_mask_ff = br_update_ff.resolve_mask;
@@ -129,7 +135,8 @@ module lsu_top
   );
   stq_fwd_t stq_fwd[STQ_SIZE];
 
-  ldq_idx_with_valid_t ld_requested, ld_resp, ld_gone_to_wb, ld_woken_up_by_hit;
+  ldq_idx_with_valid_t
+    ld_requested[DC_PORT_W], ld_resp[DC_PORT_W], ld_gone_to_wb[DC_PORT_W], ld_woken_up_by_hit[DC_PORT_W];
   logic st_requested;
   logic st_accepted;
 
@@ -220,13 +227,13 @@ module lsu_top
     .st_requested(st_requested),
     .st_accepted(st_accepted),
     .stq_fwd(stq_fwd),
-    .wb_mem(wb_mem[0]),
+    .wb_mem(wb_mem),
     .slow_wakeup_mem(slow_wakeup_mem),
     .dc_req_ff(dc_req_ff),
     .dc_accepted(dc_req_accepted),
     .dc_resp(dc_resp),
     .dc_hit(dc_hit),
-    .dc_hit_tag(lsu_tag_t'(dc_hit_tag)),
+    .dc_hit_tag(dc_hit_lsu_tag),
     .ld_woken_up_by_hit(ld_woken_up_by_hit)
   );
 

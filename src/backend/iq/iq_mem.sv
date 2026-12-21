@@ -26,9 +26,8 @@ module iq_mem
   output logic disp_full_ff,
 
   // wakeup bus
-  input wire wakeup_t coming_wakeup_int[WAKEUP_W_INT],
+  input wire wakeup_t coming_wakeup_int  [  WAKEUP_W_INT],
   input wire wakeup_t coming_wakeup_float[WAKEUP_W_FLOAT],
-  output wakeup_t sending_wakeup[2],
 
   // ex_topのFFから
   input wire br_update_t br_update_ff,
@@ -70,11 +69,6 @@ module iq_mem
   assign rr_payload_ff[0] = mem_payload_t'(rr_payload_raw[0]);
   assign rr_payload_ff[1] = mem_payload_t'(rr_payload_raw[1]);
 
-  // delayは全部0
-  delayed_wakeup_t core_wakeup[2];
-  assign sending_wakeup[0] = '{valid: core_wakeup[0].valid, preg: core_wakeup[0].preg};
-  assign sending_wakeup[1] = '{valid: core_wakeup[1].valid, preg: core_wakeup[1].preg};
-
   iq_core #(
     .SIZE(SIZE),
     .DISP_W(DISP_W),
@@ -101,7 +95,7 @@ module iq_mem
     .disp_full_ff(disp_full_ff),
     .coming_wakeup_int(coming_wakeup_int),
     .coming_wakeup_float(coming_wakeup_float),
-    .sending_wakeup(core_wakeup),
+    .sending_wakeup(),
     .br_update_ff(br_update_ff),
     .dest_fu_blocked('0),
 

@@ -62,20 +62,20 @@ module backend_top
   input wire logic commit_st[COMMIT_W],
 
   // D$
-  output logic dc_req_valid_ff,
-  output logic dc_req_we_ff,
-  output logic [31:0] dc_req_addr_ff,
-  output logic [31:0] dc_req_wdata_ff,
-  output logic [DC_TAG_W-1:0] dc_req_tag_ff,
-  output logic [MAX_BR-1:0] dc_req_brmask_ff,
+  output logic dc_req_valid_ff[DC_PORT_W],
+  output logic dc_req_we_ff[DC_PORT_W],
+  output logic [31:0] dc_req_addr_ff[DC_PORT_W],
+  output logic [31:0] dc_req_wdata_ff[DC_PORT_W],
+  output logic [DC_TAG_W-1:0] dc_req_tag_ff[DC_PORT_W],
+  output logic [MAX_BR-1:0] dc_req_brmask_ff[DC_PORT_W],
 
-  input wire logic dc_req_accepted,
+  input wire logic dc_req_accepted[DC_PORT_W],
 
-  input wire logic dc_resp_valid_ff,
-  input wire logic [31:0] dc_resp_rdata_ff,
-  input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff,
-  input wire logic dc_hit,
-  input wire logic [DC_TAG_W-1:0] dc_hit_tag,
+  input wire logic dc_resp_valid_ff[DC_PORT_W],
+  input wire logic [31:0] dc_resp_rdata_ff[DC_PORT_W],
+  input wire logic [DC_TAG_W-1:0] dc_resp_tag_ff[DC_PORT_W],
+  input wire logic dc_hit[DC_PORT_W],
+  input wire logic [DC_TAG_W-1:0] dc_hit_tag[DC_PORT_W],
 
   output logic [MAX_BR-1:0] dc_br_kill_mask_ff,
   output logic [MAX_BR-1:0] dc_br_resolve_mask_ff,
@@ -105,7 +105,7 @@ module backend_top
   ex_wb_t wb_f_float;
   ex_wb_t wb_f_int;
   ex_wb_t bypass_f_float;
-  ex_wb_t wb_mem[1];
+  ex_wb_t wb_mem[DC_PORT_W];
 
   // LDQとMEM IQには同じスロットでdispatchされる
   pc_t disp_ld_pc[LSU_DISP_W];
@@ -118,7 +118,7 @@ module backend_top
   ex_st_t ex_st;
 
   // EX, LSU -> IQ
-  wakeup_t slow_wakeup_mem;
+  wakeup_t slow_wakeup_mem[DC_PORT_W];
 
   iq_top #(
     .SIZE_I(SIZE_I),

@@ -261,8 +261,7 @@ package lsu_types;
     ldq_idx_t ldq_idx;
   } lsu_tag_t;
 
-  // D$に渡すtagの幅
-  localparam int DC_TAG_W = $bits(lsu_tag_t);
+  localparam int DC_TAG_W  = $bits(lsu_tag_t);
 
   // controllerからD$へ
   typedef struct packed {

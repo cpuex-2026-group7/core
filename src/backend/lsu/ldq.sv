@@ -38,10 +38,10 @@ module ldq
   input wire ex_st_t ex_st,
 
   // controller
-  input wire ldq_idx_with_valid_t ld_requested,
-  input wire ldq_idx_with_valid_t ld_resp,  // D$の返事が来た
-  input wire ldq_idx_with_valid_t ld_gone_to_wb,
-  input wire ldq_idx_with_valid_t ld_woken_up_by_hit,  // D$のヒットでwakeupした
+  input wire ldq_idx_with_valid_t ld_requested[DC_PORT_W],
+  input wire ldq_idx_with_valid_t ld_resp[DC_PORT_W],  // D$の返事が来た
+  input wire ldq_idx_with_valid_t ld_gone_to_wb[DC_PORT_W],
+  input wire ldq_idx_with_valid_t ld_woken_up_by_hit[DC_PORT_W],  // D$のヒットでwakeupした
   output ldq_idx_t ldq_head_idx,
 
   // searcherから (t+3)
@@ -186,17 +186,19 @@ module ldq
     end
 
     // requested
-    if (ld_requested.valid) begin
-      n_ldq_ff[ld_requested.ldq_idx].ld_requested = 1'b1;
-    end
-    // gone_to_wb
-    if (ld_gone_to_wb.valid) begin
-      n_ldq_ff[ld_gone_to_wb.ldq_idx].gone_to_wb = 1'b1;
-    end
-    // ヒットでwakeup
-    if (ld_woken_up_by_hit.valid) begin
-      n_ldq_ff[ld_woken_up_by_hit.ldq_idx].gone_to_wb = 1'b1;
-      n_ldq_ff[ld_woken_up_by_hit.ldq_idx].woken_up_by_hit = 1'b1;
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      if (ld_requested[p].valid) begin
+        n_ldq_ff[ld_requested[p].ldq_idx].ld_requested = 1'b1;
+      end
+      // gone_to_wb
+      if (ld_gone_to_wb[p].valid) begin
+        n_ldq_ff[ld_gone_to_wb[p].ldq_idx].gone_to_wb = 1'b1;
+      end
+      // ヒットでwakeup
+      if (ld_woken_up_by_hit[p].valid) begin
+        n_ldq_ff[ld_woken_up_by_hit[p].ldq_idx].gone_to_wb = 1'b1;
+        n_ldq_ff[ld_woken_up_by_hit[p].ldq_idx].woken_up_by_hit = 1'b1;
+      end
     end
     // violation,stale
     for (int i = 0; i < LDQ_SIZE; i++) begin
@@ -206,9 +208,11 @@ module ldq
       n_ldq_ff[i].stale |= n_ldq_ff[i].ld_requested & st_search.stale_mask[i] & !n_ldq_ff[i].gone_to_wb;
     end
     // 返事が来た
-    if (ld_resp.valid) begin
-      n_ldq_ff[ld_resp.ldq_idx].ld_requested = 1'b0;
-      n_ldq_ff[ld_resp.ldq_idx].stale = 1'b0;
+    for (int p = 0; p < DC_PORT_W; p++) begin
+      if (ld_resp[p].valid) begin
+        n_ldq_ff[ld_resp[p].ldq_idx].ld_requested = 1'b0;
+        n_ldq_ff[ld_resp[p].ldq_idx].stale = 1'b0;
+      end
     end
 
     // dispatch
