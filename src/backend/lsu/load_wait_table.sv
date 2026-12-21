@@ -6,7 +6,7 @@ module load_wait_table
 #(
   parameter int DISP_W = 1,
   parameter int VIO_RST_CNT_W = 15,  // 各エントリを2^VIO_RST_CNT_Wサイクルごとに消す
-  parameter int FWD_RST_CNT_W = 15  // 各エントリを2^FWD_RST_CNT_Wサイクルごとに消す
+  parameter int FWD_RST_CNT_W = 12  // 各エントリを2^FWD_RST_CNT_Wサイクルごとに消す
 ) (
   input wire logic clk,
   input wire logic rst,
@@ -55,6 +55,10 @@ module load_wait_table
   localparam int RST_CNT_W = VIO_RST_CNT_W > FWD_RST_CNT_W ? VIO_RST_CNT_W : FWD_RST_CNT_W;
   logic [RST_CNT_W-1:0] rst_cnt;
 
+  // RST_CNT_W == エントリ数のbit幅なら毎サイクル消す
+  localparam logic [RST_CNT_W-1:0] VIO_RST_MASK = RST_CNT_W'((1 << (VIO_RST_CNT_W - LWT_VIO_W)) - 1);
+  localparam logic [RST_CNT_W-1:0] FWD_RST_MASK = RST_CNT_W'((1 << (FWD_RST_CNT_W - LWT_FWD_W)) - 1);
+
   always_ff @(posedge clk) begin
     rst_cnt <= rst_cnt + 1'b1;
     if (rst) rst_cnt <= '0;
@@ -67,11 +71,11 @@ module load_wait_table
   logic [LWT_FWD_W-1:0] fwd_waddr;
 
   always_comb begin
-    vio_we = vio_w_en || rst_cnt[VIO_RST_CNT_W-LWT_VIO_W-1:0] == '0;
+    vio_we = vio_w_en || (rst_cnt & VIO_RST_MASK) == '0;
     vio_wdata = vio_w_en;  // vio記録なら1 rstなら0
     vio_waddr = vio_w_en ? vio_w_index : rst_cnt[VIO_RST_CNT_W-1-:LWT_VIO_W];
 
-    fwd_we = fwd_w_en || rst_cnt[FWD_RST_CNT_W-LWT_FWD_W-1:0] == '0;
+    fwd_we = fwd_w_en || (rst_cnt & FWD_RST_MASK) == '0;
     fwd_wdata = fwd_w_en;
     fwd_waddr = fwd_w_en ? fwd_w_index : rst_cnt[FWD_RST_CNT_W-1-:LWT_FWD_W];
   end

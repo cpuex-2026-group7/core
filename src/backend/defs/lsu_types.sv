@@ -96,7 +96,7 @@ package lsu_types;
 
   // load wait tableのエントリ数はviolationが2^LWT_VIO_W、fwdが2^LWT_FWD_W
   localparam int LWT_VIO_W = 10;
-  localparam int LWT_FWD_W = 10;
+  localparam int LWT_FWD_W = 12;
   localparam int LWT_W = (LWT_VIO_W > LWT_FWD_W) ? LWT_VIO_W : LWT_FWD_W;  // 大きい方
   typedef logic [LWT_W-1:0] lwt_idx_t;
 
