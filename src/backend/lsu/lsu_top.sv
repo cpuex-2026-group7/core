@@ -42,7 +42,7 @@ module lsu_top
   // ROB
   input wire logic commit_ld[COMMIT_W],  // loadをコミットしたヨ
   input wire logic commit_st[COMMIT_W],  // storeをコミットしたヨ
-  output complete_t complete_st,  // addressとdata揃ったらcomplete出す
+  output complete_t complete_st_ff,  // addressとdata揃ったらcomplete出す
   output logic stq_store_done,  // commit済みのstoreも全部D$に書き終わった(halt用)
   output load_violation_t load_violation[COMMIT_W],  // headからk番目のloadまでについて情報提供
 
@@ -207,7 +207,7 @@ module lsu_top
     .stq_searcher_ff(stq_searcher),
     .stq_fwd_ff(stq_fwd),
     .stq_data_valid_ff(stq_data_valid),
-    .complete_st(complete_st),
+    .complete_st_ff(complete_st_ff),
     .stq_store_done(stq_store_done)
   );
 

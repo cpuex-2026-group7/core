@@ -55,7 +55,7 @@ module backend_top
 
   // ROB
   output complete_t complete_idx[COMPLETE_EU_W],
-  output complete_t complete_st,
+  output complete_t complete_st_ff,
   output logic stq_store_done,
   output load_violation_t load_violation[COMMIT_W],
   input wire logic commit_ld[COMMIT_W],
@@ -215,7 +215,7 @@ module backend_top
     .br_update_ff(br_update_ff),
     .commit_ld(commit_ld),
     .commit_st(commit_st),
-    .complete_st(complete_st),
+    .complete_st_ff(complete_st_ff),
     .stq_store_done(stq_store_done),
     .load_violation(load_violation),
     .wb_mem(wb_mem),

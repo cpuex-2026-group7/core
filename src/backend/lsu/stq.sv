@@ -49,7 +49,7 @@ module stq
 
   // ROB
   input wire logic commit_st[COMMIT_W],
-  output complete_t complete_st,
+  output complete_t complete_st_ff,
   output logic stq_store_done  // commit済みのstoreも全部D$に書き終わった(halt用)
 );
 
@@ -135,10 +135,16 @@ module stq
   end
 
   // AGUからの入力
-  assign complete_st.valid = (ex_st.addr_valid || ex_st.data_valid)
+  complete_t n_complete_st;
+  assign n_complete_st.valid = (ex_st.addr_valid || ex_st.data_valid)
       && (ex_st.addr_valid || stq_ff[ex_st.stq_idx].addr_valid)
       && (ex_st.data_valid || stq_ff[ex_st.stq_idx].data_valid);
-  assign complete_st.rob_idx = stq_ff[ex_st.stq_idx].rob_idx;
+  assign n_complete_st.rob_idx = stq_ff[ex_st.stq_idx].rob_idx;
+
+  always_ff @(posedge clk) begin
+    complete_st_ff <= n_complete_st;
+    if (rst || flush) complete_st_ff.valid <= 1'b0;
+  end
 
   // stq_ffとhead,tail
   stq_ptr_t n_stq_head, n_stq_commit_head, n_stq_exec_head, n_stq_tail;

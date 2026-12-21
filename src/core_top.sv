@@ -196,7 +196,7 @@ module core_top #(
 
   // lsu -> rob
   rob_types::complete_t complete_idx[COMPLETE_EU_W];
-  rob_types::complete_t complete_st;
+  rob_types::complete_t complete_st_ff;
   logic stq_store_done;
   rob_types::load_violation_t load_violation[DISPATCH_W];
   logic commit_ld[DISPATCH_W];
@@ -329,7 +329,7 @@ module core_top #(
     .dis_uops(dis_uops),
     .dis_ldst(dis_ldst),
     .dis_stale_pdst(dis_stale_pdst),
-    .wb_comp({complete_idx, complete_st}),
+    .wb_comp({complete_idx, complete_st_ff}),
     .load_violation(load_violation),
     .stq_store_done(stq_store_done),
     .commit_ld(commit_ld),
@@ -383,7 +383,7 @@ module core_top #(
     .disp_br_tag(disp_br_tag),
     .br_update_ff(br_update_ff),
     .complete_idx(complete_idx),
-    .complete_st(complete_st),
+    .complete_st_ff(complete_st_ff),
     .stq_store_done(stq_store_done),
     .load_violation(load_violation),
     .commit_ld(commit_ld),

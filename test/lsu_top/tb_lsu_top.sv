@@ -7,7 +7,7 @@
 //   +cycles=N  ランダムテストのサイクル数（既定 300000）
 //   +seed=N    乱数の種（既定 1）
 //   +trace_from=A +trace_to=B  A〜B サイクルの dispatch / AGU / D$ / WB / commit を表示
-//   +st_commit_delay=N  store を commit してよいのを complete_st の N+1 サイクル後からにする（既定 0、調べる用）
+//   +st_commit_delay=N  store を commit してよいのを complete_st_ff の N+1 サイクル後からにする（既定 0、調べる用）
 //
 // テストベンチが ROB・dispatch・AGU・分岐・D$ の役をやる。命令列は決めておかず、毎サイクルでたらめに
 // load / store / 分岐 を dispatch する。mispredict や flush で消えた命令は捨てて、新しい命令を続ける。
@@ -33,7 +33,8 @@
 //     空いているものだけ
 //   - ex_ld / ex_st は生きている命令のものだけ（同じサイクルに kill されるものは来ない）で、dispatch の次のサイクル以降。
 //     load はアドレスを 1 回、store は STA と STD を別々か同時に 1 回ずつ。ex_ld と ex_st は同じサイクルに来てよい
-//   - commit は complete（load は WB、store は complete_st、分岐は解決）の次のサイクル以降
+//   - complete_st_ff は STA と STD が揃った AGU の次のサイクルに出る（flush のサイクルの AGU は来ない）
+//   - commit は complete（load は WB、store は complete_st_ff、分岐は解決）の次のサイクル以降
 //   - load を commit するとき、load_violation のどれかがその rob_idx で立っていたら commit せず、
 //     次のサイクルに flush を出す（flush のサイクルは dispatch / AGU / commit / 分岐の解決をしない）
 //   - 分岐は 1 サイクルに 2 つまで解決する。mispredict が 2 つなら古い方の tag を出す
@@ -94,7 +95,7 @@ module tb_lsu_top
   br_update_t                     br_update_ff;
   logic                           commit_ld            [COMMIT_W];
   logic                           commit_st            [COMMIT_W];
-  complete_t                      complete_st;
+  complete_t                      complete_st_ff;
   logic                           stq_store_done;
   load_violation_t                load_violation       [COMMIT_W];
   lsu_wb_t                        wb_mem               [      PW];
@@ -300,6 +301,7 @@ module tb_lsu_top
 
   int unsigned cycles;
   int trace_from, trace_to, st_commit_delay;
+  int cst_id;  // 前のサイクルに STA と STD が揃った store
   int unsigned seed;
   int cyc;
   int errors;
@@ -956,7 +958,7 @@ module tb_lsu_top
     if (n_fwd > 1) err($sformatf("forward の WB が 1 サイクルに %0d 個", n_fwd));
     for (p = 0; p < PW; p++) hw_id[p] = hw_next[p];
 
-    // ---- AGU と complete_st ----
+    // ---- AGU と complete_st_ff ----
     if (c_exl_id >= 0) i_addr_sent[c_exl_id] = 1'b1;
     if (tr()) begin
       if (c_exl_id >= 0) $display("  %0d ex_ld %s", cyc, ins_str(c_exl_id));
@@ -970,20 +972,22 @@ module tb_lsu_top
       if (c_flush) $display("  %0d flush", cyc);
       if (c_mis_pos >= 0) $display("  %0d mispredict kill_from %0d (%s)", cyc, c_kill_from, ins_str(rob_q[c_mis_pos]));
     end
-    exp_complete = 1'b0;
+    // complete_st_ff は揃った AGU の次のサイクルに出る
+    exp_complete = cst_id >= 0;
+    if (complete_st_ff.valid != exp_complete)
+      err($sformatf("complete_st_ff.valid = %0b、期待値 %0b", complete_st_ff.valid, exp_complete));
+    if (exp_complete) begin
+      if (complete_st_ff.rob_idx != rob_idx_t'(cst_id))
+        err($sformatf("complete_st_ff.rob_idx = %0d、期待値 %0d", complete_st_ff.rob_idx, cst_id));
+      i_done[cst_id] = cyc + st_commit_delay;
+    end
+    cst_id = -1;
     if (c_exs_id >= 0) begin
       id = c_exs_id;
       if (c_exs.addr_valid) i_addr_sent[id] = 1'b1;
       if (c_exs.data_valid) i_data_sent[id] = 1'b1;
-      if (i_addr_sent[id] && i_data_sent[id]) begin
-        exp_complete = 1'b1;
-        i_done[id] = cyc + st_commit_delay;
-        if (complete_st.rob_idx != rob_idx_t'(id))
-          err($sformatf("complete_st.rob_idx = %0d、期待値 %0d", complete_st.rob_idx, id));
-      end
+      if (i_addr_sent[id] && i_data_sent[id]) cst_id = id;
     end
-    if (complete_st.valid != exp_complete)
-      err($sformatf("complete_st.valid = %0b、期待値 %0b", complete_st.valid, exp_complete));
 
     // ---- D$ のモデル：ヒットしたものを返事に回し、kill されたものを消す ----
     for (p = 0; p < PW; p++) begin
@@ -1147,6 +1151,7 @@ module tb_lsu_top
     if (!$value$plusargs("trace_to=%d", trace_to)) trace_to = -1;
     if (!$value$plusargs("st_commit_delay=%d", st_commit_delay)) st_commit_delay = 0;
     void'($urandom(seed));
+    cst_id = -1;
     $display("lsu_top: seed=%0d cycles=%0d LDQ %0d STQ %0d DC_PORT_W %0d", seed, cycles, LN, SN, PW);
 
     rst = 1'b1;
