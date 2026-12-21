@@ -94,8 +94,10 @@ package lsu_types;
   typedef logic [STQ_SIZE-1:0] stq_mask_t;
   typedef logic [LDQ_SIZE-1:0] ldq_mask_t;
 
-  localparam int LWT_W = 10;  // load wait tableのエントリ数は2^LWT_W
-  localparam int LWT_SIZE = 1 << LWT_W;
+  // load wait tableのエントリ数はviolationが2^LWT_VIO_W、fwdが2^LWT_FWD_W
+  localparam int LWT_VIO_W = 10;
+  localparam int LWT_FWD_W = 10;
+  localparam int LWT_W = (LWT_VIO_W > LWT_FWD_W) ? LWT_VIO_W : LWT_FWD_W;  // 大きい方
   typedef logic [LWT_W-1:0] lwt_idx_t;
 
   function automatic lwt_idx_t lwt_hash(input pc_t pc);
@@ -261,7 +263,7 @@ package lsu_types;
     ldq_idx_t ldq_idx;
   } lsu_tag_t;
 
-  localparam int DC_TAG_W  = $bits(lsu_tag_t);
+  localparam int DC_TAG_W = $bits(lsu_tag_t);
 
   // controllerからD$へ
   typedef struct packed {
